@@ -17,7 +17,7 @@ mod signals;
 
 pub use auto_start::{Content, ContentError, Harmless, Invocation, Registration};
 pub use detach::detach;
-pub use directories::{Directories, NoDirectories};
+pub use directories::{Directories, NoDirectories, create_private_file};
 pub use endpoint::{Caller, ConnectError, Listener, Stream, connect};
 pub use lock::{AutoStartLock, ServerLock};
 pub use log_file::open_log;

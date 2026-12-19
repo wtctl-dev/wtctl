@@ -16,6 +16,7 @@ use std::process::{Child, ChildStderr, Stdio};
 use std::thread;
 use std::time::Duration;
 
+use rusqlite::Connection;
 use rustix::process::{Pid, Signal, kill_process};
 use snapbox::assert::DEFAULT_ACTION_ENV;
 use snapbox::cmd::{Command, OutputAssert, cargo_bin};
@@ -59,6 +60,10 @@ impl Sandbox {
         self.dir.path().join("state/wtctl/server.log")
     }
 
+    fn database(&self) -> PathBuf {
+        self.dir.path().join("state/wtctl/wtctl.db")
+    }
+
     /// The file that says that auto-start is on.
     fn registration(&self) -> PathBuf {
         self.dir.path().join(if cfg!(target_os = "macos") {
@@ -96,8 +101,8 @@ impl Sandbox {
     }
 
     /// Runs wtctl to its end. `[SOCKET]` in a snapshot stands for the path of
-    /// the socket, `[LOG]` for that of the log file, and `[VERSION]` for the
-    /// package's version.
+    /// the socket, `[LOG]` for that of the log file, `[DATABASE]` for that of
+    /// the database, and `[VERSION]` for the package's version.
     fn wtctl(&self, args: &[&str]) -> OutputAssert {
         self.wtctl_with(args, &[])
     }
@@ -106,6 +111,7 @@ impl Sandbox {
         let mut redactions = Redactions::new();
         redactions.insert("[SOCKET]", self.socket()).unwrap();
         redactions.insert("[LOG]", self.log()).unwrap();
+        redactions.insert("[DATABASE]", self.database()).unwrap();
         redactions
             .insert("[VERSION]", env!("CARGO_PKG_VERSION"))
             .unwrap();
@@ -123,11 +129,20 @@ impl Sandbox {
     }
 
     /// Runs a server, and returns once it listens.
+    fn serve(&self, args: &[&str]) -> Server {
+        let mut server = self.spawn(args);
+        let mut line = String::new();
+        server.log.read_line(&mut line).unwrap();
+        assert!(line.contains(" listening on "), "{line}");
+        server
+    }
+
+    /// Runs a server, and does not wait for it.
     #[expect(
         clippy::disallowed_methods,
         reason = "snapbox cannot run a program in the background"
     )]
-    fn serve(&self, args: &[&str]) -> Server {
+    fn spawn(&self, args: &[&str]) -> Server {
         let mut process = std::process::Command::new(cargo_bin!("wtctl"))
             .arg("server")
             .args(args)
@@ -137,13 +152,8 @@ impl Sandbox {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-
-        let mut log = BufReader::new(process.stderr.take().unwrap());
-        let mut line = String::new();
-        log.read_line(&mut line).unwrap();
-        let server = Server { process, log };
-        assert!(line.contains(" listening on "), "{line}");
-        server
+        let log = BufReader::new(process.stderr.take().unwrap());
+        Server { process, log }
     }
 
     /// Sends one line to the server, and returns all it answers.
@@ -208,6 +218,14 @@ impl Drop for Server {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "no async runtime runs in these tests"
+)]
+fn pause(milliseconds: u64) {
+    thread::sleep(Duration::from_millis(milliseconds));
+}
+
 fn mode(path: &Path) -> u32 {
     fs::metadata(path).unwrap().permissions().mode() & 0o777
 }
@@ -249,6 +267,7 @@ no server was running
 "#]]);
 
     assert!(!sandbox.socket().exists());
+    assert!(!sandbox.database().exists());
 }
 
 #[test]
@@ -261,6 +280,7 @@ fn status_and_stop_with_a_server() {
         .code(0)
         .stdout_eq(str![[r#"
 server [VERSION] is running at [SOCKET]
+its database is [DATABASE], with layout version 1
 auto-start is off
 
 "#]]);
@@ -268,7 +288,7 @@ auto-start is off
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","auto_start":false}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":1,"auto_start":false}}
 
 "#]]);
     sandbox
@@ -323,7 +343,7 @@ error[server_already_running]: a server is already running for this user
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","auto_start":false}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":1,"auto_start":false}}
 
 "#]]);
 }
@@ -341,6 +361,78 @@ fn only_the_owner_can_reach_the_socket() {
     assert_eq!(mode(&directory), 0o700);
     assert_eq!(mode(&sandbox.dir.path().join("state/wtctl")), 0o700);
     assert_eq!(mode(&sandbox.socket()), 0o600);
+    assert_eq!(mode(&sandbox.database()), 0o600);
+}
+
+#[test]
+fn a_database_that_cannot_be_used() {
+    let sandbox = Sandbox::new();
+    fs::create_dir_all(sandbox.database().parent().unwrap()).unwrap();
+    fs::write(sandbox.database(), "not a database").unwrap();
+
+    sandbox
+        .wtctl(&["server"])
+        .code(1)
+        .stdout_eq(str![""])
+        .stderr_eq(str![[r#"
+error[server_start_failed]: cannot use the database [DATABASE]: file is not a database
+
+"#]]);
+    assert_eq!(
+        fs::read_to_string(sandbox.database()).unwrap(),
+        "not a database"
+    );
+    assert!(!sandbox.socket().exists());
+}
+
+/// A command that concluded that no server is there would be wrong a moment
+/// later.
+#[test]
+fn commands_wait_for_a_server_that_opens_its_database() {
+    for (command, answer) in [
+        ("start", "{\"started\":false}"),
+        ("stop", "{\"stopped\":true}"),
+    ] {
+        let sandbox = Sandbox::new();
+        drop(sandbox.serve(&[]));
+        let database = Connection::open(sandbox.database()).unwrap();
+        database.execute_batch("BEGIN EXCLUSIVE").unwrap();
+
+        let _server = sandbox.spawn(&[]);
+        let is_found = (0..100).any(|_| {
+            pause(20);
+            UnixStream::connect(sandbox.socket()).is_ok()
+        });
+        assert!(is_found, "the server cannot be found");
+        let release = thread::spawn(move || {
+            pause(1500);
+            drop(database);
+        });
+
+        let output = sandbox.wtctl(&["server", command, "--json"]).code(0);
+        let printed = String::from_utf8(output.get_output().stdout.clone()).unwrap();
+        assert!(printed.contains(answer), "{printed}");
+        release.join().unwrap();
+    }
+}
+
+#[test]
+fn a_database_of_a_newer_wtctl_is_refused() {
+    let sandbox = Sandbox::new();
+    drop(sandbox.serve(&[]));
+    // SQLite keeps the layout version in these bytes of the file.
+    let mut content = fs::read(sandbox.database()).unwrap();
+    content[60..64].copy_from_slice(&9_u32.to_be_bytes());
+    fs::write(sandbox.database(), &content).unwrap();
+
+    sandbox
+        .wtctl(&["server", "--json"])
+        .code(1)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"error":{"code":"database_too_new","message":"cannot use the database [DATABASE]: a newer wtctl has changed its layout to version 9, and this one knows no version above 1"}}
+
+"#]]);
+    assert_eq!(fs::read(sandbox.database()).unwrap(), content);
 }
 
 #[test]
@@ -384,7 +476,7 @@ fn a_socket_left_by_a_dead_server_is_replaced() {
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","auto_start":false}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":1,"auto_start":false}}
 
 "#]]);
 }
@@ -550,7 +642,7 @@ fn start_gives_a_detached_server() {
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","auto_start":false}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":1,"auto_start":false}}
 
 "#]]);
     let log = fs::read_to_string(sandbox.log()).unwrap();
@@ -624,7 +716,7 @@ the server has started
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","auto_start":false}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":1,"auto_start":false}}
 
 "#]]);
 }
@@ -721,7 +813,7 @@ fn start_waits_for_a_stopping_server_to_exit() {
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","auto_start":false}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":1,"auto_start":false}}
 
 "#]]);
 }
@@ -767,7 +859,7 @@ fn auto_start_needs_a_service_manager() {
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","auto_start":false}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":1,"auto_start":false}}
 
 "#]]);
 }
@@ -804,6 +896,7 @@ fn no_server_is_started_outside_the_service_manager() {
         .code(0)
         .stdout_eq(str![[r#"
 server [VERSION] is running at [SOCKET]
+its database is [DATABASE], with layout version 1
 auto-start is on
 
 "#]]);
@@ -836,7 +929,7 @@ fn auto_start_that_is_refused_changes_nothing() {
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","auto_start":false}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":1,"auto_start":false}}
 
 "#]]);
 
@@ -875,7 +968,7 @@ fn a_registration_of_another_program_is_not_started() {
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","auto_start":true}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":1,"auto_start":true}}
 
 "#]]);
 }

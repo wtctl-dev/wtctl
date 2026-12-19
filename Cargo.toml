@@ -21,8 +21,10 @@ tracing-subscriber.workspace = true
 wtctl-exec.workspace = true
 wtctl-model.workspace = true
 wtctl-platform.workspace = true
+wtctl-registry.workspace = true
 
 [dev-dependencies]
+rusqlite.workspace = true
 rustix.workspace = true
 snapbox.workspace = true
 tempfile.workspace = true
@@ -50,6 +52,8 @@ repository = "https://github.com/wtctl-dev/wtctl"
 # Without its `color` feature, clap renders plain text only.
 clap = { version = "4.6", default-features = false, features = ["derive", "error-context", "help", "std", "suggestions", "usage"] }
 close_fds = "0.3"
+# `bundled` compiles SQLite into the binary, which takes a C compiler.
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 rustix = { version = "1.1", default-features = false, features = ["process", "std"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
@@ -64,6 +68,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 wtctl-exec = { path = "crates/wtctl-exec" }
 wtctl-model = { path = "crates/wtctl-model" }
 wtctl-platform = { path = "crates/wtctl-platform" }
+wtctl-registry = { path = "crates/wtctl-registry" }
 
 # One lint configuration for every crate. Each crate opts in with
 # `[lints] workspace = true`. The checks run Clippy with `-D warnings`, so a

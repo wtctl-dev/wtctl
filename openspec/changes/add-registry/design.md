@@ -91,15 +91,20 @@ user's database has already run it.
 
 ### 4. Safe on disk before the answer
 
-The server sets three things on its connection:
+The server sets four things on its connection:
 
 - **The journal stays the default rollback journal.** SQLite's other mode
   is faster when several connections write, but it needs shared memory and
   does not work on every filesystem. wtctl has one connection and few
   writes, so it gains nothing from it.
-- **`synchronous` is `FULL`.** A change is flushed to disk before the
-  transaction ends, which is what "the server answers only once the change
-  is safely on disk" needs.
+- **`synchronous` is `EXTRA`.** With the rollback journal, a transaction
+  ends when its journal file is deleted. `FULL` flushes the change, but not
+  the deletion, so a loss of power just after it could bring the journal
+  back and undo a change the server has answered for. `EXTRA` flushes the
+  deletion too, which is what "the server answers only once the change is
+  safely on disk" needs.
+- **`fullfsync` is on.** On macOS, a plain flush may leave the data in the
+  disk's own cache. The setting does nothing on other systems.
 - **`foreign_keys` is on.** SQLite leaves it off unless asked, and later
   tables will rely on it.
 
@@ -119,14 +124,22 @@ Two requests that arrive together therefore run one after the other, each
 as a whole. That is what makes "allocate a port" safe when two commands ask
 at the same instant, with no lock anywhere else in the server.
 
-### 6. The database is opened before the server listens
+### 6. The database is opened before the server answers
 
-The server starts in this order: take the lock, open the database, bring
-its layout up to date, listen. The lock of `add-server-socket` is in the
-state directory, beside the database, so the server that holds it is the
-only one that can reach this file. So a server that answers has a database it
-can use, and a server that cannot use its database never appears to be
-running.
+The server starts in this order: take the lock, create the socket, open the
+database, bring its layout up to date, answer. The lock of
+`add-server-socket` is in the state directory, beside the database, so the
+server that holds it is the only one that can reach this file.
+
+Opening the database can take seconds, when another program has it locked or
+a step is slow. The socket is there by then, so a command that comes in that
+time waits for its answer. Without the socket, `stop` would report that no
+server was running, and `start` that the server had failed, just before one
+came up.
+
+A server that answers has a database it can use. A server that cannot use
+its database answers nobody: it removes its socket and exits, and a command
+that was waiting finds that no server is running.
 
 When the server was started by `wtctl server start`, the reason for the
 failure is in the log, and `start` reports `server_start_failed` and names
@@ -181,11 +194,12 @@ and `rusqlite` both support it.
 - **Through the binary:** a started server leaves `wtctl.db` with mode
   `0600`, `status` reports its path and layout, `status` with no server
   creates no file, and a file that is not a database makes `wtctl server`
-  fail with `server_start_failed`.
+  fail with `server_start_failed`. `start` and `stop` wait for a server
+  whose database is locked by another program, and then report it.
 
 A test that kills the whole machine is not possible. That a committed change
-survives a loss of power rests on SQLite and on the `FULL` setting, and the
-test of closing and reopening checks the part wtctl wrote.
+survives a loss of power rests on SQLite and on the settings of decision 4,
+and the test of closing and reopening checks the part wtctl wrote.
 
 ## Risks / Trade-offs
 

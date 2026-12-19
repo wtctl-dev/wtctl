@@ -1,7 +1,7 @@
 use std::ffi::OsString;
-use std::fs::{self, DirBuilder, Permissions};
+use std::fs::{self, DirBuilder, OpenOptions, Permissions};
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use crate::ClaimError;
@@ -54,6 +54,11 @@ impl Directories {
     pub fn log(&self) -> PathBuf {
         self.state.join("server.log")
     }
+
+    #[must_use]
+    pub fn database(&self) -> PathBuf {
+        self.state.join("wtctl.db")
+    }
 }
 
 /// A variable that does not hold an absolute path counts as unset.
@@ -82,6 +87,19 @@ pub(crate) fn create_private(path: &Path) -> Result<(), ClaimError> {
         });
     }
     fs::set_permissions(path, Permissions::from_mode(0o700)).map_err(failed)
+}
+
+/// Makes sure that there is a file at `path` that only this user can open. What
+/// a file that was there already holds is kept.
+pub fn create_private_file(path: &Path) -> io::Result<()> {
+    OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(path)?
+        // The file may have been there already, with another mode.
+        .set_permissions(Permissions::from_mode(0o600))
 }
 
 #[cfg(test)]

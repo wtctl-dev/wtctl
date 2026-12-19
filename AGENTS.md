@@ -17,6 +17,9 @@ design decisions here.
 
 - `docs/constitution/` holds the principles the project is run by:
   contributions, branching and releases. Follow it.
+- `docs/constitution/rust.md` holds the Rust conventions: where code goes,
+  how tests are organised and tagged, and when to write a comment. Read it
+  before writing Rust, and do not invent a layout or convention of your own.
 - Never push to `main`, and never merge a pull request. Put every change on a
   short-lived branch and open a pull request for Dipayan to review and merge.
 - Title pull requests with Conventional Commits, such as
@@ -39,8 +42,8 @@ CI is manual-only for now, so run these before calling a change done:
 
 ```sh
 cargo fmt --all --check
-cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
 openspec validate --all --strict
 ```
 

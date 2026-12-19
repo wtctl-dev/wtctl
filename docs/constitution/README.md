@@ -1,13 +1,15 @@
 # wtctl constitution
 
 These are the guiding principles for how wtctl is managed and maintained. They
-describe how the project is run, not how the code works.
+describe how the project is run and the conventions its code follows, not how
+the code works.
 
 | Document | Covers |
 | --- | --- |
 | [Purpose and scope](purpose-and-scope.md) | What wtctl is for, and what it will not do |
 | [Product principles](product-principles.md) | The guarantees every design must keep |
 | [Engineering principles](engineering-principles.md) | Specifying, documenting and testing |
+| [Rust conventions](rust.md) | Code layout, async, errors, tests, comments and lints |
 | [Contributions](contributions.md) | What outside contributions wtctl accepts, and where they go |
 | [Issues](issues.md) | When an issue is needed, closing and credit |
 | [Git workflow and releases](git-workflow.md) | Branching, merging, tagging and releasing |

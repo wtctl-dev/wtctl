@@ -1,16 +1,17 @@
 [package]
 name = "wtctl"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
 description = "A complete development environment for every git worktree"
-license = "MIT"
+license.workspace = true
 readme = "README.md"
-homepage = "https://wtctl.dev"
-repository = "https://github.com/wtctl-dev/wtctl"
+homepage.workspace = true
+repository.workspace = true
 keywords = ["git", "worktree", "environment", "agents", "development"]
 categories = ["command-line-utilities", "development-tools"]
 
 [dependencies]
+tokio.workspace = true
 
 [lints]
 workspace = true
@@ -20,6 +21,22 @@ workspace = true
 # `members = ["crates/*"]` here; Cargo rejects that line while the folder is
 # empty. See docs/constitution/rust.md.
 [workspace]
+
+# Fields every crate shares. A crate takes each one with `<field>.workspace =
+# true`.
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+homepage = "https://wtctl.dev"
+repository = "https://github.com/wtctl-dev/wtctl"
+
+# Every dependency's version is written here, once. A crate takes one with
+# `<name>.workspace = true`, and may add features of its own.
+[workspace.dependencies]
+# Only what `main.rs` needs. A change adds a feature, such as `process` or
+# `net`, when it first uses it.
+tokio = { version = "1.54", default-features = false, features = ["macros", "rt-multi-thread"] }
 
 # One lint configuration for every crate. Each crate opts in with
 # `[lints] workspace = true`. The checks run Clippy with `-D warnings`, so a

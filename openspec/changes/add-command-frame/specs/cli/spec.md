@@ -1,0 +1,192 @@
+# Spec Delta
+
+## Purpose
+
+What every wtctl command shares: how a command line is accepted or rejected,
+the human and JSON output forms, the schema version, error codes and exit
+statuses. It also holds the commands that are about wtctl itself. The
+behaviour of any other command belongs to that command's own capability.
+
+## ADDED Requirements
+
+### Requirement: Human output by default
+Without `--json`, a command SHALL print its result as text on standard
+output.
+
+#### Scenario: A command succeeds without `--json`
+- **WHEN** a command succeeds and `--json` was not given
+- **THEN** its result is printed as text on standard output
+- **AND** nothing is printed on standard error
+
+### Requirement: JSON output on request
+wtctl SHALL accept a `--json` flag before or after the command name. With it,
+a command SHALL print exactly one JSON document on standard output, followed
+by a newline, whether it succeeds or fails. Without `--formatted`, the
+document SHALL be on a single line. Standard error is not part of the
+contract and MAY carry other text. Help is the one exception, and is always
+text.
+
+#### Scenario: The flag comes after the command
+- **WHEN** `wtctl version --json` is run
+- **THEN** standard output holds exactly one JSON document, on one line
+
+#### Scenario: The flag comes before the command
+- **WHEN** `wtctl --json version` is run
+- **THEN** the output is the same as for `wtctl version --json`
+
+#### Scenario: A command fails with `--json`
+- **WHEN** a command fails and `--json` was given
+- **THEN** standard output holds exactly one JSON document, which describes
+  the failure
+
+### Requirement: JSON output is wrapped
+Every JSON document SHALL be an object that holds `schema_version` and
+exactly one of `data` and `error`. On success it SHALL hold `data`, an object
+with the command's result. On failure it SHALL hold `error`. Every key wtctl
+writes SHALL be in lower case, with words joined by underscores.
+
+#### Scenario: A command succeeds
+- **WHEN** a command succeeds with `--json`
+- **THEN** the document holds `schema_version` and `data`, and no `error`
+
+#### Scenario: A command fails
+- **WHEN** a command fails with `--json`
+- **THEN** the document holds `schema_version` and `error`, and no `data`
+
+### Requirement: Schema version
+`schema_version` SHALL be an integer that is the same for every command of
+one wtctl binary. It SHALL be raised when a release removes or renames a
+field in any command's JSON, or changes a field's type or meaning. Adding a
+field SHALL NOT raise it. The first schema version is 1.
+
+#### Scenario: Any command prints JSON
+- **WHEN** any command is run with `--json`
+- **THEN** `schema_version` in the document is `1`
+
+### Requirement: Formatted JSON
+With `--json`, wtctl SHALL accept a `--formatted` flag that prints the
+document indented over several lines. The document SHALL hold the same value
+with and without `--formatted`. `--formatted` without `--json` SHALL be
+rejected as a command line wtctl cannot accept.
+
+#### Scenario: Both flags are given
+- **WHEN** `wtctl version --json --formatted` is run
+- **THEN** the document is indented over several lines
+- **AND** it parses to the same value as the output of `wtctl version --json`
+
+#### Scenario: `--formatted` is given alone
+- **WHEN** `wtctl version --formatted` is run
+- **THEN** the command fails with the error code `usage`
+
+### Requirement: A failure carries an error code
+Every failure SHALL carry an error code and a message. The code names the
+kind of failure in lower-case words joined by underscores, and is part of the
+contract. The message is written for a person, and its wording MAY change in
+any release. In JSON, `error` SHALL be an object that holds both as the
+strings `code` and `message`.
+
+#### Scenario: A command fails with `--json`
+- **WHEN** a command fails and `--json` was given
+- **THEN** `error.code` in the document is the error code
+- **AND** `error.message` is a sentence that describes the failure
+
+### Requirement: A failure in human form
+Without `--json`, a failure SHALL be printed on standard error. Its first
+line SHALL be `error[<code>]: <message>`. Nothing SHALL be printed on
+standard output.
+
+#### Scenario: A command fails without `--json`
+- **WHEN** a command fails with the error code `usage` and `--json` was not
+  given
+- **THEN** the first line on standard error starts with `error[usage]: `
+- **AND** nothing is printed on standard output
+
+### Requirement: Exit status
+wtctl SHALL exit with status 0 when a command succeeds, 2 when it cannot
+accept the command line, and 1 for any other failure. Each error code SHALL
+map to exactly one exit status. The status SHALL be the same with and without
+`--json`.
+
+#### Scenario: A command succeeds
+- **WHEN** a command succeeds
+- **THEN** wtctl exits with status 0
+
+#### Scenario: The command line cannot be accepted
+- **WHEN** wtctl cannot accept the command line
+- **THEN** wtctl exits with status 2
+
+#### Scenario: A command fails for another reason
+- **WHEN** a command fails for a reason other than its command line
+- **THEN** wtctl exits with status 1
+
+### Requirement: A command line wtctl cannot accept
+An unknown command, an unknown flag, and a missing or invalid argument SHALL
+fail with the error code `usage`, before anything else is done. In human
+form, the error SHALL be followed by a hint that says how to get help. The
+failure SHALL be in JSON form when `--json` appears on the command line
+before any `--` argument.
+
+#### Scenario: An unknown command
+- **WHEN** `wtctl atach` is run
+- **THEN** the first line on standard error starts with `error[usage]: `
+- **AND** a hint that says how to get help follows it
+- **AND** wtctl exits with status 2
+
+#### Scenario: An unknown command with `--json`
+- **WHEN** `wtctl atach --json` is run
+- **THEN** standard output holds one JSON document whose `error.code` is
+  `usage`
+- **AND** wtctl exits with status 2
+
+#### Scenario: An unknown flag
+- **WHEN** `wtctl version --nope` is run
+- **THEN** the command fails with the error code `usage`
+
+### Requirement: No command given
+Running `wtctl` with no command SHALL fail with the error code `usage`. In
+human form, wtctl SHALL print its help on standard error in place of the
+error line.
+
+#### Scenario: No command, in human form
+- **WHEN** `wtctl` is run with no arguments
+- **THEN** the help is printed on standard error
+- **AND** wtctl exits with status 2
+
+#### Scenario: No command, with `--json`
+- **WHEN** `wtctl --json` is run
+- **THEN** standard output holds one JSON document whose `error.code` is
+  `usage`
+- **AND** wtctl exits with status 2
+
+### Requirement: Help
+`--help` and `-h`, on wtctl or on any command, and the `help` command SHALL
+print help as text on standard output and exit with status 0. Help SHALL be
+text even when `--json` is given.
+
+#### Scenario: Help for wtctl
+- **WHEN** `wtctl --help` is run
+- **THEN** the help, which lists the commands, is printed on standard output
+- **AND** wtctl exits with status 0
+
+#### Scenario: Help with `--json`
+- **WHEN** `wtctl --help --json` is run
+- **THEN** the output is the same as for `wtctl --help`
+
+### Requirement: The version command
+`wtctl version` SHALL report the version of the wtctl binary. In human form
+it SHALL print `wtctl <version>`. In JSON, `data` SHALL hold the version as
+the string `version`. The flags `--version` and `-V` SHALL behave as the
+`version` command, including with `--json`.
+
+#### Scenario: Version in human form
+- **WHEN** `wtctl version` is run with wtctl at version 0.1.0
+- **THEN** standard output is `wtctl 0.1.0`
+
+#### Scenario: Version in JSON
+- **WHEN** `wtctl version --json` is run with wtctl at version 0.1.0
+- **THEN** standard output is
+  `{"schema_version":1,"data":{"version":"0.1.0"}}`
+
+#### Scenario: The version flag
+- **WHEN** `wtctl --version --json` is run
+- **THEN** the output is the same as for `wtctl version --json`

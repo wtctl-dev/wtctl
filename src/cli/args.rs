@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 
 use clap::error::ErrorKind;
-use clap::{CommandFactory, Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 
 use super::error::{Advice, Error};
 use super::output::Format;
@@ -67,6 +67,18 @@ pub(super) enum ServerCommand {
 
     /// Stop the server, whatever its version, and start a new one
     Restart,
+
+    /// Print whether the server starts at login, or turn that on or off
+    AutoStart {
+        /// Leave it out to change nothing
+        switch: Option<Switch>,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub(super) enum Switch {
+    On,
+    Off,
 }
 
 pub(super) enum Request {

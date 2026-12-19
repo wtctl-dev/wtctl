@@ -10,11 +10,18 @@ pub enum ErrorCode {
     ServerNotRunning,
     ServerAlreadyRunning,
     ServerStartFailed,
+    /// The server ended because its socket was removed or replaced.
+    ServerSocketLost,
     /// Something holds the socket, but no answer came from it, so whether a
     /// server is running cannot be told.
     ServerUnreachable,
     /// The CLI and the running server are different versions of wtctl.
     VersionMismatch,
+    /// The service manager of the system is missing or cannot be reached.
+    AutoStartUnavailable,
+    /// The server could not be registered with the service manager, started by
+    /// it or removed from it.
+    AutoStartFailed,
 }
 
 impl ErrorCode {
@@ -25,8 +32,11 @@ impl ErrorCode {
             Self::ServerNotRunning => "server_not_running",
             Self::ServerAlreadyRunning => "server_already_running",
             Self::ServerStartFailed => "server_start_failed",
+            Self::ServerSocketLost => "server_socket_lost",
             Self::ServerUnreachable => "server_unreachable",
             Self::VersionMismatch => "version_mismatch",
+            Self::AutoStartUnavailable => "auto_start_unavailable",
+            Self::AutoStartFailed => "auto_start_failed",
         }
     }
 
@@ -39,8 +49,11 @@ impl ErrorCode {
             Self::ServerNotRunning
             | Self::ServerAlreadyRunning
             | Self::ServerStartFailed
+            | Self::ServerSocketLost
             | Self::ServerUnreachable
-            | Self::VersionMismatch => 1,
+            | Self::VersionMismatch
+            | Self::AutoStartUnavailable
+            | Self::AutoStartFailed => 1,
         }
     }
 }

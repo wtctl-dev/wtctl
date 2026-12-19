@@ -9,6 +9,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+tokio = { workspace = true, features = ["process"] }
 wtctl-platform.workspace = true
 
 [dev-dependencies]

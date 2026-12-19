@@ -1,5 +1,6 @@
 use std::ffi::OsStr;
 use std::fmt;
+use std::fs::File;
 use std::path::Path;
 use std::process::{Child, Stdio};
 use std::time::Duration;
@@ -11,6 +12,7 @@ use wtctl_platform::Directories;
 
 use super::client;
 use super::error::Error;
+use super::service::{AutoStart, Service};
 use crate::protocol::Request;
 
 /// How long a server that was started may take to answer.
@@ -24,10 +26,12 @@ const OTHER_SERVER_LIMIT: Duration = Duration::from_secs(1);
 
 #[derive(Serialize)]
 pub(super) struct Status {
-    running: bool,
+    pub(super) running: bool,
     socket: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     version: Option<String>,
+    #[serde(flatten)]
+    auto_start: AutoStart,
 }
 
 pub(super) async fn status() -> Result<Status, Error> {
@@ -44,15 +48,17 @@ pub(super) async fn status() -> Result<Status, Error> {
         running: version.is_some(),
         socket: socket.display().to_string(),
         version,
+        auto_start: AutoStart::current(),
     })
 }
 
 impl fmt::Display for Status {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.version {
-            Some(version) => write!(f, "server {version} is running at {}", self.socket),
-            None => write!(f, "no server is running at {}", self.socket),
+            Some(version) => write!(f, "server {version} is running at {}", self.socket)?,
+            None => write!(f, "no server is running at {}", self.socket)?,
         }
+        write!(f, "\n{}", self.auto_start)
     }
 }
 
@@ -62,6 +68,20 @@ pub(super) struct Stop {
 }
 
 pub(super) async fn stop() -> Result<Stop, Error> {
+    let stop = end().await?;
+    // After a failure, the service manager may be about to start the server
+    // again. If it cannot be reached, there is nothing here to stop.
+    if !stop.stopped
+        && let Some(service) = Service::registered()
+        && service.reach().await.is_ok()
+    {
+        service.stop().await?;
+    }
+    Ok(stop)
+}
+
+/// Stops the server that answers, if there is one.
+pub(super) async fn end() -> Result<Stop, Error> {
     let socket = Directories::from_env()?.socket();
     match client::send(&socket, Request::Stop).await {
         Ok(server) => {
@@ -90,6 +110,11 @@ pub(super) struct Start {
 
 pub(super) async fn start() -> Result<Start, Error> {
     let directories = Directories::from_env()?;
+    let service = Service::registered();
+    if let Some(service) = &service {
+        service.reach().await?;
+    }
+
     let socket = directories.socket();
     match client::send(&socket, Request::Status).await {
         Ok(server) if server.stopping => server.exited(&socket).await?,
@@ -98,16 +123,44 @@ pub(super) async fn start() -> Result<Start, Error> {
         Err(error) => return Err(error),
     }
 
-    let mut server = spawn(&directories)?;
-    comes_up(&mut server, &socket, &directories.log(), START_LIMIT).await?;
+    if let Some(service) = service {
+        service.check_fit(&directories)?;
+        prepare_log(&directories)?;
+        service.start().await?;
+        answers_soon(&directories).await?;
+    } else {
+        start_detached(&directories).await?;
+    }
     Ok(Start { started: true })
+}
+
+/// Starts a server apart from the service manager, and waits for its answer.
+pub(super) async fn start_detached(directories: &Directories) -> Result<(), Error> {
+    let mut server = spawn(directories)?;
+    let (socket, log) = (directories.socket(), directories.log());
+    comes_up(Some(&mut server), &socket, &log, START_LIMIT).await
+}
+
+/// Gets the log ready for a server that the service manager starts. It opens
+/// the log itself, but neither keeps it private nor moves a large one aside.
+pub(super) fn prepare_log(directories: &Directories) -> Result<(), Error> {
+    open_log(directories).map(drop)
+}
+
+fn open_log(directories: &Directories) -> Result<File, Error> {
+    wtctl_platform::open_log(directories).map_err(|e| Error::ServerStartFailed(e.to_string()))
+}
+
+/// Waits for the server that the service manager was asked to start.
+pub(super) async fn answers_soon(directories: &Directories) -> Result<(), Error> {
+    comes_up(None, &directories.socket(), &directories.log(), START_LIMIT).await
 }
 
 /// Runs this same program as a foreground server, apart from the terminal.
 fn spawn(directories: &Directories) -> Result<Child, Error> {
     let failed = |reason: String| Error::ServerStartFailed(reason);
 
-    let log = wtctl_platform::open_log(directories).map_err(|e| failed(e.to_string()))?;
+    let log = open_log(directories)?;
     let program = std::env::current_exe()
         .map_err(|e| failed(format!("cannot find the program of wtctl: {e}")))?;
     let streams = Streams {
@@ -126,9 +179,9 @@ fn spawn(directories: &Directories) -> Result<Child, Error> {
 }
 
 /// Waits until a server answers on `socket`. If none does, `server` is not left
-/// running.
+/// running. Without a `server`, what was started belongs to the service manager.
 async fn comes_up(
-    server: &mut Child,
+    mut server: Option<&mut Child>,
     socket: &Path,
     log: &Path,
     limit: Duration,
@@ -137,15 +190,20 @@ async fn comes_up(
     let failed =
         |what: &str| Error::ServerStartFailed(format!("{what}; its log is {}", log.display()));
 
-    match timeout(limit, answers(server, socket)).await {
+    match timeout(limit, answers(server.as_deref_mut(), socket)).await {
         Ok(Ok(true)) => Ok(()),
         Ok(Ok(false)) => Err(failed("it exited before it answered")),
         Ok(Err(error)) => Err(error),
         Err(_) => {
-            // It fails only when the server has exited by itself.
-            let _ = server.kill();
+            let ended = if let Some(server) = server {
+                // It fails only when the server has exited by itself.
+                let _ = server.kill();
+                "it was ended because "
+            } else {
+                ""
+            };
             Err(failed(&format!(
-                "it was ended because it had not answered after {} seconds",
+                "{ended}it had not answered after {} seconds",
                 limit.as_secs()
             )))
         }
@@ -154,10 +212,13 @@ async fn comes_up(
 
 /// Waits until a server answers, or until `server` has exited and no other has
 /// taken its place.
-async fn answers(server: &mut Child, socket: &Path) -> Result<bool, Error> {
+async fn answers(mut server: Option<&mut Child>, socket: &Path) -> Result<bool, Error> {
     let mut exited_at = None;
     loop {
-        if exited_at.is_none() && matches!(server.try_wait(), Ok(Some(_))) {
+        if exited_at.is_none()
+            && let Some(server) = &mut server
+            && matches!(server.try_wait(), Ok(Some(_)))
+        {
             exited_at = Some(Instant::now());
         }
         sleep(START_PAUSE).await;
@@ -189,8 +250,13 @@ pub(super) struct Restart {
 }
 
 pub(super) async fn restart() -> Result<Restart, Error> {
+    // While there is still a server to keep.
+    if let Some(service) = Service::registered() {
+        service.reach().await?;
+        service.check_fit(&Directories::from_env()?)?;
+    }
     Ok(Restart {
-        stop: stop().await?,
+        stop: end().await?,
         start: start().await?,
     })
 }
@@ -220,7 +286,7 @@ mod tests {
 
         let nowhere = Path::new("/nonexistent/server.sock");
         let limit = Duration::from_millis(200);
-        let result = comes_up(&mut server, nowhere, Path::new("/log"), limit).await;
+        let result = comes_up(Some(&mut server), nowhere, Path::new("/log"), limit).await;
 
         assert!(matches!(result, Err(Error::ServerStartFailed(_))));
         assert_eq!(server.wait().unwrap().signal(), Some(9));

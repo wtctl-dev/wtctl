@@ -4,10 +4,12 @@
 //! what the two share lives in `orchestrator` and `protocol`.
 
 mod args;
+mod auto_start;
 mod client;
 mod error;
 mod output;
 mod server;
+mod service;
 mod version;
 
 use std::ffi::OsString;
@@ -17,9 +19,10 @@ use std::process::ExitCode;
 use serde::Serialize;
 use wtctl_model::ErrorCode;
 
-use args::{Command, Request, ServerCommand};
+use args::{Command, Request, ServerCommand, Switch};
 use error::Error;
 use output::Format;
+use service::AutoStart;
 
 /// What is left to do once the CLI has run.
 pub(crate) enum Outcome {
@@ -49,6 +52,15 @@ pub(crate) async fn run(args: &[OsString]) -> Outcome {
             ServerCommand::Status => report(server::status().await, format),
             ServerCommand::Stop => report(server::stop().await, format),
             ServerCommand::Restart => report(server::restart().await, format),
+            ServerCommand::AutoStart { switch: None } => {
+                output::success(&AutoStart::current(), format)
+            }
+            ServerCommand::AutoStart {
+                switch: Some(Switch::On),
+            } => report(auto_start::turn_on().await, format),
+            ServerCommand::AutoStart {
+                switch: Some(Switch::Off),
+            } => report(auto_start::turn_off().await, format),
         },
     })
 }

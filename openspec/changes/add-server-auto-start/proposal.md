@@ -24,9 +24,12 @@ This change belongs to phase 1.
   exits with a failure, and leaves it stopped after `wtctl server stop`.
   `wtctl server start` and `restart` start the server through the service
   manager, so it stays supervised.
-- Two error codes: `auto_start_unavailable`, for a service manager that is
-  missing or cannot be reached, and `auto_start_failed`, for a service
-  manager that refuses.
+- A server that lost its socket exits with a failure instead of status 0, so
+  that the service manager starts it again.
+- Three error codes: `auto_start_unavailable`, for a service manager that is
+  missing or cannot be reached, `auto_start_failed`, for a service manager
+  that refuses or a registration that does not fit, and
+  `server_socket_lost`, for a server that lost its socket.
 
 ### Out of scope
 
@@ -72,7 +75,7 @@ None.
 - **The user's system:** `on` writes one file outside wtctl's own
   directories, a unit file under `~/.config/systemd/user/` or a property
   list under `~/Library/LaunchAgents/`, and `off` removes it.
-- **Public interface:** one command, two error codes, and the `auto_start`
+- **Public interface:** one command, three error codes, and the `auto_start`
   field join the contract.
 
 ## Depends on

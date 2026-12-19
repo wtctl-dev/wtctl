@@ -1,5 +1,6 @@
 //! The server as a process: running, starting, inspecting and stopping it, who
-//! may use its socket, and how it treats a caller of another version.
+//! may use its socket, how it treats a caller of another version, and what
+//! auto-start does without a service manager.
 
 #![expect(
     clippy::needless_raw_string_hashes,
@@ -35,8 +36,15 @@ impl Sandbox {
         Self { dir, runtime }
     }
 
-    fn env(&self) -> [(&'static str, PathBuf); 3] {
+    fn bin(&self) -> PathBuf {
+        self.dir.path().join("bin")
+    }
+
+    fn env(&self) -> [(&'static str, PathBuf); 4] {
         [
+            // Without the system's programs, no test can reach the service
+            // manager of the person who runs it.
+            ("PATH", self.bin()),
             ("HOME", self.dir.path().join("home")),
             ("XDG_STATE_HOME", self.dir.path().join("state")),
             ("XDG_RUNTIME_DIR", self.runtime.clone()),
@@ -49,6 +57,42 @@ impl Sandbox {
 
     fn log(&self) -> PathBuf {
         self.dir.path().join("state/wtctl/server.log")
+    }
+
+    /// The file that says that auto-start is on.
+    fn registration(&self) -> PathBuf {
+        self.dir.path().join(if cfg!(target_os = "macos") {
+            "home/Library/LaunchAgents/dev.wtctl.server.plist"
+        } else {
+            "home/.config/systemd/user/wtctl.service"
+        })
+    }
+
+    /// Puts programs in place of those of the service manager. They fail when
+    /// `script` does.
+    fn service_manager(&self, script: &str) {
+        let script = format!("#!/bin/sh\n{script}\n");
+        for name in ["systemctl", "launchctl"] {
+            let program = self.bin().join(name);
+            // If this process wrote the file, a test that starts a program at
+            // that moment could keep it open, and it could not be run.
+            Command::new("sh")
+                .args([
+                    "-c",
+                    "mkdir -p \"$1\" && cat > \"$2\" && chmod +x \"$2\"",
+                    "sh",
+                ])
+                .arg(self.bin())
+                .arg(&program)
+                .stdin(script.as_str())
+                .assert()
+                .success();
+        }
+    }
+
+    fn register(&self, text: &str) {
+        fs::create_dir_all(self.registration().parent().unwrap()).unwrap();
+        fs::write(self.registration(), text).unwrap();
     }
 
     /// Runs wtctl to its end. `[SOCKET]` in a snapshot stands for the path of
@@ -144,11 +188,15 @@ struct Server {
 
 impl Server {
     /// Waits for the server to exit with status 0, and returns what it printed.
-    fn exited(mut self) -> String {
+    fn exited(self) -> String {
+        self.exited_with(0)
+    }
+
+    fn exited_with(mut self, status: i32) -> String {
         let mut printed = String::new();
         let stdout = self.process.stdout.as_mut().unwrap();
         stdout.read_to_string(&mut printed).unwrap();
-        assert_eq!(self.process.wait().unwrap().code(), Some(0));
+        assert_eq!(self.process.wait().unwrap().code(), Some(status));
         printed
     }
 }
@@ -173,6 +221,7 @@ fn status_and_stop_without_a_server() {
         .code(0)
         .stdout_eq(str![[r#"
 no server is running at [SOCKET]
+auto-start is off
 
 "#]])
         .stderr_eq(str![""]);
@@ -180,7 +229,7 @@ no server is running at [SOCKET]
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":false,"socket":"[SOCKET]"}}
+{"schema_version":1,"data":{"running":false,"socket":"[SOCKET]","auto_start":false}}
 
 "#]]);
     sandbox
@@ -212,13 +261,14 @@ fn status_and_stop_with_a_server() {
         .code(0)
         .stdout_eq(str![[r#"
 server [VERSION] is running at [SOCKET]
+auto-start is off
 
 "#]]);
     sandbox
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]"}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","auto_start":false}}
 
 "#]]);
     sandbox
@@ -273,7 +323,7 @@ error[server_already_running]: a server is already running for this user
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]"}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","auto_start":false}}
 
 "#]]);
 }
@@ -309,7 +359,7 @@ fn a_server_that_cannot_create_its_directory() {
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":false,"socket":"[SOCKET]"}}
+{"schema_version":1,"data":{"running":false,"socket":"[SOCKET]","auto_start":false}}
 
 "#]]);
 }
@@ -325,7 +375,7 @@ fn a_socket_left_by_a_dead_server_is_replaced() {
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":false,"socket":"[SOCKET]"}}
+{"schema_version":1,"data":{"running":false,"socket":"[SOCKET]","auto_start":false}}
 
 "#]]);
 
@@ -334,7 +384,7 @@ fn a_socket_left_by_a_dead_server_is_replaced() {
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]"}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","auto_start":false}}
 
 "#]]);
 }
@@ -441,7 +491,7 @@ fn no_server_can_run_where_a_socket_path_is_too_long() {
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":false,"socket":"[SOCKET]"}}
+{"schema_version":1,"data":{"running":false,"socket":"[SOCKET]","auto_start":false}}
 
 "#]]);
     sandbox
@@ -463,7 +513,7 @@ fn status_reports_a_server_of_another_version() {
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"0.0.0"}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"0.0.0","auto_start":false}}
 
 "#]]);
     server.join().unwrap();
@@ -500,7 +550,7 @@ fn start_gives_a_detached_server() {
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]"}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","auto_start":false}}
 
 "#]]);
     let log = fs::read_to_string(sandbox.log()).unwrap();
@@ -574,7 +624,7 @@ the server has started
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]"}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","auto_start":false}}
 
 "#]]);
 }
@@ -630,8 +680,9 @@ fn a_server_that_lost_its_socket_exits() {
     fs::remove_file(replaced.socket()).unwrap();
     fs::write(replaced.socket(), "something else").unwrap();
 
+    // A failure, so that a service manager starts the server again.
     for server in servers {
-        server.exited();
+        server.exited_with(1);
     }
     assert_eq!(
         fs::read_to_string(replaced.socket()).unwrap(),
@@ -670,7 +721,161 @@ fn start_waits_for_a_stopping_server_to_exit() {
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]"}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","auto_start":false}}
+
+"#]]);
+}
+
+#[test]
+fn auto_start_is_off_until_it_is_turned_on() {
+    let sandbox = Sandbox::new();
+
+    sandbox
+        .wtctl(&["server", "auto-start"])
+        .code(0)
+        .stdout_eq(str![[r#"
+auto-start is off
+
+"#]]);
+    // Turning it off needs no service manager when there is nothing to remove.
+    for args in [
+        ["server", "auto-start", "--json"].as_slice(),
+        &["server", "auto-start", "off", "--json"],
+    ] {
+        sandbox.wtctl(args).code(0).stdout_eq(str![[r#"
+{"schema_version":1,"data":{"auto_start":false}}
+
+"#]]);
+    }
+}
+
+#[test]
+fn auto_start_needs_a_service_manager() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+
+    let output = sandbox.wtctl(&["server", "auto-start", "on", "--json"]);
+    let printed = String::from_utf8(output.code(1).get_output().stdout.clone()).unwrap();
+    assert!(
+        printed.contains("\"code\":\"auto_start_unavailable\""),
+        "{printed}"
+    );
+    assert!(printed.contains("run `wtctl server start`"), "{printed}");
+
+    assert!(!sandbox.registration().exists());
+    sandbox
+        .wtctl(&["server", "status", "--json"])
+        .code(0)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","auto_start":false}}
+
+"#]]);
+}
+
+/// A server outside the service manager would not come back after a crash.
+#[test]
+fn no_server_is_started_outside_the_service_manager() {
+    let sandbox = Sandbox::new();
+    sandbox.register("");
+    let fails = |args: &[&str]| {
+        let output = sandbox.wtctl(args).code(1);
+        let printed = String::from_utf8(output.get_output().stdout.clone()).unwrap();
+        assert!(
+            printed.contains("\"code\":\"auto_start_unavailable\""),
+            "{printed}"
+        );
+    };
+
+    fails(&["server", "start", "--json"]);
+    sandbox
+        .wtctl(&["server", "status", "--json"])
+        .code(0)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"data":{"running":false,"socket":"[SOCKET]","auto_start":true}}
+
+"#]]);
+
+    // A server that is running is not stopped when none could follow it.
+    let _server = sandbox.serve(&[]);
+    fails(&["server", "restart", "--json"]);
+    fails(&["server", "auto-start", "off", "--json"]);
+    sandbox
+        .wtctl(&["server", "status"])
+        .code(0)
+        .stdout_eq(str![[r#"
+server [VERSION] is running at [SOCKET]
+auto-start is on
+
+"#]]);
+}
+
+#[test]
+fn auto_start_that_is_refused_changes_nothing() {
+    let sandbox = Sandbox::new();
+    sandbox.service_manager(
+        r#"case "$*" in *enable*|*bootstrap*) echo "not today" >&2; exit 1;; esac"#,
+    );
+    sandbox.wtctl(&["server", "start"]).code(0);
+
+    let refused = || {
+        sandbox
+            .wtctl(&["server", "auto-start", "on"])
+            .code(1)
+            .get_output()
+            .stderr
+            .clone()
+    };
+    let printed = String::from_utf8(refused()).unwrap();
+    assert!(
+        printed.starts_with("error[auto_start_failed]: "),
+        "{printed}"
+    );
+    assert!(printed.contains("not today"), "{printed}");
+    assert!(!sandbox.registration().exists());
+    sandbox
+        .wtctl(&["server", "status", "--json"])
+        .code(0)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","auto_start":false}}
+
+"#]]);
+
+    // A registration that was there before is put back. It does not work either,
+    // but the server that was running is not lost with it.
+    sandbox.register("from before");
+    refused();
+    let output = sandbox.wtctl(&["server", "status"]).code(0);
+    let printed = String::from_utf8(output.get_output().stdout.clone()).unwrap();
+    assert!(printed.contains(" is running at "), "{printed}");
+    assert_eq!(
+        fs::read_to_string(sandbox.registration()).unwrap(),
+        "from before"
+    );
+}
+
+#[test]
+fn a_registration_of_another_program_is_not_started() {
+    let sandbox = Sandbox::new();
+    sandbox.service_manager("exit 0");
+    sandbox.register("of another program");
+    let _server = sandbox.serve(&[]);
+
+    let output = sandbox.wtctl(&["server", "restart"]).code(1);
+    let printed = String::from_utf8(output.get_output().stderr.clone()).unwrap();
+    assert!(
+        printed.starts_with("error[auto_start_failed]: "),
+        "{printed}"
+    );
+    assert!(
+        printed.contains("run `wtctl server auto-start on`"),
+        "{printed}"
+    );
+
+    sandbox
+        .wtctl(&["server", "status", "--json"])
+        .code(0)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","auto_start":true}}
 
 "#]]);
 }

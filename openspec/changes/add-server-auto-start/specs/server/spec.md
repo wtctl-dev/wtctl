@@ -34,7 +34,9 @@ that was started by hand. Running the command again SHALL succeed. In JSON,
 `wtctl server auto-start off` SHALL remove the registration, so that no
 server starts at login. A server that was running when the command began
 SHALL be running when it returns. The command SHALL succeed when auto-start
-is already off. In JSON, `data` SHALL hold `auto_start` as `false`.
+is already off. It SHALL remove the registration whatever shell of the user
+turned auto-start on, even when the two have different environment variables
+other than `HOME`. In JSON, `data` SHALL hold `auto_start` as `false`.
 
 #### Scenario: Auto-start is turned off
 - **WHEN** `wtctl server auto-start off --json` is run while auto-start is
@@ -46,6 +48,15 @@ is already off. In JSON, `data` SHALL hold `auto_start` as `false`.
 #### Scenario: Auto-start is already off
 - **WHEN** `wtctl server auto-start off` is run while auto-start is off
 - **THEN** the command succeeds and changes nothing
+
+### Requirement: One change to auto-start at a time
+When several `wtctl server auto-start on` and `off` commands run at the same
+time, they SHALL take effect one after another.
+
+#### Scenario: Two commands turn auto-start on
+- **WHEN** `wtctl server auto-start on` is run twice at the same time
+- **THEN** both commands succeed
+- **AND** `wtctl server auto-start` reports that auto-start is on
 
 ### Requirement: Reporting auto-start
 `wtctl server auto-start`, with no argument, SHALL report whether auto-start
@@ -65,11 +76,8 @@ is on, and SHALL change nothing. In JSON, `data` SHALL hold the boolean
 ### Requirement: A supervised server
 While auto-start is on, the service manager SHALL start the server again
 when it exits with a failure, and SHALL NOT start it again after
-`wtctl server stop`. `wtctl server start` and `wtctl server restart` SHALL
-start the server under the service manager. When the service manager cannot
-be reached, both SHALL fail with the error code `auto_start_unavailable`,
-SHALL NOT start a server outside it, and SHALL leave a running server
-running.
+`wtctl server stop`, even when the server had just failed and was about to be
+started again.
 
 #### Scenario: The server crashes
 - **WHEN** auto-start is on and the server is killed
@@ -81,6 +89,19 @@ running.
 - **THEN** no server is running until the next `wtctl server start` or the
   next login
 
+#### Scenario: The server is stopped right after a crash
+- **WHEN** auto-start is on, the server has crashed, and `wtctl server stop`
+  is run before the service manager has started it again
+- **THEN** no server is running until the next `wtctl server start` or the
+  next login
+
+### Requirement: Starting a supervised server
+While auto-start is on, `wtctl server start` and `wtctl server restart` SHALL
+start the server under the service manager. When the service manager cannot
+be reached, both SHALL fail with the error code `auto_start_unavailable`,
+SHALL NOT start a server outside it, and SHALL leave a running server
+running.
+
 #### Scenario: The server is started again
 - **WHEN** auto-start is on, the server was stopped, and `wtctl server
   start` is run
@@ -91,6 +112,24 @@ running.
   `wtctl server start` is run
 - **THEN** the command fails with the error code `auto_start_unavailable`
 - **AND** no server has been started
+
+### Requirement: A registration of another program
+While auto-start is on, `wtctl server restart`, and `wtctl server start` when
+no server is running, SHALL fail with the error code `auto_start_failed` when
+the registration names another wtctl program, or other directories, than the
+command itself uses. They SHALL leave a running server running, and the
+message SHALL say to run `wtctl server auto-start on`.
+
+#### Scenario: wtctl was upgraded at another path
+- **WHEN** auto-start was turned on by one wtctl program, and `wtctl server
+  restart` is run with another one
+- **THEN** the command fails with the error code `auto_start_failed`
+- **AND** the running server is left untouched
+
+#### Scenario: The shell has other directories
+- **WHEN** auto-start is on, and `wtctl server start` is run with
+  `XDG_STATE_HOME` set to another directory
+- **THEN** the command fails with the error code `auto_start_failed`
 
 ### Requirement: The registered server uses the same directories
 The registration SHALL carry the directory settings that were in force when
@@ -120,10 +159,43 @@ When the system has no service manager that wtctl can register with,
 When the service manager can be reached but refuses to register, start or
 remove the server, the command SHALL fail with the error code
 `auto_start_failed`, and the message SHALL hold what the service manager
-said.
+said. `wtctl server auto-start on` and `off` SHALL then put back the
+registration that was there before, and a server SHALL be running if one was.
+When something could not be put back, the message SHALL say so.
 
 #### Scenario: The registration is refused
 - **WHEN** `wtctl server auto-start on` is run and the service manager
   refuses the registration
 - **THEN** the command fails with the error code `auto_start_failed`
 - **AND** the message holds the service manager's own words
+
+#### Scenario: A server was running
+- **WHEN** a server is running, `wtctl server auto-start on` is run, and the
+  service manager refuses the registration
+- **THEN** `wtctl server status` reports a running server
+- **AND** `wtctl server auto-start` reports what it did before
+
+## MODIFIED Requirements
+
+### Requirement: A server that lost its socket
+A server whose socket was removed or replaced by something else SHALL exit on
+its own within 10 seconds, so that a new server can be started. It SHALL fail
+with the error code `server_socket_lost`, so that a service manager starts it
+again. It SHALL NOT remove what has taken the socket's place.
+
+#### Scenario: The socket is removed
+- **WHEN** the socket of a running server is removed, and 10 seconds have
+  passed
+- **THEN** the server has exited with the error code `server_socket_lost`
+- **AND** `wtctl server start` starts a new one
+
+#### Scenario: Something else takes the socket's place
+- **WHEN** the socket of a running server is replaced by another file
+- **THEN** the server exits
+- **AND** the other file is still there
+
+#### Scenario: The socket is removed while auto-start is on
+- **WHEN** auto-start is on, the socket of the running server is removed, and
+  10 seconds have passed
+- **THEN** a server is running again without any wtctl command having been
+  run

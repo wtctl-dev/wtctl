@@ -30,6 +30,12 @@ pub(super) enum Error {
     #[error("the server did not start: {0}")]
     ServerStartFailed(String),
 
+    #[error("the service manager cannot be reached: {0}")]
+    AutoStartUnavailable(String),
+
+    #[error("{0}")]
+    AutoStartFailed(String),
+
     /// The server that this process ran has failed.
     #[error("{message}")]
     Server { code: ErrorCode, message: String },
@@ -53,6 +59,8 @@ impl Error {
             Self::ServerUnreachable { .. } | Self::NoDirectories(_) => ErrorCode::ServerUnreachable,
             Self::ServerStartFailed(_) => ErrorCode::ServerStartFailed,
             Self::VersionMismatch { .. } => ErrorCode::VersionMismatch,
+            Self::AutoStartUnavailable(_) => ErrorCode::AutoStartUnavailable,
+            Self::AutoStartFailed(_) => ErrorCode::AutoStartFailed,
             Self::Server { code, .. } => *code,
         }
     }

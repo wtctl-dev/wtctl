@@ -101,7 +101,8 @@ of reusable worktrees.
 
 ## Building from source
 
-wtctl is written in Rust and needs a recent stable toolchain.
+wtctl is written in Rust and needs a recent stable toolchain. It also needs a C
+compiler, such as GCC or Clang, because SQLite is compiled into it.
 
 ```sh
 git clone https://github.com/wtctl-dev/wtctl.git

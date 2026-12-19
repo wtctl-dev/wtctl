@@ -1,0 +1,19 @@
+[package]
+name = "wtctl-exec"
+version.workspace = true
+edition.workspace = true
+description = "Running external programs for wtctl"
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+tokio = { workspace = true, features = ["process"] }
+wtctl-platform.workspace = true
+
+[dev-dependencies]
+rustix.workspace = true
+
+[lints]
+workspace = true

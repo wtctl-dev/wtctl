@@ -4,23 +4,78 @@
 //! what the two share lives in `orchestrator` and `protocol`.
 
 mod args;
+mod auto_start;
+mod client;
 mod error;
 mod output;
+mod server;
+mod service;
 mod version;
 
 use std::ffi::OsString;
+use std::fmt::Display;
 use std::process::ExitCode;
 
-use args::{Command, Request};
+use serde::Serialize;
+use wtctl_model::ErrorCode;
 
-/// Runs the command that `args` names, and returns the status to exit with.
-/// `args` starts with the name of the program.
-pub(crate) fn run(args: &[OsString]) -> ExitCode {
-    match args::parse(args) {
-        Ok(Request::Help(text)) => output::help(&text),
-        Ok(Request::Run(command, format)) => match command {
-            Command::Version => output::success(&version::Version::current(), format),
+use args::{Command, Request, ServerCommand, Switch};
+use error::Error;
+use output::Format;
+use service::AutoStart;
+
+/// What is left to do once the CLI has run.
+pub(crate) enum Outcome {
+    Exit(ExitCode),
+    /// Run the server, then report how it ended with `server_ended`.
+    RunServer(Format),
+}
+
+/// Runs the command that `args` names. `args` starts with the name of the
+/// program.
+pub(crate) async fn run(args: &[OsString]) -> Outcome {
+    let (command, format) = match args::parse(args) {
+        Ok(Request::Run(command, format)) => (command, format),
+        Ok(Request::Help(text)) => return Outcome::Exit(output::help(&text)),
+        Err(error) => {
+            return Outcome::Exit(output::failure(&error, args::requested_format(args)));
+        }
+    };
+
+    Outcome::Exit(match command {
+        Command::Version => output::success(&version::Version::current(), format),
+        Command::Server { command: None } => return Outcome::RunServer(format),
+        Command::Server {
+            command: Some(command),
+        } => match command {
+            ServerCommand::Start => report(server::start().await, format),
+            ServerCommand::Status => report(server::status().await, format),
+            ServerCommand::Stop => report(server::stop().await, format),
+            ServerCommand::Restart => report(server::restart().await, format),
+            ServerCommand::AutoStart { switch: None } => {
+                output::success(&AutoStart::current(), format)
+            }
+            ServerCommand::AutoStart {
+                switch: Some(Switch::On),
+            } => report(auto_start::turn_on().await, format),
+            ServerCommand::AutoStart {
+                switch: Some(Switch::Off),
+            } => report(auto_start::turn_off().await, format),
         },
-        Err(error) => output::failure(&error, args::requested_format(args)),
+    })
+}
+
+/// Reports how the server that `Outcome::RunServer` asked for has ended.
+pub(crate) fn server_ended(ended: Result<(), (ErrorCode, String)>, format: Format) -> ExitCode {
+    match ended {
+        Ok(()) => output::nothing(format),
+        Err((code, message)) => output::failure(&Error::Server { code, message }, format),
+    }
+}
+
+fn report<T: Display + Serialize>(result: Result<T, Error>, format: Format) -> ExitCode {
+    match result {
+        Ok(result) => output::success(&result, format),
+        Err(error) => output::failure(&error, format),
     }
 }

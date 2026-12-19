@@ -1,0 +1,129 @@
+//! Running external programs. This is the only place a process is started.
+//!
+//! It does not know what the programs are for, and it does not print.
+
+use std::ffi::{OsStr, OsString};
+use std::io;
+use std::path::Path;
+use std::process::{Child, Command, ExitStatus, Stdio};
+
+/// What the standard streams of a program lead to.
+#[derive(Debug)]
+pub struct Streams {
+    pub input: Stdio,
+    pub output: Stdio,
+    pub error: Stdio,
+}
+
+/// Starts a program that outlives both this process and the terminal, and does
+/// not wait for it. It gets the environment of this process with `variables`
+/// set, but none of its open files.
+pub fn start_detached(
+    program: &Path,
+    args: &[&OsStr],
+    variables: &[(&str, &Path)],
+    directory: &Path,
+    streams: Streams,
+) -> io::Result<Child> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this crate is where programs are started"
+    )]
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .envs(variables.iter().copied())
+        .current_dir(directory)
+        .stdin(streams.input)
+        .stdout(streams.output)
+        .stderr(streams.error);
+    wtctl_platform::detach(&mut command);
+    command.spawn()
+}
+
+/// How a program has ended.
+#[derive(Debug)]
+pub struct Ended {
+    pub status: ExitStatus,
+    /// What it wrote on standard error.
+    pub error: String,
+}
+
+/// Runs a program, and waits for it to end.
+pub async fn run(program: &str, args: &[OsString]) -> io::Result<Ended> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this crate is where programs are started"
+    )]
+    let output = tokio::process::Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()?
+        .wait_with_output()
+        .await?;
+    Ok(Ended {
+        status: output.status,
+        error: String::from_utf8_lossy(&output.stderr).into_owned(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::File;
+    use std::os::fd::AsRawFd;
+
+    use rustix::io::{FdFlags, fcntl_setfd};
+    use rustix::process::{Pid, getpgid};
+
+    use super::*;
+
+    /// A mistake here would show only when a terminal is closed.
+    #[test]
+    fn a_detached_program_has_a_process_group_of_its_own() {
+        let streams = Streams {
+            input: Stdio::piped(),
+            output: Stdio::null(),
+            error: Stdio::null(),
+        };
+        // It runs until its input is closed.
+        let mut child =
+            start_detached(Path::new("cat"), &[], &[], Path::new("/"), streams).unwrap();
+
+        let pid = Pid::from_child(&child);
+        let group = getpgid(Some(pid));
+        child.wait().unwrap();
+
+        assert_eq!(group, Ok(pid));
+    }
+
+    #[test]
+    fn a_detached_program_gets_no_open_files() {
+        let file = File::open("/dev/null").unwrap();
+        // As if this process had inherited the file from its caller.
+        fcntl_setfd(&file, FdFlags::empty()).unwrap();
+
+        let streams = Streams {
+            input: Stdio::null(),
+            output: Stdio::null(),
+            error: Stdio::null(),
+        };
+        let script = format!("test ! -e /dev/fd/{}", file.as_raw_fd());
+        let args = [OsStr::new("-c"), OsStr::new(&script)];
+        let mut child =
+            start_detached(Path::new("sh"), &args, &[], Path::new("/"), streams).unwrap();
+
+        assert!(child.wait().unwrap().success());
+    }
+    #[tokio::test]
+    async fn a_program_is_run_to_its_end() {
+        let args = ["-c", "echo out; echo wrong >&2; exit 3"].map(OsString::from);
+        let ended = run("sh", &args).await.unwrap();
+        assert_eq!(ended.status.code(), Some(3));
+        assert_eq!(ended.error, "wrong\n");
+
+        let missing = run("/nonexistent/program", &[]).await;
+        assert_eq!(missing.unwrap_err().kind(), io::ErrorKind::NotFound);
+    }
+}

@@ -1,0 +1,22 @@
+[package]
+name = "wtctl-registry"
+version.workspace = true
+edition.workspace = true
+description = "The durable record that the wtctl server keeps"
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+rusqlite.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt"] }
+wtctl-platform.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros"] }
+
+[lints]
+workspace = true

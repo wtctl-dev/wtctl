@@ -6,6 +6,24 @@
 pub enum ErrorCode {
     /// wtctl cannot accept the command line.
     Usage,
+    /// The command needs the server, and none is running.
+    ServerNotRunning,
+    ServerAlreadyRunning,
+    ServerStartFailed,
+    /// The server ended because its socket was removed or replaced.
+    ServerSocketLost,
+    /// Something holds the socket, but no answer came from it, so whether a
+    /// server is running cannot be told.
+    ServerUnreachable,
+    /// The CLI and the running server are different versions of wtctl.
+    VersionMismatch,
+    /// The service manager of the system is missing or cannot be reached.
+    AutoStartUnavailable,
+    /// The server could not be registered with the service manager, started by
+    /// it or removed from it.
+    AutoStartFailed,
+    /// A newer wtctl has changed the database, and this one cannot read it.
+    DatabaseTooNew,
 }
 
 impl ErrorCode {
@@ -13,6 +31,15 @@ impl ErrorCode {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Usage => "usage",
+            Self::ServerNotRunning => "server_not_running",
+            Self::ServerAlreadyRunning => "server_already_running",
+            Self::ServerStartFailed => "server_start_failed",
+            Self::ServerSocketLost => "server_socket_lost",
+            Self::ServerUnreachable => "server_unreachable",
+            Self::VersionMismatch => "version_mismatch",
+            Self::AutoStartUnavailable => "auto_start_unavailable",
+            Self::AutoStartFailed => "auto_start_failed",
+            Self::DatabaseTooNew => "database_too_new",
         }
     }
 
@@ -22,6 +49,15 @@ impl ErrorCode {
     pub const fn exit_status(self) -> u8 {
         match self {
             Self::Usage => 2,
+            Self::ServerNotRunning
+            | Self::ServerAlreadyRunning
+            | Self::ServerStartFailed
+            | Self::ServerSocketLost
+            | Self::ServerUnreachable
+            | Self::VersionMismatch
+            | Self::AutoStartUnavailable
+            | Self::AutoStartFailed
+            | Self::DatabaseTooNew => 1,
         }
     }
 }

@@ -192,7 +192,8 @@ them by hand: the same `PATH`, the same toolchain versions.
   them.
 - It allocates what must be unique across the machine, such as ports and
   environment IDs.
-- It lets only one command at a time change an environment.
+- It holds nothing between requests. Each request from the CLI is one atomic
+  change or one read, and is safe to repeat.
 - It runs the jobs nobody is present for: removing the environment of a
   deleted worktree, suspending and releasing idle environments, and
   reclaiming leases held by dead sessions.
@@ -220,10 +221,11 @@ and may change until 1.0.
 ### Server and registry
 
 - **SRV-1** (phase 1). One binary runs as the CLI or as the server.
-  `wtctl server` runs the server in the foreground, and `wtctl server -d`
-  runs it detached.
-- **SRV-2** (phase 1). If no server is running, the CLI starts one in the
-  background and carries on.
+  `wtctl server` runs the server in the foreground. `wtctl server start`,
+  `stop` and `restart` manage a detached server, and `wtctl server status`
+  reports on it.
+- **SRV-2** (phase 1). If no server is running, a command that needs one
+  fails and says how to start it. The CLI never starts a server on its own.
 - **SRV-3** (phase 1). There is one server per user account. It listens on a
   Unix socket that only its owner can use, checks the caller's user ID on
   each connection, and opens no network port.
@@ -233,18 +235,19 @@ and may change until 1.0.
   CLI changes them by asking the server.
 - **SRV-6** (phase 1). The CLI records each resource in the registry before
   it creates it, so a resource left behind by a crash can always be found.
-- **SRV-7** (phase 1). Only one command at a time changes an environment. A
-  second command waits, and fails with a "busy" error after a timeout.
-  Commands that only read, and `wtctl exec`, never wait. Commands on
-  different environments never wait for each other.
-- **SRV-8** (phase 1). If the CLI stops part-way through a change, the server
-  frees the environment and marks it failed. Running the command again
-  resumes the work.
+- **SRV-7** (phase 1). Each request the CLI makes to the server is one atomic
+  change or one read, and is safe to repeat. The server holds no locks and
+  nothing else between requests, so commands in different worktrees never
+  wait for each other.
+- **SRV-8** (phase 1). If the CLI stops part-way through a change, nothing
+  has to react. What it created is already recorded (see SRV-6), and running
+  the command again resumes the work.
 - **SRV-9** (phase 1). Registry state survives a crash or a restart of the
   server.
-- **SRV-10** (phase 1). The CLI and the server compare versions on every
-  connection. After an upgrade, an older server finishes its current requests
-  and restarts from the new binary.
+- **SRV-10** (phase 1). Every request carries the version of the CLI that
+  sent it. When it differs from the server's version, the command fails and
+  says to restart the server. `wtctl server stop`, `restart` and `status`
+  work across versions. Installing a new version stops a running server.
 - **SRV-11** (phase 1). When a worktree that has an environment is deleted,
   the server removes the environment. A pooled worktree is the exception (see
   POOL-7).
@@ -254,9 +257,10 @@ and may change until 1.0.
 - **SRV-13** (phase 1). Unattended removal runs the project's destroy hooks.
   If the removal fails, `wtctl status` shows it and `wtctl cleanup` retries
   it.
-- **SRV-14** (phase 4). An install command registers the server to start at
-  login, as a launchd agent on macOS or a systemd user service on Linux.
-  Without it, the server starts with the next wtctl command and catches up.
+- **SRV-14** (phase 1). `wtctl server auto-start on` registers the server to
+  start at login, as a launchd agent on macOS or a systemd user service on
+  Linux, and `wtctl server auto-start off` removes the registration. Without
+  it, the server is started by hand with `wtctl server start`.
 
 ### Worktrees and environments
 
@@ -280,8 +284,9 @@ and may change until 1.0.
 - **ENV-8** (phase 1). The main checkout's environment is never released or
   removed automatically. Resetting or removing it needs an explicit flag.
 - **ENV-9** (phase 1). Each environment has a stable ID that the server
-  issues. Resource names are built from the project and that ID, not from the
-  branch, so they do not change when a worktree changes branch.
+  issues. The CLI keeps the ID in the worktree and sends it with every later
+  request. Resource names are built from the project and that ID, not from
+  the branch, so they do not change when a worktree changes branch.
 - **ENV-10** (phase 1). Running `wtctl attach` again brings an environment in
   line with its config: it adds what is new and updates the variables.
   Removing a resource the config no longer lists needs an explicit flag.
@@ -371,11 +376,10 @@ and may change until 1.0.
   with a command, once per project. Every environment of that project
   receives it as a variable.
 - **VLT-3** (phase 1). Vault values stay on the machine and can be read only
-  by the user who owns them. Until phase 5 they are stored unencrypted, and
-  the documentation says so.
-- **VLT-4** (phase 5). Vault values are encrypted at rest. The key is kept in
-  the macOS Keychain or the Linux secret service, with a key file only the
-  user can read as the fallback.
+  by the user who owns them.
+- **VLT-4** (phase 1). Vault values are encrypted at rest, in the same store
+  as the registry. The key is kept in the macOS Keychain or the Linux secret
+  service, with a key file only the user can read as the fallback.
 
 ### Adapters and resources
 
@@ -586,6 +590,8 @@ what is specific to the requirements above.
 - wtctl ships as a single binary with no runtime to install.
 - The first release offers prebuilt binaries for Linux and macOS, and an
   install script that downloads the right one. Other channels come later.
+- On an upgrade, the install script stops a running server before it
+  replaces the binary.
 
 ### Speed
 
@@ -620,8 +626,6 @@ The documentation must state each of these plainly.
   apart between environments, and away from other users. It does not hide an
   environment's secrets from the agent working in it, or from any process
   running as the same user.
-- **The vault is not encrypted before phase 5.** Until then it is protected
-  by file permissions only.
 - **A shared namespace shares data.** A worktree that shares a namespace with
   the main checkout writes into the main checkout's data.
 - **Sandboxes need opening.** The CLI runs the adapters, so an agent's
@@ -635,11 +639,10 @@ The order is planned and may change.
 
 | Phase | What it delivers |
 | --- | --- |
-| 1. Core | The server with its registry and vault, attaching environments to worktrees, the main checkout's environment, the project config with namespaces, variables and their delivery, ports and names, cache and file copying, hooks, the CLI, the agent skill, sandbox settings for Claude Code and Codex, and the Postgres adapter on an existing server. |
+| 1. Core | The server with its registry and encrypted vault, starting the server at login, attaching environments to worktrees, the main checkout's environment, the project config with namespaces, variables and their delivery, ports and names, cache and file copying, hooks, the CLI, the agent skill, sandbox settings for Claude Code and Codex, and the Postgres adapter on an existing server. |
 | 2. Golden copies and namespace subsets | Saving a golden copy and cloning from it, for Postgres. Attaching only some namespaces. `wtctl check`. |
 | 3. Docker and Compose | Containers and Compose projects per environment, shared services, and a Postgres server per environment. |
-| 4. Pool and idle environments | Pooled worktrees with lease and return, reclaiming leases, suspending and releasing idle environments, harness worktree hooks, and starting the server at login. |
-| 5. Vault encryption | Vault values encrypted at rest. |
+| 4. Pool and idle environments | Pooled worktrees with lease and return, reclaiming leases, suspending and releasing idle environments, and harness worktree hooks. |
 
 More adapters are added after phase 1 as demand shows, not as a phase of
 their own.
@@ -707,6 +710,9 @@ Each is settled in the OpenSpec change named, not before.
 | --- | --- |
 | Where does wtctl create worktrees when the project config does not say? | Phase 1 |
 | Where does a destroy hook run when its worktree no longer exists? | Phase 1 |
+| Where in the worktree is the environment ID kept, and what happens when a worktree is moved or copied? | Phase 1 |
+| Must two commands in the same worktree be kept from changing its environment at the same time? | Phase 1 |
+| What moves an environment out of "Provisioning" when the command that was setting it up was killed? | Phase 1 |
 | Which sandbox settings do Claude Code and Codex need? | Phase 1 |
 | How are release binaries built and published? | Phase 1 |
 | How does a namespace isolate a service that cannot be cloned, such as a cache or a broker: its own instance, or a name prefix on a shared one? | The adapter's own change |

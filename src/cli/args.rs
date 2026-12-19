@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 
 use clap::error::ErrorKind;
-use clap::{CommandFactory, Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 
 use super::error::{Advice, Error};
 use super::output::Format;
@@ -46,6 +46,39 @@ enum CliCommand {
 pub(super) enum Command {
     /// Print the version of wtctl
     Version,
+
+    /// Run the server in the foreground until it is stopped
+    Server {
+        #[command(subcommand)]
+        command: Option<ServerCommand>,
+    },
+}
+
+#[derive(Subcommand)]
+pub(super) enum ServerCommand {
+    /// Start a server that keeps running after the terminal is closed
+    Start,
+
+    /// Print whether the server is running, its version and its socket
+    Status,
+
+    /// Stop the server, and wait until it has exited
+    Stop,
+
+    /// Stop the server, whatever its version, and start a new one
+    Restart,
+
+    /// Print whether the server starts at login, or turn that on or off
+    AutoStart {
+        /// Leave it out to change nothing
+        switch: Option<Switch>,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub(super) enum Switch {
+    On,
+    Off,
 }
 
 pub(super) enum Request {

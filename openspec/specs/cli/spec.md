@@ -11,12 +11,20 @@ behaviour of any other command belongs to that command's own capability.
 
 ### Requirement: Human output by default
 Without `--json`, a command SHALL print its result as text on standard
-output.
+output. A command that succeeds SHALL print nothing on standard error. The
+server running in the foreground is the one exception: it writes its log on
+standard error.
 
 #### Scenario: A command succeeds without `--json`
-- **WHEN** a command succeeds and `--json` was not given
+- **WHEN** a command other than the foreground server succeeds and `--json`
+  was not given
 - **THEN** its result is printed as text on standard output
 - **AND** nothing is printed on standard error
+
+#### Scenario: The foreground server writes its log
+- **WHEN** `wtctl server` is run without `--json`
+- **THEN** its log is written on standard error
+- **AND** nothing is printed on standard output
 
 ### Requirement: JSON output on request
 wtctl SHALL accept a `--json` flag before or after the command name. With it,

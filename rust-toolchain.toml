@@ -1,0 +1,7 @@
+# The Rust version every developer, agent and CI run uses. rustup reads this
+# file and installs the version on first use. A new Rust release can add
+# Clippy warnings, which fail the checks, so the version changes only in a
+# pull request of its own.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]

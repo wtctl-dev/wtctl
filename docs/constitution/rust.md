@@ -151,6 +151,8 @@ something the code cannot, and never to fill a gap or satisfy a tool.
 
 ## Lints and formatting
 
+- The Rust version is pinned in `rust-toolchain.toml`. It is raised in a pull
+  request of its own, which also fixes whatever the new version's lints flag.
 - Code is formatted with `rustfmt` and its default settings.
 - An exception to a lint is written as `#[expect(..., reason = "...")]` on
   the smallest piece of code it applies to. `#[allow]` is not used.

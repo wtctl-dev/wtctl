@@ -14,7 +14,8 @@ use std::io;
 use std::time::Duration;
 
 use tokio::task::JoinSet;
-use tokio::time::{Instant, sleep, sleep_until};
+use tokio::time::{Instant, interval, sleep, sleep_until};
+use tracing::{info, warn};
 use wtctl_model::ErrorCode;
 use wtctl_platform::{
     Caller, ClaimError, Directories, Listener, NoDirectories, ServerLock, StopSignals,
@@ -28,6 +29,10 @@ const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
 /// as a caller may take to send its request, and shorter than a stop command
 /// waits for the exit.
 const STOP_LIMIT: Duration = Duration::from_secs(5);
+
+/// How often the server checks that callers can still find it. With
+/// `STOP_LIMIT`, it is how long a server without its socket can live on.
+const SOCKET_CHECK: Duration = Duration::from_secs(5);
 
 /// Why the server could not start.
 #[derive(Debug, thiserror::Error)]
@@ -54,16 +59,18 @@ impl Error {
 /// Runs the server until it is asked to stop. The process must exit when this
 /// returns.
 pub(crate) async fn run() -> Result<(), Error> {
+    log::init();
     let directories = Directories::from_env()?;
     // Before there is a socket, so that a signal can never leave one behind.
     let mut signals = StopSignals::new().map_err(Error::Signals)?;
     let lock = ServerLock::acquire(&directories)?;
     let listener = Listener::bind(lock, &directories)?;
-    log::line(format_args!("listening on {}", listener.path().display()));
+    info!("listening on {}", listener.path().display());
 
     let mut connections = JoinSet::new();
     let mut waiting_for_exit = Vec::new();
     let mut deadline = None;
+    let mut socket_checks = interval(SOCKET_CHECK);
     loop {
         tokio::select! {
             // In this order, so that callers who keep coming cannot put off
@@ -72,8 +79,16 @@ pub(crate) async fn run() -> Result<(), Error> {
 
             () = sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => break,
             signal = signals.received(), if deadline.is_none() => {
-                log::line(format_args!("stopping: received the {signal} signal"));
+                info!("stopping: received the {signal} signal");
                 deadline = Some(Instant::now() + STOP_LIMIT);
+            }
+            // A server that nobody can find would hold its lock for good, and so
+            // keep every new server out.
+            _ = socket_checks.tick(), if deadline.is_none() => {
+                if listener.is_lost() {
+                    warn!("stopping: the socket was removed or replaced");
+                    deadline = Some(Instant::now() + STOP_LIMIT);
+                }
             }
             // Only an empty set may fail the pattern. Any other failure would
             // leave the remaining connections unwatched until the next event.
@@ -81,7 +96,7 @@ pub(crate) async fn run() -> Result<(), Error> {
                 if let Ok(Some(stream)) = ended {
                     waiting_for_exit.push(stream);
                     if deadline.is_none() {
-                        log::line("stopping: a stop command asked for it");
+                        info!("stopping: a stop command asked for it");
                         deadline = Some(Instant::now() + STOP_LIMIT);
                     }
                 }
@@ -90,11 +105,11 @@ pub(crate) async fn run() -> Result<(), Error> {
             // connect but got no answer could not tell what had happened.
             caller = listener.accept() => match caller {
                 Ok(Caller::Owner(stream)) => {
-                    connections.spawn(connection::handle(stream));
+                    connections.spawn(connection::handle(stream, deadline.is_some()));
                 }
-                Ok(Caller::Other) => log::line("refused a connection from another user"),
+                Ok(Caller::Other) => warn!("refused a connection from another user"),
                 Err(error) => {
-                    log::line(format_args!("could not accept a connection: {error}"));
+                    warn!("could not accept a connection: {error}");
                     sleep(ACCEPT_PAUSE).await;
                 }
             },
@@ -103,7 +118,7 @@ pub(crate) async fn run() -> Result<(), Error> {
     }
     drop(listener);
 
-    // A stop command takes the end of its connection to mean that the server
+    // A caller that waits takes the end of its connection to mean that the server
     // has exited. Only the end of the process may close it.
     for stream in waiting_for_exit {
         std::mem::forget(stream);

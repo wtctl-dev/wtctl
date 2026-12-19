@@ -90,6 +90,11 @@ uses the standard library's `Command`, and holds the one lint exception for
 it. The new process group is a Unix setting, so `wtctl-platform` applies it
 to the command that `wtctl-exec` is about to start.
 
+The child also gets none of the files its caller had open. A server that kept
+them would hold a caller's file lock, or the end of a pipe a tool waits on,
+until it stops. `wtctl-platform` marks them to be closed, with the `close_fds`
+crate. Doing that needs `unsafe` code, which wtctl does not have.
+
 Starting a process is a single short call, so it does not block the runtime
 in any way that matters. The crate gains the general "run and wait" function
 when the first change needs one.
@@ -99,6 +104,7 @@ when the first change needs one.
 ```
  start
    |-- ask for status --> same version running      --> started: false
+   |                  --> it is stopping           --> wait for its exit
    |                  --> another version running   --> fail: version_mismatch
    |                  --> not running:
    |-- prepare the log file
@@ -106,8 +112,8 @@ when the first change needs one.
    |-- every 50 ms, for at most 10 seconds:
    |       the server answers a status request  --> started: true
    |       the child has exited, and no server
-   |         answers                            --> fail: server_start_failed
-   +-- time is up                               --> fail: server_start_failed
+   |         answers for another second         --> fail: server_start_failed
+   +-- time is up: end the child                --> fail: server_start_failed
 ```
 
 The failure message names the log file, because the child's own reason is
@@ -117,7 +123,24 @@ Two `start` commands at the same moment each start a child. The lock from
 `add-server-socket` lets one child win, and the other exits. Both commands
 then find a server that answers, and both succeed. The spec's `started`
 therefore means "a server is now running that was not when the command
-began", and not "this command's child is the server".
+began", and not "this command's child is the server". The child that lost can
+exit before the winner listens, which is what the extra second is for. The
+price is that a real failure takes a second longer to report.
+
+A child that has not answered in time is killed. Otherwise a server could come
+up after its caller was told that there is none, or a stuck one could hold the
+lock for good.
+
+A stopping server still answers, for up to 5 seconds. Its reply to `status`
+now says that it is stopping, and it keeps that connection open until it
+exits, as it does for `stop`. This field passes only between a CLI and a
+server of the same version, so it is not part of what every release must
+understand. `wtctl server status` still reports such a server as running.
+
+A server that exits resets the connections it has not answered. The CLI then
+connects again, at most twice, and so learns whether a server is still there.
+Without this, commands that run beside a `restart` can fail with
+`server_unreachable`.
 
 ### 5. The log file
 
@@ -125,17 +148,26 @@ began", and not "this command's child is the server".
 with mode `0600`, creating the directory if needed. If the file is larger
 than 1 MiB, it is first renamed to `server.log.old`.
 
+`start` takes the server's lock for the moment of the rename, and leaves the
+file alone when it cannot. So the log of a running server stays in its place,
+and of several `start` commands only one moves the file.
+
 Renaming at start, and never while a server runs, keeps the server free of
 any code for log files: it writes on standard error, and `start` decides
 where that leads. The server logs a few lines an hour at most, so the limit
 is only passed between starts.
 
-Each line starts with the time in UTC, such as `2026-12-19T21:04:05Z`. The
-log module formats it from the system clock with its own arithmetic.
+The server logs with the `tracing` crate, and `tracing-subscriber` writes
+each line on standard error. A line starts with the time in UTC and the
+level, such as `2026-12-19T21:04:05.123456Z  INFO`. The subscriber formats
+the time itself, so no date and time crate is needed.
 
-*Alternative:* a date and time crate. It is rejected for now: turning a
-count of seconds into a UTC date is about twenty lines of well-known
-arithmetic, and wtctl formats a time nowhere else yet.
+A server that cannot start ends with the error of `wtctl server`, and that
+line carries no time. The `cli` spec fixes the form of a failure, and the
+server does not know that its standard error is a log file.
+
+*Alternative:* write the lines, and work out the date, by hand. It avoids two
+dependencies, but it is code to keep and test that `tracing` gives for free.
 
 ### 6. `restart` is `stop`, then `start`
 
@@ -209,16 +241,20 @@ and stop any server they started. They cover these:
 - The socket of a running server is removed: the server exits with status 0,
   and `start` then works. With a file put in its place, that file is still
   there afterwards.
-- A program started by `wtctl-exec` is in a process group of its own. This
-  one is a unit test in the crate, because a mistake here shows only when a
-  terminal is closed.
+- `start` while a server is stopping waits for its exit, and starts a new one.
+- A program started by `wtctl-exec` is in a process group of its own, and gets
+  none of its caller's open files. These are unit tests in the crate, because
+  a mistake here shows only when a terminal is closed or a lock stays held.
+- A server that never answers is killed. This is a unit test as well, so that
+  it need not wait for 10 seconds.
 
 `restart` across versions is covered by those parts together: `stop` across
 versions is tested in `add-server-socket`, and what follows is the plain
 `start`.
 
 No automated test closes a terminal. That the server outlives its terminal
-is checked by hand once, on Linux and on macOS.
+is checked by hand once, on Linux. The check on macOS comes later, together
+with the rest of the work on macOS.
 
 ## Risks / Trade-offs
 
@@ -228,8 +264,8 @@ is checked by hand once, on Linux and on macOS.
 - [The server stays in the session of the terminal that started it, so
   something that signals a whole session, and not only its foreground
   group, would still end it] → Neither system's terminals do that when they
-  close. The by-hand check on both systems is what confirms it, and a new
-  session is the way out if a case turns up.
+  close. The by-hand check confirms it on Linux. On macOS it is not confirmed
+  yet. A new session is the way out if a case turns up.
 - [The server inherits the environment of whatever ran `start`, such as an
   agent's shell] → The server uses its environment only to find its
   directories. Unattended work will use the environment recorded when an

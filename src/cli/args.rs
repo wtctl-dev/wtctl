@@ -56,11 +56,17 @@ pub(super) enum Command {
 
 #[derive(Subcommand)]
 pub(super) enum ServerCommand {
+    /// Start a server that keeps running after the terminal is closed
+    Start,
+
     /// Print whether the server is running, its version and its socket
     Status,
 
     /// Stop the server, and wait until it has exited
     Stop,
+
+    /// Stop the server, whatever its version, and start a new one
+    Restart,
 }
 
 pub(super) enum Request {

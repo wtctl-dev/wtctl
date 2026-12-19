@@ -1,12 +1,18 @@
+use std::io;
 use std::path::Path;
 use std::time::Duration;
 
 use tokio::io::AsyncReadExt;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 use wtctl_platform::{ConnectError, Stream};
 
 use super::error::Error;
-use crate::protocol::{self, Answer, ErrorKind, Request};
+use crate::protocol::{self, Answer, ErrorKind, Reply, Request};
+
+/// How often a request is sent when the connection is reset.
+const ATTEMPTS: usize = 3;
+
+const RESET_PAUSE: Duration = Duration::from_millis(50);
 
 const EXIT_LIMIT: Duration = Duration::from_secs(10);
 
@@ -14,33 +20,37 @@ const EXIT_LIMIT: Duration = Duration::from_secs(10);
 pub(super) struct Answered {
     /// The version of the server.
     pub(super) version: String,
+    /// It was already stopping when it was asked.
+    pub(super) stopping: bool,
     stream: Stream,
 }
 
 /// Sends one request to the server that listens on `socket`, and reads its
 /// reply.
 pub(super) async fn send(socket: &Path, request: Request) -> Result<Answered, Error> {
-    let mut stream = match wtctl_platform::connect(socket).await {
-        Ok(stream) => stream,
-        Err(ConnectError::NoListener) => {
-            return Err(Error::ServerNotRunning {
-                socket: socket.to_owned(),
-            });
+    let mut attempts = 1;
+    let (reply, stream) = loop {
+        match exchange(socket, request).await {
+            Ok(answered) => break answered,
+            Err(Failure::Connect(ConnectError::NoListener)) => {
+                return Err(Error::ServerNotRunning {
+                    socket: socket.to_owned(),
+                });
+            }
+            // A server that exits resets the connections it has not answered.
+            // Connecting again tells whether one is still there.
+            Err(failure) if failure.is_reset() && attempts < ATTEMPTS => {
+                attempts += 1;
+                sleep(RESET_PAUSE).await;
+            }
+            Err(failure) => return Err(unreachable(socket, &failure.to_string())),
         }
-        Err(error) => return Err(unreachable(socket, &error.to_string())),
     };
-
-    let exchange = async {
-        protocol::write_request(&mut stream, request).await?;
-        protocol::read_reply(&mut stream).await
-    };
-    let reply = exchange
-        .await
-        .map_err(|error: protocol::Error| unreachable(socket, &error.to_string()))?;
 
     match reply.answer {
-        Answer::Ok {} => Ok(Answered {
+        Answer::Ok { stopping } => Ok(Answered {
             version: reply.version,
+            stopping,
             stream,
         }),
         Answer::Error {
@@ -52,8 +62,8 @@ pub(super) async fn send(socket: &Path, request: Request) -> Result<Answered, Er
 }
 
 impl Answered {
-    /// Waits for the server to exit. A server that was asked to stop keeps the
-    /// connection open for as long as it lives.
+    /// Waits for the server to exit. A server that is stopping, or was asked to
+    /// stop, keeps the connection open for as long as it lives.
     pub(super) async fn exited(mut self, socket: &Path) -> Result<(), Error> {
         // However the connection ends, the server is gone.
         match timeout(EXIT_LIMIT, self.stream.read_to_end(&mut Vec::new())).await {
@@ -61,12 +71,43 @@ impl Answered {
             Err(_) => Err(unreachable(
                 socket,
                 &format!(
-                    "it agreed to stop, but has not exited after {} seconds",
+                    "it is stopping, but has not exited after {} seconds",
                     EXIT_LIMIT.as_secs()
                 ),
             )),
         }
     }
+}
+
+/// Why a request got no reply.
+#[derive(Debug, thiserror::Error)]
+enum Failure {
+    #[error(transparent)]
+    Connect(#[from] ConnectError),
+    #[error(transparent)]
+    Exchange(#[from] protocol::Error),
+}
+
+impl Failure {
+    /// The reset can show as early as while connecting.
+    fn is_reset(&self) -> bool {
+        let (Self::Connect(ConnectError::Other(error))
+        | Self::Exchange(protocol::Error::Io(error))) = self
+        else {
+            return false;
+        };
+        matches!(
+            error.kind(),
+            io::ErrorKind::ConnectionReset | io::ErrorKind::BrokenPipe
+        )
+    }
+}
+
+async fn exchange(socket: &Path, request: Request) -> Result<(Reply, Stream), Failure> {
+    let mut stream = wtctl_platform::connect(socket).await?;
+    protocol::write_request(&mut stream, request).await?;
+    let reply = protocol::read_reply(&mut stream).await?;
+    Ok((reply, stream))
 }
 
 fn unreachable(socket: &Path, reason: &str) -> Error {

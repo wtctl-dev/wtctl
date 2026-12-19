@@ -9,6 +9,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+close_fds.workspace = true
 rustix.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["net", "signal"] }

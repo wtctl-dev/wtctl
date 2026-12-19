@@ -152,7 +152,36 @@ and the message of `version_mismatch` says to run `wtctl server restart`.
 The specs fix only that each message says what to do, so no requirement
 changes.
 
-### 8. Platforms
+### 8. A server without its socket exits
+
+Something other than wtctl can remove the socket while the server runs: a
+cleanup of the runtime directory, or a login manager that clears it when the
+user logs out. A detached server can outlive that, and would then be stuck:
+`status` and `stop` find no server, and `start` fails because the old one
+still holds its lock. Only killing the process by hand would help.
+
+So every 5 seconds the server checks that the path of its socket still names
+the socket it created, by comparing device and inode. If not, it logs the
+reason and stops the same way as for a signal. Whatever is at the path by then
+is not its own, so it leaves that alone. The next `start` works.
+
+This holds for every server, not only a detached one, because there is one
+server code path. It is added here because a detached server is the one that
+meets the problem.
+
+Until the next check, `start` can still fail with `server_start_failed`.
+Running it again a few seconds later works.
+
+*Alternatives:*
+
+- *Create the socket again.* It is rejected because the lock file beside the
+  socket may be gone too, so another server could have taken the place, and
+  because the directory may not exist any more.
+- *Ask the system to report changes to the directory.* Linux and macOS do
+  that in different ways, and one file check every 5 seconds costs nothing
+  that matters.
+
+### 9. Platforms
 
 Process groups are Unix-only. The setting lives in `wtctl-platform`, behind
 one function that says "keep this program apart from the terminal". On
@@ -162,7 +191,7 @@ instead.
 File modes are Unix-only as well. `add-server-socket` already names their
 Windows counterpart.
 
-### 9. Tests
+### 10. Tests
 
 The integration tests use the private directories of `add-server-socket`,
 and stop any server they started. They cover these:
@@ -177,6 +206,9 @@ and stop any server they started. They cover these:
   larger than 1 MiB is moved aside.
 - A listener in the test that answers with another version: `start` fails
   with `version_mismatch`.
+- The socket of a running server is removed: the server exits with status 0,
+  and `start` then works. With a file put in its place, that file is still
+  there afterwards.
 - A program started by `wtctl-exec` is in a process group of its own. This
   one is a unit test in the crate, because a mistake here shows only when a
   terminal is closed.

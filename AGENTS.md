@@ -9,6 +9,9 @@ wtctl supports Linux and macOS, and WSL2 as Linux. Native Windows has no date
 yet. Keep platform-specific code isolated, so it can be added without
 reworking the core.
 
+`website/` holds the Astro site for wtctl.dev. It uses pnpm, and is separate
+from the Rust workspace.
+
 The code is the documentation: read it to learn how wtctl works. This file
 holds only what the code cannot tell you. Keep it short, and do not record
 design decisions here.

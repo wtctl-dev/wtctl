@@ -110,6 +110,17 @@ cargo build
 cargo test
 ```
 
+## Website
+
+The source of [wtctl.dev](https://wtctl.dev) is in [`website/`](website). It
+is an [Astro](https://astro.build) site and uses pnpm.
+
+```sh
+cd website
+pnpm install
+pnpm run dev
+```
+
 ## Contributing
 
 wtctl is open source, and

@@ -12,9 +12,9 @@ comes as ideas and feedback, not as code.
 
 ## What is not accepted
 
-- **Pull requests.** wtctl does not accept code contributions at this time. A
-  pull request from outside the maintainers is closed with a pointer to this
-  document. To get something changed, open an issue that describes it.
+- **Pull requests.** wtctl does not accept code contributions at this time.
+  Only maintainers can open a pull request. To get something changed, open an
+  issue that describes it.
 
 This may change as the project matures. When it does, this document will say
 so.

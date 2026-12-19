@@ -7,7 +7,7 @@ use tokio::time::{sleep, timeout};
 use wtctl_platform::{ConnectError, Stream};
 
 use super::error::Error;
-use crate::protocol::{self, Answer, ErrorKind, Reply, Request};
+use crate::protocol::{self, Answer, Database, ErrorKind, Reply, Request};
 
 /// How often a request is sent when the connection is reset.
 const ATTEMPTS: usize = 3;
@@ -22,6 +22,8 @@ pub(super) struct Answered {
     pub(super) version: String,
     /// It was already stopping when it was asked.
     pub(super) stopping: bool,
+    /// What it said of its database, if that was asked.
+    pub(super) database: Option<Database>,
     stream: Stream,
 }
 
@@ -48,9 +50,10 @@ pub(super) async fn send(socket: &Path, request: Request) -> Result<Answered, Er
     };
 
     match reply.answer {
-        Answer::Ok { stopping } => Ok(Answered {
+        Answer::Ok { stopping, database } => Ok(Answered {
             version: reply.version,
             stopping,
+            database,
             stream,
         }),
         Answer::Error {

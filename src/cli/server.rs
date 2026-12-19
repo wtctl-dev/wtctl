@@ -13,7 +13,7 @@ use wtctl_platform::Directories;
 use super::client;
 use super::error::Error;
 use super::service::{AutoStart, Service};
-use crate::protocol::Request;
+use crate::protocol::{Database, Request};
 
 /// How long a server that was started may take to answer.
 const START_LIMIT: Duration = Duration::from_secs(10);
@@ -31,23 +31,34 @@ pub(super) struct Status {
     #[serde(skip_serializing_if = "Option::is_none")]
     version: Option<String>,
     #[serde(flatten)]
+    database: Option<DatabaseStatus>,
+    #[serde(flatten)]
     auto_start: AutoStart,
+}
+
+#[derive(Serialize)]
+struct DatabaseStatus {
+    #[serde(rename = "database")]
+    path: String,
+    #[serde(rename = "database_layout")]
+    layout: u32,
 }
 
 pub(super) async fn status() -> Result<Status, Error> {
     let socket = Directories::from_env()?.socket();
-    let version = match client::send(&socket, Request::Status).await {
-        Ok(server) => Some(server.version),
+    let (version, database) = match client::send(&socket, Request::Status).await {
+        Ok(server) => (Some(server.version), server.database),
         // Its refusal says all there is to report about a server of another
         // version.
-        Err(Error::VersionMismatch { server }) => Some(server),
-        Err(Error::ServerNotRunning { .. }) => None,
+        Err(Error::VersionMismatch { server }) => (Some(server), None),
+        Err(Error::ServerNotRunning { .. }) => (None, None),
         Err(error) => return Err(error),
     };
     Ok(Status {
         running: version.is_some(),
         socket: socket.display().to_string(),
         version,
+        database: database.map(|Database { path, layout }| DatabaseStatus { path, layout }),
         auto_start: AutoStart::current(),
     })
 }
@@ -57,6 +68,9 @@ impl fmt::Display for Status {
         match &self.version {
             Some(version) => write!(f, "server {version} is running at {}", self.socket)?,
             None => write!(f, "no server is running at {}", self.socket)?,
+        }
+        if let Some(DatabaseStatus { path, layout }) = &self.database {
+            write!(f, "\nits database is {path}, with layout version {layout}")?;
         }
         write!(f, "\n{}", self.auto_start)
     }

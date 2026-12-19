@@ -22,6 +22,8 @@ pub enum ErrorCode {
     /// The server could not be registered with the service manager, started by
     /// it or removed from it.
     AutoStartFailed,
+    /// A newer wtctl has changed the database, and this one cannot read it.
+    DatabaseTooNew,
 }
 
 impl ErrorCode {
@@ -37,6 +39,7 @@ impl ErrorCode {
             Self::VersionMismatch => "version_mismatch",
             Self::AutoStartUnavailable => "auto_start_unavailable",
             Self::AutoStartFailed => "auto_start_failed",
+            Self::DatabaseTooNew => "database_too_new",
         }
     }
 
@@ -53,7 +56,8 @@ impl ErrorCode {
             | Self::ServerUnreachable
             | Self::VersionMismatch
             | Self::AutoStartUnavailable
-            | Self::AutoStartFailed => 1,
+            | Self::AutoStartFailed
+            | Self::DatabaseTooNew => 1,
         }
     }
 }

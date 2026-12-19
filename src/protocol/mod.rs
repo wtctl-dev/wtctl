@@ -63,10 +63,20 @@ pub(crate) enum Answer {
         /// the connection open for as long as it lives.
         #[serde(default, skip_serializing_if = "Not::not")]
         stopping: bool,
+        /// Only the answer to `Request::Status` holds it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        database: Option<Database>,
     },
     Error {
         kind: ErrorKind,
     },
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Database {
+    pub(crate) path: String,
+    /// The version of its layout.
+    pub(crate) layout: u32,
 }
 
 /// There is no text here, because the CLI owns all wording.

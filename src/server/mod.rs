@@ -12,6 +12,7 @@ mod log;
 use std::future::ready;
 use std::io;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::task::JoinSet;
@@ -21,6 +22,7 @@ use wtctl_model::ErrorCode;
 use wtctl_platform::{
     Caller, ClaimError, Directories, Listener, NoDirectories, ServerLock, StopSignals,
 };
+use wtctl_registry::{OpenError, Reason, Registry};
 
 /// How long to wait after the system fails to hand over a connection, for
 /// example because too many files are open, so that the server does not spin.
@@ -42,6 +44,8 @@ pub(crate) enum Error {
     Directories(#[from] NoDirectories),
     #[error(transparent)]
     Claim(#[from] ClaimError),
+    #[error(transparent)]
+    Registry(#[from] OpenError),
     #[error("cannot listen for signals: {0}")]
     Signals(io::Error),
     #[error("the socket {} was removed or replaced", .0.display())]
@@ -53,7 +57,11 @@ impl Error {
         match self {
             Self::Claim(ClaimError::AlreadyRunning) => ErrorCode::ServerAlreadyRunning,
             Self::SocketLost(_) => ErrorCode::ServerSocketLost,
-            Self::Directories(_) | Self::Claim(_) | Self::Signals(_) => {
+            Self::Registry(OpenError {
+                reason: Reason::TooNew { .. },
+                ..
+            }) => ErrorCode::DatabaseTooNew,
+            Self::Directories(_) | Self::Claim(_) | Self::Registry(_) | Self::Signals(_) => {
                 ErrorCode::ServerStartFailed
             }
         }
@@ -69,6 +77,9 @@ pub(crate) async fn run() -> Result<(), Error> {
     let mut signals = StopSignals::new().map_err(Error::Signals)?;
     let lock = ServerLock::acquire(&directories)?;
     let listener = Listener::bind(lock, &directories)?;
+    // Opening the database can take a while. The socket comes first, so that a
+    // caller waits for an answer, and does not conclude that no server is there.
+    let registry = Arc::new(Registry::open(directories.database()).await?);
     info!("listening on {}", listener.path().display());
 
     let mut connections = JoinSet::new();
@@ -111,7 +122,8 @@ pub(crate) async fn run() -> Result<(), Error> {
             // connect but got no answer could not tell what had happened.
             caller = listener.accept() => match caller {
                 Ok(Caller::Owner(stream)) => {
-                    connections.spawn(connection::handle(stream, deadline.is_some()));
+                    let registry = Arc::clone(&registry);
+                    connections.spawn(connection::handle(stream, registry, deadline.is_some()));
                 }
                 Ok(Caller::Other) => warn!("refused a connection from another user"),
                 Err(error) => {

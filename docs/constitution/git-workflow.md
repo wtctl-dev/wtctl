@@ -23,16 +23,24 @@
 
 ## OpenSpec changes
 
-- A change to what wtctl does goes up as two pull requests. The first adds the
-  OpenSpec change: proposal, spec changes, design and tasks. The second
-  implements it and archives the change, so the specs and the code on `main`
-  never disagree.
+- A change to what wtctl does goes up as one pull request. It holds the
+  OpenSpec change, its implementation and its archive, so `main` never holds
+  a change that is not built, and the specs and the code on `main` never
+  disagree.
+- The change is written first: proposal, spec changes, design and tasks. The
+  maintainer approves it before any code is written.
+- The change is committed only once it is approved, so the commit records the
+  approval. That commit holds the change and nothing else, and comes before
+  any code on the branch.
+- If the work shows that the change must differ from what was approved, its
+  artifacts are corrected in a later commit. The pull request then shows the
+  difference.
 - An OpenSpec change is kept small: one piece of behaviour that can be built
   and checked on its own. Work that needs more is split into several changes,
   and each names the changes it depends on.
 - A pull request may hold one change or several. Changes designed together
-  may be added in one pull request, and may be implemented and archived in
-  one, in dependency order.
+  may be approved together, and are implemented and archived in dependency
+  order.
 - A change that does not alter behaviour, such as documentation, CI, a
   dependency bump or a refactor, is a single pull request with no OpenSpec
   change.

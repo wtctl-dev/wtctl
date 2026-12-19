@@ -1,0 +1,43 @@
+name: Website
+
+# Disabled for now: runs only when started by hand from the Actions tab.
+# To enable, replace `workflow_dispatch` with the commented triggers below.
+on:
+  workflow_dispatch:
+  # push:
+  #   branches: [main]
+  #   paths: ["website/**", ".github/workflows/website.yml"]
+  # pull_request:
+  #   paths: ["website/**", ".github/workflows/website.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Astro's CLI reports anonymous usage data unless this is set.
+  ASTRO_TELEMETRY_DISABLED: 1
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: website
+    steps:
+      - uses: actions/checkout@v7
+      # Installs the pnpm version named in website/package.json.
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: website/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: website/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build

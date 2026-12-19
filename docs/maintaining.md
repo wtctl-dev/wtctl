@@ -66,6 +66,11 @@ To switch it on, with the first implementation pull request:
    `pull_request` triggers.
 2. Add its jobs as required checks in the protection on `main`.
 
+The website has its own workflow, `.github/workflows/website.yml`, which
+builds the site in `website/`. It is manual-only too, and is switched on the
+same way. Its commented triggers run it only when something under `website/`
+changes.
+
 ## Cutting a release
 
 1. Open a pull request that bumps `version` in `Cargo.toml`, with `Cargo.lock`

@@ -1,0 +1,12 @@
+[package]
+name = "wtctl-model"
+version.workspace = true
+edition.workspace = true
+description = "The vocabulary and error codes shared by every part of wtctl"
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true

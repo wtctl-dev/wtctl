@@ -3,11 +3,10 @@ mod orchestrator;
 mod protocol;
 mod server;
 
+use std::process::ExitCode;
+
 #[tokio::main]
-#[expect(
-    clippy::print_stdout,
-    reason = "placeholder until the CLI's output code exists"
-)]
-async fn main() {
-    println!("Hello, world!");
+async fn main() -> ExitCode {
+    let args: Vec<_> = std::env::args_os().collect();
+    cli::run(&args)
 }

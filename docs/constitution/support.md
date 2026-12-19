@@ -3,7 +3,7 @@
 ## Platforms
 
 - Linux and macOS are supported and tested.
-- Windows is the next platform to be supported.
+- WSL2 is supported as Linux. Native Windows has no date yet.
 
 ## Releases
 

@@ -26,6 +26,34 @@ impl Directories {
         )
     }
 
+    /// The directories of a shell that sets `HOME` alone. They are the same for
+    /// every shell of a user.
+    pub fn from_home() -> Result<Self, NoDirectories> {
+        Self::resolve(None, None, std::env::var_os("HOME"))
+    }
+
+    /// The directories of a shell with these values for `XDG_STATE_HOME` and
+    /// `XDG_RUNTIME_DIR`.
+    pub(crate) fn from_variables(state_home: &str, runtime_dir: &str) -> Option<Self> {
+        let [state, runtime] = [state_home, runtime_dir]
+            .map(|value| absolute(Some(value.into())).map(|path| path.join("wtctl")));
+        Some(Self {
+            state: state?,
+            runtime: runtime?,
+        })
+    }
+
+    /// The variables that lead another wtctl to these directories.
+    #[must_use]
+    pub fn variables(&self) -> [(&'static str, &Path); 2] {
+        // Both end with the `wtctl` that was added to the value.
+        let parent = |path| Path::parent(path).unwrap_or(path);
+        [
+            ("XDG_STATE_HOME", parent(&self.state)),
+            ("XDG_RUNTIME_DIR", parent(&self.runtime)),
+        ]
+    }
+
     fn resolve(
         state_home: Option<OsString>,
         runtime_dir: Option<OsString>,

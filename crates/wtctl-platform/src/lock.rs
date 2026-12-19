@@ -29,7 +29,8 @@ pub struct AutoStartLock {
 }
 
 impl AutoStartLock {
-    /// Blocks until no other command holds it.
+    /// Blocks until no other command holds it. A user has one registration, so
+    /// every command has to pass the same `directories`.
     pub fn acquire(directories: &Directories) -> Result<Self, ClaimError> {
         create_private(&directories.state)?;
         let path = directories.state.join("auto-start.lock");

@@ -100,6 +100,23 @@ impl Sandbox {
         fs::write(self.registration(), text).unwrap();
     }
 
+    /// Registers a server that uses the directories of this sandbox.
+    fn register_own(&self) {
+        let (state, runtime) = (self.dir.path().join("state"), &self.runtime);
+        let (state, runtime) = (state.display(), runtime.display());
+        self.register(&if cfg!(target_os = "macos") {
+            format!(
+                "\t\t<key>XDG_STATE_HOME</key>\n\t\t<string>{state}</string>\n\
+                 \t\t<key>XDG_RUNTIME_DIR</key>\n\t\t<string>{runtime}</string>\n"
+            )
+        } else {
+            format!(
+                "Environment=\"XDG_STATE_HOME={state}\"\n\
+                 Environment=\"XDG_RUNTIME_DIR={runtime}\"\n"
+            )
+        });
+    }
+
     /// Runs wtctl to its end. `[SOCKET]` in a snapshot stands for the path of
     /// the socket, `[LOG]` for that of the log file, `[DATABASE]` for that of
     /// the database, and `[VERSION]` for the package's version.
@@ -971,4 +988,110 @@ fn a_registration_of_another_program_is_not_started() {
 {"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":1,"auto_start":true}}
 
 "#]]);
+}
+
+#[test]
+fn stop_leaves_the_service_of_other_directories_alone() {
+    let sandbox = Sandbox::new();
+    let calls = sandbox.dir.path().join("calls");
+    sandbox.service_manager(&format!("echo \"$*\" >> '{}'", calls.display()));
+    sandbox.register_own();
+    let stops = || {
+        let calls = fs::read_to_string(&calls).unwrap_or_default();
+        calls.contains("stop") || calls.contains("bootout")
+    };
+
+    let other = sandbox.dir.path().join("other");
+    let others = [
+        ("XDG_STATE_HOME", other.as_path()),
+        ("XDG_RUNTIME_DIR", &other),
+    ];
+    sandbox.wtctl_with(&["server", "stop"], &others).code(0);
+    assert!(!stops());
+
+    // Its own may be about to start again after a crash.
+    sandbox.wtctl(&["server", "stop"]).code(0);
+    assert!(stops());
+}
+
+#[test]
+fn turning_auto_start_off_from_another_shell_keeps_the_server() {
+    // With the first alone, the two shells still share a socket.
+    for differing in [
+        ["XDG_STATE_HOME"].as_slice(),
+        &["XDG_STATE_HOME", "XDG_RUNTIME_DIR"],
+    ] {
+        let sandbox = Sandbox::new();
+        let [_, _, (_, state), (_, runtime)] = sandbox.env();
+        // The service manager stops its server when the registration goes.
+        sandbox.service_manager(&format!(
+            r#"case "$*" in *disable*|*bootout*)
+                XDG_STATE_HOME='{}' XDG_RUNTIME_DIR='{}' '{}' server stop;; esac"#,
+            state.display(),
+            runtime.display(),
+            cargo_bin!("wtctl").display(),
+        ));
+        sandbox.register_own();
+        let server = sandbox.serve(&[]);
+
+        let other = sandbox.dir.path().join("other");
+        let others: Vec<_> = differing
+            .iter()
+            .map(|name| (*name, other.as_path()))
+            .collect();
+        sandbox
+            .wtctl_with(&["server", "auto-start", "off"], &others)
+            .code(0);
+
+        server.exited();
+        sandbox
+            .wtctl(&["server", "status"])
+            .code(0)
+            .stdout_eq(str![[r#"
+server [VERSION] is running at [SOCKET]
+its database is [DATABASE], with layout version 1
+auto-start is off
+
+"#]]);
+    }
+}
+
+/// Otherwise `start` could put a server in the way of the one that the service
+/// manager is about to start.
+#[test]
+fn start_waits_until_auto_start_is_turned_on_or_has_failed() {
+    let sandbox = Sandbox::new();
+    let (entered, go) = (
+        sandbox.dir.path().join("entered"),
+        sandbox.dir.path().join("go"),
+    );
+    sandbox.service_manager(&format!(
+        r#"case "$*" in *enable*|*bootstrap*)
+            : > '{}'; while [ ! -e '{}' ]; do /bin/sleep 0.05; done; exit 1;; esac"#,
+        entered.display(),
+        go.display(),
+    ));
+
+    thread::scope(|scope| {
+        let on = scope.spawn(|| sandbox.wtctl(&["server", "auto-start", "on"]).code(1));
+        while !entered.exists() {
+            assert!(!on.is_finished(), "nothing was registered");
+            pause(20);
+        }
+        // Auto-start is one for all shells, whatever directories they use.
+        let other = sandbox.dir.path().join("other");
+        let sandbox = &sandbox;
+        let start = scope.spawn(move || {
+            let others = [("XDG_STATE_HOME", other.as_path())];
+            let output = sandbox.wtctl_with(&["server", "start", "--json"], &others);
+            String::from_utf8(output.get_output().stdout.clone()).unwrap()
+        });
+        pause(500);
+        let has_waited = !start.is_finished();
+        fs::write(&go, "").unwrap();
+
+        let printed = start.join().unwrap();
+        assert!(has_waited, "{printed}");
+        assert!(printed.contains("{\"started\":true}"), "{printed}");
+    });
 }

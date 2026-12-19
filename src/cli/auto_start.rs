@@ -1,8 +1,8 @@
-use wtctl_platform::{AutoStartLock, Directories};
+use wtctl_platform::Directories;
 
 use super::error::Error;
 use super::server;
-use super::service::{AutoStart, Service};
+use super::service::{self, AutoStart, Service};
 
 pub(super) async fn turn_on() -> Result<AutoStart, Error> {
     let directories = Directories::from_env()?;
@@ -14,9 +14,9 @@ pub(super) async fn turn_on() -> Result<AutoStart, Error> {
         other => other,
     })?;
 
-    let _lock = lock(&directories).await?;
+    let _lock = service::lock().await?;
     let content = service.content(&directories)?;
-    let before = Before::of(&service).await?;
+    let before = Before::of(&service, &directories).await?;
     // A server that the service manager did not start would keep its own out.
     server::end().await?;
 
@@ -40,21 +40,18 @@ pub(super) async fn turn_off() -> Result<AutoStart, Error> {
         return Ok(AutoStart::OFF);
     }
     let directories = Directories::from_env()?;
-    let _lock = lock(&directories).await?;
+    let _lock = service::lock().await?;
     // Another command may have turned it off in the meantime.
     let Some(service) = Service::registered() else {
         return Ok(AutoStart::OFF);
     };
     service.reach().await?;
-    let before = Before::of(&service).await?;
+    let before = Before::of(&service, &directories).await?;
 
     let turned_off = async {
         service.unregister().await?;
         // Only a server that ran under the service manager is gone now.
-        if before.is_missing().await {
-            server::start_detached(&directories).await?;
-        }
-        Ok(())
+        before.start_missing().await
     };
     match turned_off.await {
         Ok(()) => Ok(AutoStart::OFF),
@@ -62,39 +59,38 @@ pub(super) async fn turn_off() -> Result<AutoStart, Error> {
     }
 }
 
-/// Waits until no other command turns auto-start on or off. Two at once could
-/// each undo what the other has done.
-async fn lock(directories: &Directories) -> Result<AutoStartLock, Error> {
-    let directories = directories.clone();
-    tokio::task::spawn_blocking(move || AutoStartLock::acquire(&directories))
-        .await
-        .map_err(|e| Error::AutoStartFailed(e.to_string()))?
-        .map_err(|e| Error::AutoStartFailed(e.to_string()))
-}
-
 /// What a command that fails has to leave behind.
 struct Before {
     registration: Option<String>,
-    running: bool,
+    /// The directories of every server that was running. The registered one can
+    /// have others than this shell.
+    running: Vec<Directories>,
 }
 
 impl Before {
-    async fn of(service: &Service) -> Result<Self, Error> {
+    async fn of(service: &Service, own: &Directories) -> Result<Self, Error> {
+        let registered = service.directories(own)?;
+        let shares_socket = registered.socket() == own.socket();
+        let mut running = Vec::new();
+        if server::is_running(&registered).await? {
+            running.push(registered);
+        }
+        if !shares_socket && server::is_running(own).await? {
+            running.push(own.clone());
+        }
         Ok(Self {
             registration: service.text()?,
-            running: server::status().await?.running,
+            running,
         })
     }
 
     /// Puts everything back, and returns the error to report.
-    async fn restore(&self, service: &Service, directories: &Directories, error: &Error) -> Error {
+    async fn restore(&self, service: &Service, own: &Directories, error: &Error) -> Error {
         service.discard().await;
 
-        let mut restored = self.restore_registration(service, directories).await;
-        if self.is_missing().await {
-            // Better a server that does not come back after a crash than none.
-            restored = restored.and(server::start_detached(directories).await);
-        }
+        let restored = self.restore_registration(service, own).await;
+        // Better a server that does not come back after a crash than none.
+        let restored = restored.and(self.start_missing().await);
         Error::AutoStartFailed(match restored {
             Ok(()) => error.to_string(),
             Err(second) => {
@@ -106,21 +102,34 @@ impl Before {
     async fn restore_registration(
         &self,
         service: &Service,
-        directories: &Directories,
+        own: &Directories,
     ) -> Result<(), Error> {
         let Some(text) = &self.registration else {
             return Ok(());
         };
         service.register(text).await?;
-        if self.is_missing().await {
-            service.start().await?;
-            server::answers_soon(directories).await?;
+        let registered = service.directories(own)?;
+        for directories in &self.running {
+            if directories.socket() == registered.socket() && is_missing(directories).await {
+                service.start().await?;
+                server::answers_soon(directories).await?;
+            }
         }
         Ok(())
     }
 
-    /// Whether a server was running, and none is now.
-    async fn is_missing(&self) -> bool {
-        self.running && matches!(server::status().await, Ok(status) if !status.running)
+    /// Starts every server that was running and is not any more.
+    async fn start_missing(&self) -> Result<(), Error> {
+        let mut started = Ok(());
+        for directories in &self.running {
+            if is_missing(directories).await {
+                started = started.and(server::start_detached(directories).await);
+            }
+        }
+        started
     }
+}
+
+async fn is_missing(directories: &Directories) -> bool {
+    matches!(server::is_running(directories).await, Ok(false))
 }

@@ -3,9 +3,19 @@ use std::fs;
 use std::io;
 
 use serde::Serialize;
-use wtctl_platform::{Content, Directories, Harmless, Invocation, Registration};
+use wtctl_platform::{AutoStartLock, Content, Directories, Harmless, Invocation, Registration};
 
 use super::error::Error;
+
+/// Waits until no other command turns auto-start on or off, or starts a server.
+/// Two at once could each undo what the other has done.
+pub(super) async fn lock() -> Result<AutoStartLock, Error> {
+    let directories = Directories::from_home()?;
+    tokio::task::spawn_blocking(move || AutoStartLock::acquire(&directories))
+        .await
+        .map_err(|e| Error::AutoStartFailed(e.to_string()))?
+        .map_err(|e| Error::AutoStartFailed(e.to_string()))
+}
 
 /// The server as the service manager of the system knows it.
 pub(super) struct Service(Registration);
@@ -56,6 +66,13 @@ impl Service {
                 file.display()
             ))),
         }
+    }
+
+    /// The directories of the registered server. They can be others than those of
+    /// this shell, which are `own`.
+    pub(super) fn directories(&self, own: &Directories) -> Result<Directories, Error> {
+        let registered = self.text()?.and_then(|text| self.0.directories(&text));
+        Ok(registered.unwrap_or_else(|| own.clone()))
     }
 
     /// Fails when the service manager would start another program than this

@@ -36,6 +36,7 @@ pub(super) fn registration(home: &Path) -> Registration {
             systemctl(["reset-failed", UNIT]).unless(Harmless::All),
         ],
         describe: unit,
+        variable: variable_in,
     }
 }
 
@@ -82,6 +83,21 @@ fn variable(name: &str, value: &str) -> String {
     format!("Environment={}\n", quoted(&format!("{name}={value}")))
 }
 
+fn variable_in(unit: &str, name: &str) -> Option<String> {
+    let (_, rest) = unit.split_once(&format!("Environment=\"{name}="))?;
+    let quoted = rest.lines().next()?.strip_suffix('"')?;
+
+    let mut value = String::new();
+    let mut characters = quoted.chars();
+    while let Some(character) = characters.next() {
+        value.push(match character {
+            '\\' | '%' => characters.next()?,
+            other => other,
+        });
+    }
+    Some(value)
+}
+
 /// Inside quotes, only these three characters have a meaning of their own.
 fn quoted(value: &str) -> String {
     let value = value
@@ -121,6 +137,11 @@ Environment="XDG_RUNTIME_DIR=/run/a \"b\" \\c"
 WantedBy=default.target
 "#
         );
+
+        let text = unit(&service).unwrap().text;
+        let read = |name| variable_in(&text, name);
+        assert_eq!(read("XDG_STATE_HOME"), Some(service.state_home));
+        assert_eq!(read("XDG_RUNTIME_DIR"), Some(service.runtime_dir));
     }
 
     #[test]

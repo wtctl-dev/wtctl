@@ -36,6 +36,7 @@ pub(super) fn registration(home: &Path, user: u32) -> Registration {
         disable: vec![bootout()],
         forget: vec![],
         describe: property_list,
+        variable: variable_in,
         file,
     }
 }
@@ -85,6 +86,20 @@ fn property_list(service: &Service) -> Result<Content, ContentError> {
 fn variable(name: &str, value: &str) -> String {
     let value = escaped(value);
     format!("\t\t<key>{name}</key>\n\t\t<string>{value}</string>\n")
+}
+
+fn variable_in(property_list: &str, name: &str) -> Option<String> {
+    let (_, rest) = property_list.split_once(&format!("<key>{name}</key>"))?;
+    let (value, _) = rest
+        .trim_start()
+        .strip_prefix("<string>")?
+        .split_once("</string>")?;
+    Some(
+        value
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&"),
+    )
 }
 
 fn escaped(value: &str) -> String {
@@ -140,5 +155,10 @@ mod tests {
 </plist>
 "#
         );
+
+        let text = property_list(&service).unwrap().text;
+        let read = |name| variable_in(&text, name);
+        assert_eq!(read("XDG_STATE_HOME"), Some(service.state_home));
+        assert_eq!(read("XDG_RUNTIME_DIR"), Some(service.runtime_dir));
     }
 }

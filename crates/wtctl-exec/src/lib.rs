@@ -16,11 +16,12 @@ pub struct Streams {
 }
 
 /// Starts a program that outlives both this process and the terminal, and does
-/// not wait for it. It gets the environment of this process, but none of its
-/// open files.
+/// not wait for it. It gets the environment of this process with `variables`
+/// set, but none of its open files.
 pub fn start_detached(
     program: &Path,
     args: &[&OsStr],
+    variables: &[(&str, &Path)],
     directory: &Path,
     streams: Streams,
 ) -> io::Result<Child> {
@@ -31,6 +32,7 @@ pub fn start_detached(
     let mut command = Command::new(program);
     command
         .args(args)
+        .envs(variables.iter().copied())
         .current_dir(directory)
         .stdin(streams.input)
         .stdout(streams.output)
@@ -86,7 +88,8 @@ mod tests {
             error: Stdio::null(),
         };
         // It runs until its input is closed.
-        let mut child = start_detached(Path::new("cat"), &[], Path::new("/"), streams).unwrap();
+        let mut child =
+            start_detached(Path::new("cat"), &[], &[], Path::new("/"), streams).unwrap();
 
         let pid = Pid::from_child(&child);
         let group = getpgid(Some(pid));
@@ -108,7 +111,8 @@ mod tests {
         };
         let script = format!("test ! -e /dev/fd/{}", file.as_raw_fd());
         let args = [OsStr::new("-c"), OsStr::new(&script)];
-        let mut child = start_detached(Path::new("sh"), &args, Path::new("/"), streams).unwrap();
+        let mut child =
+            start_detached(Path::new("sh"), &args, &[], Path::new("/"), streams).unwrap();
 
         assert!(child.wait().unwrap().success());
     }

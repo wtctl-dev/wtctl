@@ -8,11 +8,11 @@ use std::time::Duration;
 use serde::Serialize;
 use tokio::time::{Instant, sleep, timeout};
 use wtctl_exec::Streams;
-use wtctl_platform::Directories;
+use wtctl_platform::{AutoStartLock, Directories};
 
 use super::client;
 use super::error::Error;
-use super::service::{AutoStart, Service};
+use super::service::{self, AutoStart, Service};
 use crate::protocol::{Database, Request};
 
 /// How long a server that was started may take to answer.
@@ -26,7 +26,7 @@ const OTHER_SERVER_LIMIT: Duration = Duration::from_secs(1);
 
 #[derive(Serialize)]
 pub(super) struct Status {
-    pub(super) running: bool,
+    running: bool,
     socket: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     version: Option<String>,
@@ -82,16 +82,28 @@ pub(super) struct Stop {
 }
 
 pub(super) async fn stop() -> Result<Stop, Error> {
+    let directories = Directories::from_env()?;
     let stop = end().await?;
     // After a failure, the service manager may be about to start the server
     // again. If it cannot be reached, there is nothing here to stop.
     if !stop.stopped
         && let Some(service) = Service::registered()
+        // Otherwise it is not the server that this shell means.
+        && service.directories(&directories)?.socket() == directories.socket()
         && service.reach().await.is_ok()
     {
         service.stop().await?;
     }
     Ok(stop)
+}
+
+/// Whether a server with these directories is running, of whatever version.
+pub(super) async fn is_running(directories: &Directories) -> Result<bool, Error> {
+    match client::send(&directories.socket(), Request::Status).await {
+        Ok(_) | Err(Error::VersionMismatch { .. }) => Ok(true),
+        Err(Error::ServerNotRunning { .. }) => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 /// Stops the server that answers, if there is one.
@@ -123,6 +135,18 @@ pub(super) struct Start {
 }
 
 pub(super) async fn start() -> Result<Start, Error> {
+    let _lock = lock().await;
+    start_locked().await
+}
+
+/// Keeps auto-start as it is while a server is started. Otherwise that server
+/// could take the place of one that is about to run under the service manager.
+async fn lock() -> Option<AutoStartLock> {
+    // A user for whom there can be no such lock can still have a server.
+    service::lock().await.ok()
+}
+
+async fn start_locked() -> Result<Start, Error> {
     let directories = Directories::from_env()?;
     let service = Service::registered();
     if let Some(service) = &service {
@@ -186,6 +210,7 @@ fn spawn(directories: &Directories) -> Result<Child, Error> {
     wtctl_exec::start_detached(
         &program,
         &[OsStr::new("server")],
+        &directories.variables(),
         directories.state(),
         streams,
     )
@@ -264,6 +289,7 @@ pub(super) struct Restart {
 }
 
 pub(super) async fn restart() -> Result<Restart, Error> {
+    let _lock = lock().await;
     // While there is still a server to keep.
     if let Some(service) = Service::registered() {
         service.reach().await?;
@@ -271,7 +297,7 @@ pub(super) async fn restart() -> Result<Restart, Error> {
     }
     Ok(Restart {
         stop: end().await?,
-        start: start().await?,
+        start: start_locked().await?,
     })
 }
 
@@ -296,7 +322,8 @@ mod tests {
         };
         // It runs until its input is closed, and never listens.
         let mut server =
-            wtctl_exec::start_detached(Path::new("cat"), &[], Path::new("/"), streams).unwrap();
+            wtctl_exec::start_detached(Path::new("cat"), &[], &[], Path::new("/"), streams)
+                .unwrap();
 
         let nowhere = Path::new("/nonexistent/server.sock");
         let limit = Duration::from_millis(200);

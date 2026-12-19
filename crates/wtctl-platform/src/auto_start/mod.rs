@@ -27,6 +27,8 @@ pub struct Registration {
     /// Makes it known that the file is gone.
     pub forget: Vec<Invocation>,
     describe: fn(&Service) -> Result<Content, ContentError>,
+    /// Finds the value of a variable in the text of a file.
+    variable: fn(&str, &str) -> Option<String>,
 }
 
 /// A program and its arguments.
@@ -109,14 +111,24 @@ impl Registration {
                 source,
             }
         })?;
-        let parent = |path: &Path| text(path.parent().unwrap_or(path));
+        let [(_, state_home), (_, runtime_dir)] = directories.variables();
 
         (self.describe)(&Service {
             program: text(program)?,
             log: text(&state.join("server.log"))?,
-            state_home: parent(&directories.state)?,
-            runtime_dir: parent(&directories.runtime)?,
+            state_home: text(state_home)?,
+            runtime_dir: text(runtime_dir)?,
         })
+    }
+
+    /// The directories of the server that a file with this `text` starts, if it
+    /// names them.
+    #[must_use]
+    pub fn directories(&self, text: &str) -> Option<Directories> {
+        Directories::from_variables(
+            &(self.variable)(text, "XDG_STATE_HOME")?,
+            &(self.variable)(text, "XDG_RUNTIME_DIR")?,
+        )
     }
 }
 

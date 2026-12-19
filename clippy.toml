@@ -1,0 +1,16 @@
+# Settings for the lints configured in Cargo.toml.
+
+# Tests may unwrap, panic and print.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-dbg-in-tests = true
+allow-print-in-tests = true
+
+# Calls that are allowed in one place only. That place marks the exception
+# with `#[expect(clippy::disallowed_methods, reason = "...")]`.
+disallowed-methods = [
+    { path = "std::process::Command::new", reason = "external programs are started only by wtctl-exec" },
+    { path = "tokio::process::Command::new", reason = "external programs are started only by wtctl-exec", allow-invalid = true },
+    { path = "std::thread::sleep", reason = "this blocks the async runtime; use the runtime's sleep" },
+]

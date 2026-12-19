@@ -11,3 +11,47 @@ keywords = ["git", "worktree", "environment", "agents", "development"]
 categories = ["command-line-utilities", "development-tools"]
 
 [dependencies]
+
+[lints]
+workspace = true
+
+# The application is this package, in `src`. The separable pieces are crates
+# under `crates/`. The change that creates the first one adds
+# `members = ["crates/*"]` here; Cargo rejects that line while the folder is
+# empty. See docs/constitution/rust.md.
+[workspace]
+
+# One lint configuration for every crate. Each crate opts in with
+# `[lints] workspace = true`. The checks run Clippy with `-D warnings`, so a
+# warning here fails a pull request.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+
+# Documentation is written only where it is needed, never to satisfy a lint.
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+
+# Expected failures are returned as errors, never raised as panics.
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+
+# Printing goes through the output module, and exiting through `main`.
+print_stdout = "deny"
+print_stderr = "deny"
+exit = "deny"
+
+# A module with submodules is a folder with a `mod.rs`.
+self_named_module_files = "deny"
+
+# An exception to a lint is written as `#[expect(..., reason = "...")]`.
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"

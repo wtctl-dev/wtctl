@@ -124,30 +124,33 @@ and wtctl needs no variable or flag of its own for that.
 working on wtctl itself, and the first makes a long socket path on a system
 that limits one to 104 bytes.
 
-### 5. A lock file decides which server owns the socket
+### 5. Two lock files decide which server runs, and which owns the socket
 
-Before it listens, the server takes an exclusive lock on `server.lock` in
-the state directory, with `File::try_lock` from the standard library. The
-operating system frees the lock when the process ends, however it ends.
+Before it listens, the server takes an exclusive lock on two files, with
+`File::try_lock` from the standard library. If either is held, another server
+is running, and this one fails with `server_already_running`. The operating
+system frees a lock when the process ends, however it ends.
 
-The lock is in the state directory, and not beside the socket, because the
-state directory is what a server owns. Two shells of one user can disagree
-about `XDG_RUNTIME_DIR`, and so about where the socket is. They agree about
-the state directory, so a second server is kept out wherever its socket
-would have been.
+1. `server.lock` in the state directory, because the state directory is what
+   a server owns. Two shells of one user can disagree about
+   `XDG_RUNTIME_DIR`, and so about where the socket is. They agree about the
+   state directory, so a second server is kept out wherever its socket would
+   have been.
+2. `server.sock.lock` beside the socket. Two servers can also have different
+   state directories and one runtime directory, for example when only
+   `XDG_STATE_HOME` is changed to work on wtctl itself. This lock keeps the
+   second from taking the socket of the first.
 
-- The lock is held: another server is running. This one fails with
-  `server_already_running`.
-- The lock is taken: any socket file still there was left by a dead server,
-  so it is removed, and the server binds a new one.
+With both locks held, any socket file still there was left by a dead server.
+It is removed, and the server binds a new one.
 
-The lock file is never deleted, so two servers can never each lock a
+The lock files are never deleted, so two servers can never each lock a
 different file of the same name.
 
 *Alternative:* decide by trying to connect to the socket. It is rejected
 because two servers starting together could both find nothing to connect to.
 
-### 6. Three guards on the socket
+### 6. Guards on the socket
 
 1. The server creates its directories with mode `0700`. If one exists and
    belongs to the user, the server sets that mode. If it belongs to someone
@@ -161,16 +164,25 @@ because two servers starting together could both find nothing to connect to.
 The first two are the real protection. The third costs one comparison and
 holds even if a directory is opened up by mistake.
 
+The CLI makes the same comparison with the server it has connected to, and
+fails with `server_unreachable` when that is another user. The server refuses
+a runtime directory it does not own, but the CLI creates nothing, so in a
+shared directory such as `/tmp` it could otherwise talk to anyone's process.
+
 ### 7. Stopping
 
 Three things stop the server: the `stop` request, the interrupt signal and
 the terminate signal. All three take the same path:
 
-1. Stop accepting connections.
-2. Let the requests in flight finish. Each is bounded by the time limit in
-   decision 2.
-3. Remove the socket file.
-4. Exit with status 0, which frees the lock.
+1. Let the requests in flight finish, for at most 5 seconds altogether. New
+   callers are still answered meanwhile, so a second `stop` waits for the
+   same exit, and `status` still reports a server.
+2. Remove the socket file.
+3. Exit with status 0, which frees the locks.
+
+*Alternative:* stop accepting connections first. It is rejected because the
+socket still takes a caller's connection, so a `stop` or `status` that comes
+in this time would wait, get no answer, and fail with `server_unreachable`.
 
 For a `stop` request, the server replies first and then keeps that
 connection open until the process ends. The CLI reads the reply and then
@@ -209,10 +221,10 @@ code, on standard error.
 
 | What the CLI sees | Meaning | A command that needs the server | `status` | `stop` |
 | --- | --- | --- | --- | --- |
-| No socket file, or the connection is refused | No server | `server_not_running` | `running: false` | `stopped: false` |
+| No socket file or no directory for it, a path too long for a socket, or the connection is refused | No server | `server_not_running` | `running: false` | `stopped: false` |
 | Connected, and a reply arrives | A server | carries on | `running: true` | stops it |
 | Connected, but no readable reply within 5 seconds | Unknown | `server_unreachable` | `server_unreachable` | `server_unreachable` |
-| The socket cannot be opened for another reason, such as permissions | Unknown | `server_unreachable` | `server_unreachable` | `server_unreachable` |
+| The socket belongs to another user, or cannot be opened for another reason, such as permissions | Unknown | `server_unreachable` | `server_unreachable` | `server_unreachable` |
 
 A refused connection is how a socket left by a dead server shows up, so it
 counts as "no server".
@@ -226,12 +238,13 @@ do, so neither change to the wording touches them.
 
 ### 11. What `wtctl-platform` holds
 
-The crate is created here, with three jobs:
+The crate is created here, with four jobs:
 
 - the two directories;
-- the server's lock;
+- the two locks;
 - the local endpoint: listen so that only the owner can connect, accept only
-  the owner, and connect.
+  the owner, and connect;
+- the interrupt and terminate signals.
 
 `src/server/` and `src/cli/` see a listener and a stream, and never a path
 permission or a user ID.
@@ -252,7 +265,7 @@ The lock needs nothing special: `File::try_lock` also works on Windows.
 
 | Crate | What it is for | Why wtctl does not do it itself |
 | --- | --- | --- |
-| `rustix` | The server's own effective user ID | The standard library cannot ask for it, and calling the C library directly needs `unsafe`, which is forbidden. `rustix` offers the call as safe Rust. |
+| `rustix` | The server's own effective user ID, and sending a signal in tests | The standard library cannot ask for it, and calling the C library directly needs `unsafe`, which is forbidden. `rustix` offers the call as safe Rust. |
 | `tokio` features `net`, `io-util`, `signal` and `time` | The socket, reading and writing lines, the two signals, and time limits | They are parts of the runtime wtctl already uses. |
 | `tempfile` (tests only) | A private directory for each test, removed afterwards | Unique names and removal on every exit path are easy to get wrong. |
 
@@ -277,9 +290,14 @@ The tests cover these:
 - The terminate signal ends the server cleanly.
 - A second `wtctl server` with another `XDG_RUNTIME_DIR` and the same state
   directory fails with `server_already_running`.
+- So does one with another `XDG_STATE_HOME` and the same runtime directory.
 - A hand-written request with another version is refused, and a hand-written
   `stop` with another version stops the server. These two tests also pin
   the part of the protocol that must never change.
+- A `stop` is noticed when another request ended while it was on its way.
+- A server that is stopping still answers `stop` and `status`.
+- With a path too long for a socket, the server fails, and `status` and `stop`
+  report that none is running.
 - A listener in the test that answers with a `version_mismatch` refusal:
   `status` reports a running server of that version. One that closes without
   answering: `status` fails with `server_unreachable`.
@@ -289,7 +307,12 @@ depend on variables that an integration test already overrides.
 
 "Another user connects" has no automated test, because the plain test run
 has only one user. The comparison is a single line, and the directory mode,
-which is tested, is the guard in front of it.
+which is tested, is the guard in front of it. The CLI's check of the server
+has none for the same reason.
+
+That servers sharing a runtime directory keep each other out is also
+unit-tested in `wtctl-platform`, with the first server's socket removed, so
+that only the lock can do it.
 
 ## Risks / Trade-offs
 
@@ -301,7 +324,7 @@ which is tested, is the guard in front of it.
   under `su` or in a cron job, so the CLI looks for the socket in another
   place than the server made it] → `status` and the `server_not_running`
   message both name the socket they looked for. A server run from that
-  shell fails with `server_already_running`, because the lock is in the
+  shell fails with `server_already_running`, because one lock is in the
   state directory, so there are never two.
 - [Versions are compared as text, so two different builds with the same
   version number pass the check] → Work on wtctl itself uses its own
@@ -313,6 +336,11 @@ which is tested, is the guard in front of it.
   directory is in the home directory by default] → `XDG_STATE_HOME` can
   point at a local disk. The database of `add-registry` lives in the same
   directory and needs a local disk for the same reason.
+
+- [A caller that connects in the last moment, after the server has decided to
+  exit, still gets no answer] → The gap is the few instructions between that
+  decision and the removal of the socket. Running the command again gives the
+  right answer.
 
 ## Open Questions
 

@@ -8,6 +8,7 @@
 ## 2. Server
 
 - [ ] 2.1 Start each log line with the time in UTC, formatted by the log module. Verify with a unit test on known moments, including a leap day and the last second of a year.
+- [ ] 2.2 Make the server check every 5 seconds that its socket is still the one it created, and stop without touching the path when it is not. Verify with an integration test that a server whose socket is removed or replaced exits with status 0, and that the file that replaced it is still there.
 
 ## 3. Commands
 

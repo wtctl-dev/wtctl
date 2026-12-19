@@ -11,7 +11,7 @@ use super::error::{Advice, Error};
 const SCHEMA_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Format {
+pub(crate) enum Format {
     Human,
     Json,
     FormattedJson,
@@ -52,6 +52,21 @@ pub(super) fn success<T: Display + Serialize>(result: &T, format: Format) -> Exi
     exit_code(&printed, ExitCode::SUCCESS)
 }
 
+/// Ends a command that succeeded and has nothing to report. In JSON, that is an
+/// empty object.
+pub(super) fn nothing(format: Format) -> ExitCode {
+    #[derive(Serialize)]
+    struct Nothing {}
+
+    match format {
+        Format::Human => ExitCode::SUCCESS,
+        Format::Json | Format::FormattedJson => exit_code(
+            &print_json(Outcome::Data(&Nothing {}), format),
+            ExitCode::SUCCESS,
+        ),
+    }
+}
+
 pub(super) fn failure(error: &Error, format: Format) -> ExitCode {
     let code = error.code();
     let status = ExitCode::from(code.exit_status());
@@ -67,6 +82,7 @@ pub(super) fn failure(error: &Error, format: Format) -> ExitCode {
                 advice: Advice::Hint(hint),
                 ..
             } => format!("error[{}]: {message}\n\n{hint}", code.as_str()),
+            _ => format!("error[{}]: {message}\n", code.as_str()),
         };
         // There is nowhere left to report that standard error is closed, and
         // the status still tells the caller about the failure itself.

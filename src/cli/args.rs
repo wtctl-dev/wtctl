@@ -46,6 +46,21 @@ enum CliCommand {
 pub(super) enum Command {
     /// Print the version of wtctl
     Version,
+
+    /// Run the server in the foreground until it is stopped
+    Server {
+        #[command(subcommand)]
+        command: Option<ServerCommand>,
+    },
+}
+
+#[derive(Subcommand)]
+pub(super) enum ServerCommand {
+    /// Print whether the server is running, its version and its socket
+    Status,
+
+    /// Stop the server, and wait until it has exited
+    Stop,
 }
 
 pub(super) enum Request {

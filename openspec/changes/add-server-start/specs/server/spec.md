@@ -66,6 +66,22 @@ SHALL stop it as it stops any server.
 - **WHEN** `wtctl server stop` is run while a detached server is running
 - **THEN** the server exits and its socket is gone
 
+### Requirement: A server that lost its socket
+A server whose socket was removed or replaced by something else SHALL exit on
+its own within 10 seconds, so that a new server can be started. It SHALL NOT
+remove what has taken the socket's place.
+
+#### Scenario: The socket is removed
+- **WHEN** the socket of a running server is removed, and 10 seconds have
+  passed
+- **THEN** the server has exited
+- **AND** `wtctl server start` starts a new one
+
+#### Scenario: Something else takes the socket's place
+- **WHEN** the socket of a running server is replaced by another file
+- **THEN** the server exits
+- **AND** the other file is still there
+
 ### Requirement: The log of a detached server
 A detached server SHALL write its log to `server.log` in the state
 directory, and only its owner SHALL be able to read the file. Each line

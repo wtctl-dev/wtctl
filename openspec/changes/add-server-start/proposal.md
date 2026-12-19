@@ -19,6 +19,8 @@ This change belongs to phase 1.
   one. It is what a user runs after `version_mismatch`.
 - A detached server writes its log to `server.log` in the state directory,
   and the log cannot grow without limit.
+- A server whose socket has been removed exits, so that it cannot run on
+  where no command can find it.
 - The message of `server_not_running` now names `wtctl server start`, and
   the message of `version_mismatch` names `wtctl server restart`.
 
@@ -51,14 +53,14 @@ None.
 
 ### Modified Capabilities
 
-- `server`: gains the `start` and `restart` commands, and what holds for a
-  detached server and its log. `add-server-socket` introduces the
+- `server`: gains the `start` and `restart` commands, what holds for a
+  detached server and its log, and the exit of a server that lost its socket. `add-server-socket` introduces the
   capability.
 
 ## Impact
 
 - **Code:** `src/cli/` gains the two commands. `src/server/` gains the
-  timestamp on each log line. `wtctl-platform` gains the setting that keeps
+  timestamp on each log line, and the check that its socket is still there. `wtctl-platform` gains the setting that keeps
   a started program apart from the terminal, and the log file.
 - **New crate:** `crates/wtctl-exec`, the one place a process is started. It
   begins with a single job: starting a program that outlives its parent.

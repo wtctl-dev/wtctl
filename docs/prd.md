@@ -291,6 +291,8 @@ and may change until 1.0.
   command that needs confirmation fails and names the flag to pass.
 - **ENV-13** (phase 1). `wtctl reset` puts an environment's resources back to
   their start state.
+- **ENV-14** (phase 1). The project config can set where wtctl creates
+  worktrees.
 
 ### Project config
 
@@ -597,7 +599,8 @@ what is specific to the requirements above.
   release notes list every breaking change and any manual step it needs.
 - From 1.0, the JSON output and error codes of the agent commands stay
   backward compatible.
-- 1.0 comes no earlier than phase 4.
+- 1.0 is not tied to a phase. The maintainer declares it when wtctl is stable
+  enough.
 
 ### Privacy
 
@@ -702,7 +705,7 @@ Each is settled in the OpenSpec change named, not before.
 
 | Question | Settled in |
 | --- | --- |
-| Where does wtctl put the worktrees it creates by default? | Phase 1 |
+| Where does wtctl create worktrees when the project config does not say? | Phase 1 |
 | Where does a destroy hook run when its worktree no longer exists? | Phase 1 |
 | Which sandbox settings do Claude Code and Codex need? | Phase 1 |
 | How are release binaries built and published? | Phase 1 |
@@ -710,5 +713,3 @@ Each is settled in the OpenSpec change named, not before.
 | How are Docker and Compose configured, and how is a Compose project copied without editing the file? | Phase 3 |
 | How does the server decide that a session holding a lease is dead? | Phase 4 |
 | What are the default idle periods before an environment is suspended and released? | Phase 4 |
-| Which adapters come after Postgres? | After phase 1, by demand |
-| Which release is 1.0? | After phase 4 |

@@ -5,3 +5,108 @@
 //! resource, never starts a container, and never copies data. This module
 //! never uses `cli`: what the two share lives in `orchestrator` and
 //! `protocol`.
+
+mod connection;
+mod log;
+
+use std::future::ready;
+use std::io;
+use std::time::Duration;
+
+use tokio::task::JoinSet;
+use tokio::time::{Instant, sleep, sleep_until};
+use wtctl_model::ErrorCode;
+use wtctl_platform::{
+    Caller, ClaimError, Directories, Listener, NoDirectories, ServerLock, StopSignals,
+};
+
+/// How long to wait after the system fails to hand over a connection, for
+/// example because too many files are open, so that the server does not spin.
+const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
+
+/// How long the requests in flight may hold up the server's exit. It is as long
+/// as a caller may take to send its request, and shorter than a stop command
+/// waits for the exit.
+const STOP_LIMIT: Duration = Duration::from_secs(5);
+
+/// Why the server could not start.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum Error {
+    #[error(transparent)]
+    Directories(#[from] NoDirectories),
+    #[error(transparent)]
+    Claim(#[from] ClaimError),
+    #[error("cannot listen for signals: {0}")]
+    Signals(io::Error),
+}
+
+impl Error {
+    pub(crate) fn code(&self) -> ErrorCode {
+        match self {
+            Self::Claim(ClaimError::AlreadyRunning) => ErrorCode::ServerAlreadyRunning,
+            Self::Directories(_) | Self::Claim(_) | Self::Signals(_) => {
+                ErrorCode::ServerStartFailed
+            }
+        }
+    }
+}
+
+/// Runs the server until it is asked to stop. The process must exit when this
+/// returns.
+pub(crate) async fn run() -> Result<(), Error> {
+    let directories = Directories::from_env()?;
+    // Before there is a socket, so that a signal can never leave one behind.
+    let mut signals = StopSignals::new().map_err(Error::Signals)?;
+    let lock = ServerLock::acquire(&directories)?;
+    let listener = Listener::bind(lock, &directories)?;
+    log::line(format_args!("listening on {}", listener.path().display()));
+
+    let mut connections = JoinSet::new();
+    let mut waiting_for_exit = Vec::new();
+    let mut deadline = None;
+    loop {
+        tokio::select! {
+            // In this order, so that callers who keep coming cannot put off
+            // the end, and the last branch is taken only when nobody waits.
+            biased;
+
+            () = sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => break,
+            signal = signals.received(), if deadline.is_none() => {
+                log::line(format_args!("stopping: received the {signal} signal"));
+                deadline = Some(Instant::now() + STOP_LIMIT);
+            }
+            // Only an empty set may fail the pattern. Any other failure would
+            // leave the remaining connections unwatched until the next event.
+            Some(ended) = connections.join_next() => {
+                if let Ok(Some(stream)) = ended {
+                    waiting_for_exit.push(stream);
+                    if deadline.is_none() {
+                        log::line("stopping: a stop command asked for it");
+                        deadline = Some(Instant::now() + STOP_LIMIT);
+                    }
+                }
+            }
+            // This goes on while the server is stopping. A caller that could
+            // connect but got no answer could not tell what had happened.
+            caller = listener.accept() => match caller {
+                Ok(Caller::Owner(stream)) => {
+                    connections.spawn(connection::handle(stream));
+                }
+                Ok(Caller::Other) => log::line("refused a connection from another user"),
+                Err(error) => {
+                    log::line(format_args!("could not accept a connection: {error}"));
+                    sleep(ACCEPT_PAUSE).await;
+                }
+            },
+            () = ready(()), if deadline.is_some() && connections.is_empty() => break,
+        }
+    }
+    drop(listener);
+
+    // A stop command takes the end of its connection to mean that the server
+    // has exited. Only the end of the process may close it.
+    for stream in waiting_for_exit {
+        std::mem::forget(stream);
+    }
+    Ok(())
+}

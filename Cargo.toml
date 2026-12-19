@@ -15,11 +15,14 @@ clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["io-util", "time"] }
 wtctl-model.workspace = true
+wtctl-platform.workspace = true
 
 [dev-dependencies]
+rustix.workspace = true
 snapbox.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true
@@ -43,14 +46,17 @@ repository = "https://github.com/wtctl-dev/wtctl"
 [workspace.dependencies]
 # Without its `color` feature, clap renders plain text only.
 clap = { version = "4.6", default-features = false, features = ["derive", "error-context", "help", "std", "suggestions", "usage"] }
+rustix = { version = "1.1", default-features = false, features = ["process", "std"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 snapbox = { version = "1.2", default-features = false, features = ["cmd", "diff"] }
+tempfile = "3.27"
 thiserror = "2.0"
-# Only what `main.rs` needs. A change adds a feature, such as `process` or
-# `net`, when it first uses it.
+# Only what `main.rs` needs. A crate adds a feature, such as `net` or
+# `process`, when it first uses it.
 tokio = { version = "1.54", default-features = false, features = ["macros", "rt-multi-thread"] }
 wtctl-model = { path = "crates/wtctl-model" }
+wtctl-platform = { path = "crates/wtctl-platform" }
 
 # One lint configuration for every crate. Each crate opts in with
 # `[lints] workspace = true`. The checks run Clippy with `-D warnings`, so a

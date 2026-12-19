@@ -42,7 +42,8 @@ crates/
 - `cli` and `server` never use each other. What they share is in
   `orchestrator` and `protocol`.
 - Printing happens only in the CLI's output code, because every command has a
-  human form and a JSON form.
+  human form and a JSON form. The server writes its log through its own log
+  code, on standard error.
 
 ### The crates
 

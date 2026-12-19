@@ -6,6 +6,15 @@
 pub enum ErrorCode {
     /// wtctl cannot accept the command line.
     Usage,
+    /// The command needs the server, and none is running.
+    ServerNotRunning,
+    ServerAlreadyRunning,
+    ServerStartFailed,
+    /// Something holds the socket, but no answer came from it, so whether a
+    /// server is running cannot be told.
+    ServerUnreachable,
+    /// The CLI and the running server are different versions of wtctl.
+    VersionMismatch,
 }
 
 impl ErrorCode {
@@ -13,6 +22,11 @@ impl ErrorCode {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Usage => "usage",
+            Self::ServerNotRunning => "server_not_running",
+            Self::ServerAlreadyRunning => "server_already_running",
+            Self::ServerStartFailed => "server_start_failed",
+            Self::ServerUnreachable => "server_unreachable",
+            Self::VersionMismatch => "version_mismatch",
         }
     }
 
@@ -22,6 +36,11 @@ impl ErrorCode {
     pub const fn exit_status(self) -> u8 {
         match self {
             Self::Usage => 2,
+            Self::ServerNotRunning
+            | Self::ServerAlreadyRunning
+            | Self::ServerStartFailed
+            | Self::ServerUnreachable
+            | Self::VersionMismatch => 1,
         }
     }
 }

@@ -113,29 +113,37 @@ failure it is most likely to cause.
 
 ### 6. A usage error takes its wording from the parser
 
-`clap` renders a bad command line as a first line, followed by a tip and a
-usage summary. The first line, without its `error: ` prefix, becomes the
-message. The rest becomes the hint, which is printed in human form only.
+`clap` renders a bad command line as a first paragraph, followed by a tip and
+a usage summary. The first paragraph, without its `error: ` prefix and joined
+into one line, becomes the message. The rest becomes the hint, which is
+printed in human form only. The first line alone is not enough: for a missing
+argument, `clap` names the argument on the line after it.
 
-Colour is switched off in the parser, so what wtctl prints is plain text in
-every case.
+`clap` is built without its colour feature, so what wtctl prints is plain
+text in every case.
 
 *Alternative:* write wtctl's own message for each kind of parser error. It
 is rejected for now: `clap` already suggests the nearest command and names
 the bad argument, and the message wording is not part of the contract.
 
-### 7. wtctl handles `--version` itself
+### 7. What wtctl handles in place of the parser
 
-The parser's built-in `--version` flag is disabled and replaced by a
-top-level flag that runs the `version` command. The built-in flag prints
-text and takes no part in `--json`.
+`clap` has a built-in form of each of these, and each one breaks the
+behaviour the spec asks for:
 
-A command is required unless `--version` is given. With neither, the parser
-reports that help should be shown. The frame prints that help on standard
-error in human form, and reports a usage error in JSON.
+- **`--version`** is a top-level flag of wtctl's own that runs the `version`
+  command. The built-in flag prints text and takes no part in `--json`.
+- **The `help` command** is wtctl's own. The built-in one reads the `--json`
+  in `wtctl help --json` as the name of a command and rejects it.
+- **`--formatted` needing `--json`** is checked after parsing. `clap` checks
+  its own rule before it joins the flags from either side of the command, so
+  it would reject `wtctl --json version --formatted`.
+- **A missing command** is checked after parsing, because `--version` takes
+  the place of a command. The frame prints the help on standard error in
+  human form, and reports a usage error in JSON.
 
-`--help`, `-h` and the `help` command stay with the parser, which renders
-the text. The output code prints it on standard output.
+`--help` and `-h` stay with the parser. In every case the parser renders the
+text of the help, and the output code prints it.
 
 ### 8. Standard output that cannot be written
 
@@ -157,13 +165,14 @@ change uses.
 
 ### 10. Tests
 
-The integration tests run the compiled binary. They cover four things:
+The integration tests run the compiled binary. They cover these:
 
 - `version` in human form, in JSON, and in formatted JSON.
 - An unknown command in human form and in JSON, with the stream and the
   exit status of each.
 - `--formatted` without `--json`.
 - `wtctl` with no command.
+- Help with `--json`, from both the flag and the `help` command.
 
 A snapshot does not hold the version number. The test inserts the package's
 version, so a release does not break the snapshots.

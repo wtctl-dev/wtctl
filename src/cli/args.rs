@@ -1,0 +1,131 @@
+use std::ffi::OsString;
+
+use clap::error::ErrorKind;
+use clap::{CommandFactory, Parser, Subcommand};
+
+use super::error::{Advice, Error};
+use super::output::Format;
+
+#[derive(Parser)]
+#[command(name = "wtctl", about, disable_help_subcommand = true)]
+struct Cli {
+    /// Print the result as one JSON document
+    #[arg(long, global = true)]
+    json: bool,
+
+    /// With --json, indent the document for a person to read
+    // Not `requires = "json"`: clap checks that rule before it joins the
+    // flags given on either side of the command, so it would reject
+    // `wtctl --json version --formatted`.
+    #[arg(long, global = true)]
+    formatted: bool,
+
+    /// Print the version of wtctl
+    #[arg(short = 'V', long)]
+    version: bool,
+
+    #[command(subcommand)]
+    command: Option<CliCommand>,
+}
+
+#[derive(Subcommand)]
+enum CliCommand {
+    #[command(flatten)]
+    Run(Command),
+
+    /// Print help for wtctl or for a command
+    // It replaces clap's own `help` command, which takes `--json` for the
+    // name of a command.
+    Help {
+        /// The command to print help for
+        command: Vec<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub(super) enum Command {
+    /// Print the version of wtctl
+    Version,
+}
+
+pub(super) enum Request {
+    Help(String),
+    Run(Command, Format),
+}
+
+pub(super) fn parse(args: &[OsString]) -> Result<Request, Error> {
+    let cli = match Cli::try_parse_from(args) {
+        Ok(cli) => cli,
+        Err(error) if error.kind() == ErrorKind::DisplayHelp => {
+            return Ok(Request::Help(error.render().to_string()));
+        }
+        Err(error) => return Err(usage(&error)),
+    };
+
+    if cli.formatted && !cli.json {
+        return Err(usage(&Cli::command().error(
+            ErrorKind::MissingRequiredArgument,
+            "'--formatted' can only be used with '--json'",
+        )));
+    }
+    let format = Format::from_flags(cli.json, cli.formatted);
+
+    match cli.command {
+        Some(CliCommand::Help { command }) => help(&command).map(Request::Help),
+        Some(CliCommand::Run(_)) | None if cli.version => {
+            Ok(Request::Run(Command::Version, format))
+        }
+        Some(CliCommand::Run(command)) => Ok(Request::Run(command, format)),
+        None => Err(Error::Usage {
+            message: "no command was given".to_owned(),
+            advice: Advice::Help(Cli::command().render_help().to_string()),
+        }),
+    }
+}
+
+/// The format to report a failure in when the command line did not parse, so
+/// that a caller who asked for JSON always gets it. A flag given a value, as in
+/// `--json=true`, is an error, but still asks for JSON. What follows `--` is
+/// meant for another program.
+pub(super) fn requested_format(args: &[OsString]) -> Format {
+    let given = |flag: &str| {
+        args.iter()
+            .skip(1)
+            .take_while(|arg| *arg != "--")
+            .any(|arg| arg.to_string_lossy().split('=').next() == Some(flag))
+    };
+    Format::from_flags(given("--json"), given("--formatted"))
+}
+
+fn help(path: &[String]) -> Result<String, Error> {
+    let mut root = Cli::command();
+    root.build();
+
+    let mut command = &root;
+    for name in path {
+        command = match command.find_subcommand(name) {
+            Some(found) => found,
+            None => {
+                return Err(usage(&command.clone().error(
+                    ErrorKind::InvalidSubcommand,
+                    format!("unrecognized subcommand '{name}'"),
+                )));
+            }
+        };
+    }
+    Ok(command.clone().render_help().to_string())
+}
+
+/// Splits what clap renders, which is a message, a blank line, then a tip
+/// and the usage. The message itself can take several lines, for example to
+/// list the arguments that are missing.
+fn usage(error: &clap::Error) -> Error {
+    let text = error.render().to_string();
+    let (message, hint) = text.split_once("\n\n").unwrap_or((&text, ""));
+    let message = message.strip_prefix("error: ").unwrap_or(message);
+
+    Error::Usage {
+        message: message.lines().map(str::trim).collect::<Vec<_>>().join(" "),
+        advice: Advice::Hint(hint.to_owned()),
+    }
+}

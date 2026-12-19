@@ -11,16 +11,23 @@ keywords = ["git", "worktree", "environment", "agents", "development"]
 categories = ["command-line-utilities", "development-tools"]
 
 [dependencies]
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
 tokio.workspace = true
+wtctl-model.workspace = true
+
+[dev-dependencies]
+snapbox.workspace = true
 
 [lints]
 workspace = true
 
 # The application is this package, in `src`. The separable pieces are crates
-# under `crates/`. The change that creates the first one adds
-# `members = ["crates/*"]` here; Cargo rejects that line while the folder is
-# empty. See docs/constitution/rust.md.
+# under `crates/`. See docs/constitution/rust.md.
 [workspace]
+members = ["crates/*"]
 
 # Fields every crate shares. A crate takes each one with `<field>.workspace =
 # true`.
@@ -34,9 +41,16 @@ repository = "https://github.com/wtctl-dev/wtctl"
 # Every dependency's version is written here, once. A crate takes one with
 # `<name>.workspace = true`, and may add features of its own.
 [workspace.dependencies]
+# Without its `color` feature, clap renders plain text only.
+clap = { version = "4.6", default-features = false, features = ["derive", "error-context", "help", "std", "suggestions", "usage"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+snapbox = { version = "1.2", default-features = false, features = ["cmd", "diff"] }
+thiserror = "2.0"
 # Only what `main.rs` needs. A change adds a feature, such as `process` or
 # `net`, when it first uses it.
 tokio = { version = "1.54", default-features = false, features = ["macros", "rt-multi-thread"] }
+wtctl-model = { path = "crates/wtctl-model" }
 
 # One lint configuration for every crate. Each crate opts in with
 # `[lints] workspace = true`. The checks run Clippy with `-D warnings`, so a

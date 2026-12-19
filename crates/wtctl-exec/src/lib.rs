@@ -2,10 +2,10 @@
 //!
 //! It does not know what the programs are for, and it does not print.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 
 /// What the standard streams of a program lead to.
 #[derive(Debug)]
@@ -37,6 +37,34 @@ pub fn start_detached(
         .stderr(streams.error);
     wtctl_platform::detach(&mut command);
     command.spawn()
+}
+
+/// How a program has ended.
+#[derive(Debug)]
+pub struct Ended {
+    pub status: ExitStatus,
+    /// What it wrote on standard error.
+    pub error: String,
+}
+
+/// Runs a program, and waits for it to end.
+pub async fn run(program: &str, args: &[OsString]) -> io::Result<Ended> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this crate is where programs are started"
+    )]
+    let output = tokio::process::Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()?
+        .wait_with_output()
+        .await?;
+    Ok(Ended {
+        status: output.status,
+        error: String::from_utf8_lossy(&output.stderr).into_owned(),
+    })
 }
 
 #[cfg(test)]
@@ -83,5 +111,15 @@ mod tests {
         let mut child = start_detached(Path::new("sh"), &args, Path::new("/"), streams).unwrap();
 
         assert!(child.wait().unwrap().success());
+    }
+    #[tokio::test]
+    async fn a_program_is_run_to_its_end() {
+        let args = ["-c", "echo out; echo wrong >&2; exit 3"].map(OsString::from);
+        let ended = run("sh", &args).await.unwrap();
+        assert_eq!(ended.status.code(), Some(3));
+        assert_eq!(ended.error, "wrong\n");
+
+        let missing = run("/nonexistent/program", &[]).await;
+        assert_eq!(missing.unwrap_err().kind(), io::ErrorKind::NotFound);
     }
 }

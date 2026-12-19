@@ -11,6 +11,7 @@ mod log;
 
 use std::future::ready;
 use std::io;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use tokio::task::JoinSet;
@@ -34,7 +35,7 @@ const STOP_LIMIT: Duration = Duration::from_secs(5);
 /// `STOP_LIMIT`, it is how long a server without its socket can live on.
 const SOCKET_CHECK: Duration = Duration::from_secs(5);
 
-/// Why the server could not start.
+/// Why the server could not start, or ended although nobody asked it to.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
     #[error(transparent)]
@@ -43,12 +44,15 @@ pub(crate) enum Error {
     Claim(#[from] ClaimError),
     #[error("cannot listen for signals: {0}")]
     Signals(io::Error),
+    #[error("the socket {} was removed or replaced", .0.display())]
+    SocketLost(PathBuf),
 }
 
 impl Error {
     pub(crate) fn code(&self) -> ErrorCode {
         match self {
             Self::Claim(ClaimError::AlreadyRunning) => ErrorCode::ServerAlreadyRunning,
+            Self::SocketLost(_) => ErrorCode::ServerSocketLost,
             Self::Directories(_) | Self::Claim(_) | Self::Signals(_) => {
                 ErrorCode::ServerStartFailed
             }
@@ -70,6 +74,7 @@ pub(crate) async fn run() -> Result<(), Error> {
     let mut connections = JoinSet::new();
     let mut waiting_for_exit = Vec::new();
     let mut deadline = None;
+    let mut lost = None;
     let mut socket_checks = interval(SOCKET_CHECK);
     loop {
         tokio::select! {
@@ -87,6 +92,7 @@ pub(crate) async fn run() -> Result<(), Error> {
             _ = socket_checks.tick(), if deadline.is_none() => {
                 if listener.is_lost() {
                     warn!("stopping: the socket was removed or replaced");
+                    lost = Some(listener.path().to_owned());
                     deadline = Some(Instant::now() + STOP_LIMIT);
                 }
             }
@@ -118,10 +124,16 @@ pub(crate) async fn run() -> Result<(), Error> {
     }
     drop(listener);
 
+    // To a service manager, only a failure is a reason to start the server again.
+    let ended = match lost {
+        Some(path) if waiting_for_exit.is_empty() => Err(Error::SocketLost(path)),
+        _ => Ok(()),
+    };
+
     // A caller that waits takes the end of its connection to mean that the server
     // has exited. Only the end of the process may close it.
     for stream in waiting_for_exit {
         std::mem::forget(stream);
     }
-    Ok(())
+    ended
 }

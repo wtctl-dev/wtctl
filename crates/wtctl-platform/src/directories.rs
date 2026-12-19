@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::ClaimError;
 
 /// Where wtctl keeps its files. The rule is the same on Linux and macOS.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Directories {
     pub(crate) state: PathBuf,
     pub(crate) runtime: PathBuf,
@@ -31,9 +31,6 @@ impl Directories {
         runtime_dir: Option<OsString>,
         home: Option<OsString>,
     ) -> Result<Self, NoDirectories> {
-        let absolute =
-            |value: Option<OsString>| value.map(PathBuf::from).filter(|p| p.is_absolute());
-
         let state = absolute(state_home)
             .or_else(|| absolute(home).map(|home| home.join(".local/state")))
             .ok_or(NoDirectories)?
@@ -57,6 +54,11 @@ impl Directories {
     pub fn log(&self) -> PathBuf {
         self.state.join("server.log")
     }
+}
+
+/// A variable that does not hold an absolute path counts as unset.
+pub(crate) fn absolute(value: Option<OsString>) -> Option<PathBuf> {
+    value.map(PathBuf::from).filter(|path| path.is_absolute())
 }
 
 /// Makes sure that `path` is a directory only this user can enter.

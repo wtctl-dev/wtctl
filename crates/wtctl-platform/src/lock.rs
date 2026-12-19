@@ -1,6 +1,7 @@
 use std::fs::{File, OpenOptions, TryLockError};
+use std::io;
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::directories::create_private;
 use crate::{ClaimError, Directories};
@@ -21,16 +22,38 @@ impl ServerLock {
     }
 }
 
-/// Takes the lock on the file at `path`, which no other server may hold.
-pub(crate) fn lock_file(path: PathBuf) -> Result<File, ClaimError> {
-    // The file is never deleted. If it were, two servers could each lock a
-    // different file of the same name.
-    let locked = OpenOptions::new()
+/// Held by the one command that may turn auto-start on or off.
+#[derive(Debug)]
+pub struct AutoStartLock {
+    _file: File,
+}
+
+impl AutoStartLock {
+    /// Blocks until no other command holds it.
+    pub fn acquire(directories: &Directories) -> Result<Self, ClaimError> {
+        create_private(&directories.state)?;
+        let path = directories.state.join("auto-start.lock");
+        match open(&path).and_then(|file| file.lock().map(|()| file)) {
+            Ok(file) => Ok(Self { _file: file }),
+            Err(source) => Err(ClaimError::Create { path, source }),
+        }
+    }
+}
+
+/// The file is never deleted. If it were, two processes could each lock a
+/// different file of the same name.
+fn open(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(false)
         .mode(0o600)
-        .open(&path)
+        .open(path)
+}
+
+/// Takes the lock on the file at `path`, which no other server may hold.
+pub(crate) fn lock_file(path: PathBuf) -> Result<File, ClaimError> {
+    let locked = open(&path)
         .map_err(TryLockError::Error)
         .and_then(|file| file.try_lock().map(|()| file));
 

@@ -1,11 +1,13 @@
 //! Everything that differs between operating systems: where wtctl keeps its
 //! files, the lock that keeps a second server out, the local endpoint that
-//! only its owner can use, the signals that ask a program to stop, and what
-//! makes a program independent of whoever started it.
+//! only its owner can use, the signals that ask a program to stop, what makes a
+//! program independent of whoever started it, and what it takes to have the
+//! server started at login.
 //!
 //! It knows nothing about what is said over the endpoint, and it does not
 //! print.
 
+mod auto_start;
 mod detach;
 mod directories;
 mod endpoint;
@@ -13,10 +15,11 @@ mod lock;
 mod log_file;
 mod signals;
 
+pub use auto_start::{Content, ContentError, Harmless, Invocation, Registration};
 pub use detach::detach;
 pub use directories::{Directories, NoDirectories};
 pub use endpoint::{Caller, ConnectError, Listener, Stream, connect};
-pub use lock::ServerLock;
+pub use lock::{AutoStartLock, ServerLock};
 pub use log_file::open_log;
 pub use signals::StopSignals;
 

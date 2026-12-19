@@ -1,0 +1,37 @@
+# Product principles
+
+Every design and every change must keep these.
+
+## Safe by default
+
+- wtctl only modifies or removes resources it created, and it records every
+  one.
+- After a crash, the recorded state is enough to find and remove what was left
+  behind.
+- Commands are safe to re-run. A repeated command either completes the work or
+  does nothing.
+- A destructive operation needs a confirmation or an explicit flag.
+- wtctl never deletes a worktree it did not create.
+
+## Easy to install and run
+
+- wtctl ships as a single binary with no runtime to install.
+- Linux and macOS are supported from the first release, and Windows is next.
+  No design may rule Windows out.
+
+## For any stack
+
+- The core stays generic. Adding support for a new kind of resource means
+  adding an adapter, not changing the core.
+
+## Built for agents as well as people
+
+- Every command can print machine-readable output.
+- The JSON output and error codes of the agent-facing commands are a contract.
+  They are declared stable at 1.0.
+
+## Honest about risk
+
+- The documentation states plainly what wtctl does not protect against,
+  including that hooks run automatically and that an environment's secrets are
+  visible to the agent working in it.

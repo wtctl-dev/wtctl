@@ -1,0 +1,40 @@
+name: Adapter request
+description: Ask wtctl to manage a new kind of resource, such as another database or service
+labels: ["adapter"]
+body:
+  - type: input
+    id: resource
+    attributes:
+      label: Resource
+      description: The tool or service, such as MySQL, Redis or Elasticsearch.
+    validations:
+      required: true
+  - type: dropdown
+    id: how-run
+    attributes:
+      label: How you run it
+      multiple: true
+      options:
+        - Installed on the machine
+        - Docker Compose
+        - A single Docker container
+        - A hosted service
+    validations:
+      required: true
+  - type: textarea
+    id: differs
+    attributes:
+      label: What must differ between worktrees
+      description: For example a database name, a port, a data directory or a key prefix.
+    validations:
+      required: true
+  - type: textarea
+    id: collision
+    attributes:
+      label: What goes wrong today
+      description: How two worktrees collide over this resource.
+  - type: input
+    id: cli
+    attributes:
+      label: Command-line tool
+      description: The tool's own CLI, if it has one, such as `mysql` or `redis-cli`.

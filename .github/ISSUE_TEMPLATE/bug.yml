@@ -1,0 +1,65 @@
+name: Bug report
+description: Something in wtctl does not work as it should
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting this.
+
+        Do not report a security vulnerability here. See SECURITY.md for how to report one privately.
+        Remove passwords, keys and other secrets from anything you paste.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you ran and what wtctl did.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: The smallest set of steps that shows the problem.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: wtctl version
+      description: The output of `wtctl --version`.
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Linux
+        - macOS
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: os-details
+    attributes:
+      label: Operating system details
+      description: Distribution and version, and the filesystem if the problem involves copying caches.
+  - type: textarea
+    id: config
+    attributes:
+      label: Project config
+      description: Your wtctl.toml or wtctl.yaml, with secrets removed.
+      render: toml
+  - type: textarea
+    id: output
+    attributes:
+      label: Output and logs
+      description: Any error message or log output, with secrets removed.
+      render: text

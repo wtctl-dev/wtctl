@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question or idea
+    url: https://github.com/wtctl-dev/wtctl/discussions
+    about: Ask a question, share a use case or float an idea in Discussions.
+  - name: Security vulnerability
+    url: https://github.com/wtctl-dev/wtctl/security/advisories/new
+    about: Report a vulnerability privately. Do not open a public issue for it.

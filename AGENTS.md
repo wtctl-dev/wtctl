@@ -1,0 +1,54 @@
+# wtctl
+
+wtctl (worktree control) gives every git worktree its own development
+environment, so several coding agents or developers can work on one repository
+in parallel without colliding. It is a single Rust binary that runs as either
+the CLI or a per-machine server.
+
+wtctl supports Linux and macOS today, and Windows is a near-future target.
+Keep platform-specific code isolated, so Windows can be added without
+reworking the core.
+
+The code is the documentation: read it to learn how wtctl works. This file
+holds only what the code cannot tell you. Keep it short, and do not record
+design decisions here.
+
+## Workflow
+
+- `docs/constitution/` holds the principles the project is run by:
+  contributions, branching and releases. Follow it.
+- Never push to `main`, and never merge a pull request. Put every change on a
+  short-lived branch and open a pull request for Dipayan to review and merge.
+- Title pull requests with Conventional Commits, such as
+  `feat: add port allocation`.
+- A change to what wtctl does follows OpenSpec, as two pull requests. The
+  first adds the change under `openspec/changes/` (proposal, spec changes,
+  design, tasks). Once Dipayan has merged it, the second implements it and
+  archives the change.
+- A change that does not alter behaviour, such as documentation, CI, a
+  dependency bump or a refactor, is one pull request with no OpenSpec change.
+- `openspec/specs/` describes agreed behaviour, and `openspec/config.yaml`
+  holds the constraints every change must respect. The full requirements
+  document is kept outside this repository; ask Dipayan when you need it.
+
+## Checks
+
+CI is manual-only for now, so run these before calling a change done:
+
+```sh
+cargo fmt --all --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
+openspec validate --all --strict
+```
+
+## Tests
+
+Too many tests do not make a product good. Before writing a test, decide
+whether it makes wtctl more correct, or easier to understand and maintain. Add
+it only if it does.
+
+- Test behaviour that can break in ways that matter.
+- Do not test trivial code, such as a pure function that adds two values, and
+  do not add several tests that exercise the same path.
+- Never write a test only to raise coverage.

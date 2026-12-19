@@ -1,0 +1,5 @@
+/target
+
+# Local, per-developer files
+.claude/settings.local.json
+.DS_Store

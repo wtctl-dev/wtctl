@@ -1,0 +1,32 @@
+schema: spec-driven
+
+# Constraints that guide every OpenSpec artifact. Keep this to what an agent
+# cannot infer from the code. General project guidance lives in AGENTS.md.
+context: |
+  wtctl gives every git worktree its own development environment. It is a
+  single Rust binary that runs as either the CLI or a per-machine server.
+
+  Designs and tasks must cover both Linux and macOS. Where a design relies on
+  copy-on-write cloning, it must also cover the plain-copy fallback, because
+  ext4 has no copy-on-write.
+
+  Windows is a near-future target. A design must not rule it out, and must
+  name any Unix-only facility it depends on, such as Unix sockets, user IDs,
+  launchd or systemd, so the Windows equivalent can be planned.
+
+  The server is the only writer of the registry and owns environment state,
+  port allocation, ordering and cleanup. Adapters call each tool's own CLI,
+  return values and never call each other.
+
+  wtctl only modifies or removes resources it created and recorded. Commands
+  are safe to re-run, and destructive operations need a confirmation or an
+  explicit flag.
+
+  Use the project vocabulary: environment, resource, adapter, golden copy,
+  pool, lease, hook, project config, server, registry.
+
+rules:
+  proposal:
+    - State which roadmap phase the change belongs to
+    - State what is out of scope
+    - List any requirement the change relies on that is still marked "(proposed)", so it can be agreed in review

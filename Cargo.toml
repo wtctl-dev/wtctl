@@ -1,0 +1,13 @@
+[package]
+name = "wtctl"
+version = "0.1.0"
+edition = "2024"
+description = "A complete development environment for every git worktree"
+license = "MIT"
+readme = "README.md"
+homepage = "https://wtctl.dev"
+repository = "https://github.com/wtctl-dev/wtctl"
+keywords = ["git", "worktree", "environment", "agents", "development"]
+categories = ["command-line-utilities", "development-tools"]
+
+[dependencies]

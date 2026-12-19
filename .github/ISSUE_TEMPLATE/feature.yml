@@ -1,0 +1,26 @@
+name: Feature request
+description: Suggest something wtctl should do
+labels: ["feature"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        To ask for support for a new kind of resource, such as another database, use the adapter request form.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you are trying to do, and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like wtctl to do
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do today
+      description: Any workaround or other tool you use for this.

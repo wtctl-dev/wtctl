@@ -4,29 +4,39 @@ schema: spec-driven
 # cannot infer from the code. General project guidance lives in AGENTS.md.
 context: |
   wtctl gives every git worktree its own development environment. It is a
-  single Rust binary that runs as either the CLI or a per-machine server.
+  single Rust binary that runs as either the CLI or a per-user server. The
+  product requirements are in docs/prd.md.
 
   Designs and tasks must cover both Linux and macOS. Where a design relies on
   copy-on-write cloning, it must also cover the plain-copy fallback, because
   ext4 has no copy-on-write.
 
-  Windows is a near-future target. A design must not rule it out, and must
+  Native Windows has no phase yet. A design must not rule it out, and must
   name any Unix-only facility it depends on, such as Unix sockets, user IDs,
   launchd or systemd, so the Windows equivalent can be planned.
 
-  The server is the only writer of the registry and owns environment state,
-  port allocation, ordering and cleanup. Adapters call each tool's own CLI,
-  return values and never call each other.
+  The CLI does everything a person or an agent asks for, in the caller's own
+  shell: it runs adapters and hooks and creates resources. The server keeps
+  the registry and the vault, allocates what must be unique across the
+  machine, such as ports, and runs unattended jobs. The server removes and
+  suspends, and never creates. It is the only writer of the registry and the
+  vault.
+
+  The core of wtctl, not the adapters, owns environment state, ordering and
+  cleanup. Adapters call each tool's own CLI, return values and never call
+  each other.
 
   wtctl only modifies or removes resources it created and recorded. Commands
   are safe to re-run, and destructive operations need a confirmation or an
   explicit flag.
 
-  Use the project vocabulary: environment, resource, adapter, golden copy,
-  pool, lease, hook, project config, server, registry.
+  Use the project vocabulary: project, environment, resource, adapter,
+  namespace, start state, golden copy, pool, lease, hook, project config,
+  server, registry, vault.
 
 rules:
   proposal:
     - State which roadmap phase the change belongs to
     - State what is out of scope
-    - List any requirement the change relies on that is still marked "(proposed)", so it can be agreed in review
+    - Cite the requirement IDs from docs/prd.md that the change delivers
+    - List any open question from docs/prd.md that the change settles, so the answer can be agreed in review

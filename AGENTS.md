@@ -3,10 +3,10 @@
 wtctl (worktree control) gives every git worktree its own development
 environment, so several coding agents or developers can work on one repository
 in parallel without colliding. It is a single Rust binary that runs as either
-the CLI or a per-machine server.
+the CLI or a per-user server.
 
-wtctl supports Linux and macOS today, and Windows is a near-future target.
-Keep platform-specific code isolated, so Windows can be added without
+wtctl supports Linux and macOS, and WSL2 as Linux. Native Windows has no date
+yet. Keep platform-specific code isolated, so it can be added without
 reworking the core.
 
 The code is the documentation: read it to learn how wtctl works. This file
@@ -27,9 +27,11 @@ design decisions here.
   archives the change.
 - A change that does not alter behaviour, such as documentation, CI, a
   dependency bump or a refactor, is one pull request with no OpenSpec change.
+- `docs/prd.md` holds the product requirements: who wtctl is for, what it must
+  do, and the roadmap. Every OpenSpec proposal cites the requirement IDs it
+  delivers.
 - `openspec/specs/` describes agreed behaviour, and `openspec/config.yaml`
-  holds the constraints every change must respect. The full requirements
-  document is kept outside this repository; ask Dipayan when you need it.
+  holds the constraints every change must respect.
 
 ## Checks
 

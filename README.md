@@ -23,20 +23,25 @@ stack.
 ## What it will do
 
 - **Worktree environments.** Each worktree gets its own resources: databases,
-  ports, env files, containers and cache directories. An environment can also
-  be attached to a worktree another tool created, such as Claude Code or plain
-  git.
-- **One server per machine.** A background server keeps a registry of every
-  project, worktree, environment and port, so ports and names are unique across
-  projects. The CLI talks to it over a Unix socket and starts it when needed.
+  ports, environment variables, containers and cache directories. An
+  environment is attached to a worktree any tool created, such as Claude Code
+  or plain git.
+- **One server for everything on the machine.** A background server keeps a
+  registry of every project, worktree, environment and port, so ports and names
+  are unique across projects. It also cleans up after deleted worktrees. The
+  CLI does the work you ask for, in your own shell, and starts the server when
+  needed.
 - **Built-in adapters.** Each kind of resource has an adapter that can create,
   clone, reset and remove it. Postgres comes first.
-- **One project config.** A committed `wtctl.toml` or `wtctl.yaml` in the
-  application root declares resources, environment values and hooks.
+- **One project config.** A committed `wtctl.toml` or `wtctl.yaml` declares
+  resources, variables and hooks. In a monorepo, each app is a namespace with
+  its own resources and variables.
+- **Managed variables.** wtctl owns every environment variable the app reads,
+  so nothing is hard-coded. `wtctl exec` and `wtctl shell` supply them.
 - **Hooks.** Your own scripts run before and after each lifecycle point:
   create, lease, return and destroy.
-- **Pooling.** A set of worktrees is kept ready and reused, so dependencies and
-  build caches stay warm.
+- **Pooling.** Worktrees can be kept and reused, so dependencies and build
+  caches stay warm.
 - **Agent support.** Every command can print machine-readable output, and an
   agent skill ships with the CLI.
 
@@ -46,18 +51,21 @@ when an environment needs its own.
 
 ## Roadmap
 
-The order is planned and may change.
+The order is planned and may change. The
+[product requirements](docs/prd.md) hold the detail.
 
 | Phase | What it delivers |
 | --- | --- |
-| 1. Core | Server and registry, worktrees and their environments, project config, ports and names, env files, cache copying, hooks, the CLI, the agent skill, and a Postgres adapter. |
-| 2. Docker | Per-environment containers and Docker Compose projects. |
-| 3. Pool | Ready worktrees, leases, reset on return, and reclaiming worktrees from crashed sessions. |
-| 4. Reach | More adapters. |
-| 5. Domains and secrets | Local hostnames through Caddy, local HTTPS, application secrets and encrypted storage. |
+| 1. Core | The server with its registry and vault, environments attached to worktrees, the project config with namespaces, managed variables, ports and names, cache copying, hooks, the CLI, the agent skill, and a Postgres adapter. |
+| 2. Golden copies and namespace subsets | Cloning a database from a saved copy, and attaching only some of a monorepo's namespaces. |
+| 3. Docker and Compose | Per-environment containers and Docker Compose projects. |
+| 4. Pool and idle environments | Reusable worktrees with lease and return, and suspending and releasing idle environments. |
+| 5. Vault encryption | Secrets encrypted at rest. |
 
-Linux and macOS are both supported from the first release. Windows support is
-planned to follow soon after.
+More adapters are added after phase 1 as demand shows.
+
+Linux and macOS are both supported from the first release, and WSL2 is
+supported as Linux. Native Windows has no date yet.
 
 ## Risks to know about
 
@@ -87,7 +95,9 @@ Each of these covers part of the same problem:
 - [Coasts](https://coasts.dev/) runs a whole Docker Compose environment per
   worktree.
 
-wtctl combines pooled worktrees, built-in adapters and one server per machine.
+wtctl combines environments attached to worktrees any tool created, built-in
+adapters behind one server that records everything on the machine, and a pool
+of reusable worktrees.
 
 ## Building from source
 

@@ -16,8 +16,8 @@ Every design and every change must keep these.
 ## Easy to install and run
 
 - wtctl ships as a single binary with no runtime to install.
-- Linux and macOS are supported from the first release, and Windows is next.
-  No design may rule Windows out.
+- Linux and macOS are supported from the first release, and WSL2 is supported
+  as Linux. Native Windows has no date yet, and no design may rule it out.
 
 ## For any stack
 

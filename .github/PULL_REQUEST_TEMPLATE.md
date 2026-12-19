@@ -2,9 +2,9 @@
 
 <!-- What this changes and why. Add "Closes #<number>" if it resolves an issue. -->
 
-## OpenSpec change
+## OpenSpec changes
 
-<!-- The change under openspec/changes/ this adds or implements, or "None: no behaviour change". -->
+<!-- Each change under openspec/changes/ this adds or implements, or "None: no behaviour change". -->
 
 ## Checks
 

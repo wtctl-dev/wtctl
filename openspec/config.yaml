@@ -34,9 +34,22 @@ context: |
   namespace, start state, golden copy, pool, lease, hook, project config,
   server, registry, vault.
 
+  Keep changes small. When the work under discussion needs more than one
+  change, agree the list of changes and what each depends on with the
+  maintainer before creating any of them. Then create each as its own change,
+  and never fold them into one.
+
 rules:
   proposal:
     - State which roadmap phase the change belongs to
     - State what is out of scope
     - Cite the requirement IDs from docs/prd.md that the change delivers
     - List any open question from docs/prd.md that the change settles, so the answer can be agreed in review
+    - Keep the change small. It delivers one piece of behaviour and introduces at most one new capability. If the work needs more, split it into several changes
+    - Make the change self-contained. With the changes it depends on in place, the checks pass and what it adds can be checked by a test or a command, even when the CLI cannot reach it yet
+    - End with a "Depends on" section. List by name each change that must be implemented and archived before this one, or write "None". List only direct dependencies, and never create a cycle
+    - List a capability that a change under "Depends on" introduces as a modified capability, even though it is not in openspec/specs yet
+  specs:
+    - Where a change this one depends on is not archived yet, write the delta as if it were. Leave out "Purpose" for a capability that change introduces, and copy a requirement you modify from that change's delta
+  tasks:
+    - Keep the list to about a dozen tasks. If it needs more, stop and say the change should be split

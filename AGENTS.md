@@ -27,10 +27,13 @@ design decisions here.
   short-lived branch and open a pull request for Dipayan to review and merge.
 - Title pull requests with Conventional Commits, such as
   `feat: add port allocation`.
-- A change to what wtctl does follows OpenSpec, as two pull requests. The
-  first adds the change under `openspec/changes/` (proposal, spec changes,
-  design, tasks). Once Dipayan has merged it, the second implements it and
-  archives the change.
+- A change to what wtctl does follows OpenSpec, in one pull request. Write
+  the change under `openspec/changes/` (proposal, spec changes, design,
+  tasks), then stop. Do not commit it, and do not write any code, until
+  Dipayan approves it. Then commit the change on its own, implement it on the
+  same branch, and archive it.
+- If the work shows the change must differ from what was approved, correct
+  its artifacts in a later commit. Never rewrite the approved commit.
 - Keep OpenSpec changes small. When a discussion needs more than one, agree
   the list and what each depends on with Dipayan first, then create each as
   its own change. Never write one big change. A pull request may hold more

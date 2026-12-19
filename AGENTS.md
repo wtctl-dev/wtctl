@@ -31,6 +31,10 @@ design decisions here.
   first adds the change under `openspec/changes/` (proposal, spec changes,
   design, tasks). Once Dipayan has merged it, the second implements it and
   archives the change.
+- Keep OpenSpec changes small. When a discussion needs more than one, agree
+  the list and what each depends on with Dipayan first, then create each as
+  its own change. Never write one big change. A pull request may hold more
+  than one change.
 - A change that does not alter behaviour, such as documentation, CI, a
   dependency bump or a refactor, is one pull request with no OpenSpec change.
 - `docs/prd.md` holds the product requirements: who wtctl is for, what it must

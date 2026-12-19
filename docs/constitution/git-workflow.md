@@ -27,6 +27,12 @@
   OpenSpec change: proposal, spec changes, design and tasks. The second
   implements it and archives the change, so the specs and the code on `main`
   never disagree.
+- An OpenSpec change is kept small: one piece of behaviour that can be built
+  and checked on its own. Work that needs more is split into several changes,
+  and each names the changes it depends on.
+- A pull request may hold one change or several. Changes designed together
+  may be added in one pull request, and may be implemented and archived in
+  one, in dependency order.
 - A change that does not alter behaviour, such as documentation, CI, a
   dependency bump or a refactor, is a single pull request with no OpenSpec
   change.

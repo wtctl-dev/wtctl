@@ -19,7 +19,7 @@ To report a security vulnerability, do not open an issue. Follow the
 
 ## Pull requests
 
-A pull request from outside the maintainers will be closed. If you want
+Only maintainers can open a pull request on this repository. If you want
 something changed, open an issue that describes it instead.
 
 ## How the project is run

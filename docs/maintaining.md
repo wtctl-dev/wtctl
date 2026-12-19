@@ -15,6 +15,7 @@ should be configured as follows.
 | Issues | On |
 | Discussions | On |
 | Private vulnerability reporting | On |
+| Pull request creation | Collaborators only |
 | Merge methods | Squash only |
 | Delete branch on merge | On |
 | Homepage | `https://wtctl.dev` |
@@ -53,12 +54,6 @@ maintainer's credentials, so the bypass also works for an agent. The rule in
 - When closing, say why. Use `duplicate` with a link to the other issue, or
   `wontfix` with the reason.
 - Move a question filed as an issue to Discussions.
-
-## Outside pull requests
-
-Close a pull request from outside the maintainers with a short, friendly note:
-thank the author, link to `CONTRIBUTING.md`, and invite them to open an issue
-describing the change.
 
 ## CI
 

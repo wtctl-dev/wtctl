@@ -1,5 +1,5 @@
-//! The server as a process: running, inspecting and stopping it, who may use
-//! its socket, and how it treats a caller of another version.
+//! The server as a process: running, starting, inspecting and stopping it, who
+//! may use its socket, and how it treats a caller of another version.
 
 #![expect(
     clippy::needless_raw_string_hashes,
@@ -47,8 +47,13 @@ impl Sandbox {
         self.runtime.join("wtctl/server.sock")
     }
 
+    fn log(&self) -> PathBuf {
+        self.dir.path().join("state/wtctl/server.log")
+    }
+
     /// Runs wtctl to its end. `[SOCKET]` in a snapshot stands for the path of
-    /// the socket, and `[VERSION]` for the package's version.
+    /// the socket, `[LOG]` for that of the log file, and `[VERSION]` for the
+    /// package's version.
     fn wtctl(&self, args: &[&str]) -> OutputAssert {
         self.wtctl_with(args, &[])
     }
@@ -56,6 +61,7 @@ impl Sandbox {
     fn wtctl_with(&self, args: &[&str], env: &[(&str, &Path)]) -> OutputAssert {
         let mut redactions = Redactions::new();
         redactions.insert("[SOCKET]", self.socket()).unwrap();
+        redactions.insert("[LOG]", self.log()).unwrap();
         redactions
             .insert("[VERSION]", env!("CARGO_PKG_VERSION"))
             .unwrap();
@@ -91,8 +97,8 @@ impl Sandbox {
         let mut log = BufReader::new(process.stderr.take().unwrap());
         let mut line = String::new();
         log.read_line(&mut line).unwrap();
-        let server = Server { process, _log: log };
-        assert!(line.starts_with("listening on "), "{line}");
+        let server = Server { process, log };
+        assert!(line.contains(" listening on "), "{line}");
         server
     }
 
@@ -119,11 +125,21 @@ impl Sandbox {
     }
 }
 
+impl Drop for Sandbox {
+    /// Stops a server that `wtctl server start` has left running.
+    fn drop(&mut self) {
+        let _ = Command::new(cargo_bin!("wtctl"))
+            .envs(self.env())
+            .args(["server", "stop"])
+            .output();
+    }
+}
+
 /// A server that does not outlive its test.
 struct Server {
     process: Child,
     // The server's log has a reader for as long as the server runs.
-    _log: BufReader<ChildStderr>,
+    log: BufReader<ChildStderr>,
 }
 
 impl Server {
@@ -467,4 +483,194 @@ error[server_unreachable]: cannot reach the server at [SOCKET]: the connection w
 
 "#]]);
     server.join().unwrap();
+}
+
+#[test]
+fn start_gives_a_detached_server() {
+    let sandbox = Sandbox::new();
+
+    sandbox
+        .wtctl(&["server", "start", "--json"])
+        .code(0)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"data":{"started":true}}
+
+"#]]);
+    sandbox
+        .wtctl(&["server", "status", "--json"])
+        .code(0)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]"}}
+
+"#]]);
+    let log = fs::read_to_string(sandbox.log()).unwrap();
+    assert!(log.contains("Z  INFO listening on "), "{log}");
+    assert_eq!(mode(&sandbox.log()), 0o600);
+
+    sandbox
+        .wtctl(&["server", "start", "--json"])
+        .code(0)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"data":{"started":false}}
+
+"#]]);
+    sandbox
+        .wtctl(&["server", "start"])
+        .code(0)
+        .stdout_eq(str![[r#"
+a server is already running
+
+"#]]);
+    // Nothing was started, not even a server that found the first one's lock.
+    assert_eq!(fs::read_to_string(sandbox.log()).unwrap(), log);
+
+    sandbox
+        .wtctl(&["server", "stop", "--json"])
+        .code(0)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"data":{"stopped":true}}
+
+"#]]);
+    assert!(!sandbox.socket().exists());
+
+    sandbox
+        .wtctl(&["server", "start"])
+        .code(0)
+        .stdout_eq(str![[r#"
+the server has started
+
+"#]])
+        .stderr_eq(str![""]);
+}
+
+#[test]
+fn restart_with_and_without_a_server() {
+    let sandbox = Sandbox::new();
+
+    sandbox
+        .wtctl(&["server", "restart", "--json"])
+        .code(0)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"data":{"stopped":false,"started":true}}
+
+"#]]);
+    sandbox
+        .wtctl(&["server", "restart", "--json"])
+        .code(0)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"data":{"stopped":true,"started":true}}
+
+"#]]);
+    sandbox
+        .wtctl(&["server", "restart"])
+        .code(0)
+        .stdout_eq(str![[r#"
+the server has stopped
+the server has started
+
+"#]])
+        .stderr_eq(str![""]);
+    sandbox
+        .wtctl(&["server", "status", "--json"])
+        .code(0)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]"}}
+
+"#]]);
+}
+
+#[test]
+fn start_leaves_a_server_of_another_version_alone() {
+    let sandbox = Sandbox::new();
+    let server =
+        sandbox.answer_once("{\"version\":\"0.0.0\",\"error\":{\"kind\":\"version_mismatch\"}}\n");
+
+    sandbox
+        .wtctl(&["server", "start"])
+        .code(1)
+        .stdout_eq(str![""])
+        .stderr_eq(str![[r#"
+error[version_mismatch]: this is wtctl [VERSION], but the running server is version 0.0.0; run `wtctl server restart` to replace it
+
+"#]]);
+    server.join().unwrap();
+    assert!(!sandbox.log().exists());
+}
+
+#[test]
+fn a_detached_server_that_cannot_start() {
+    let mut sandbox = Sandbox::new();
+    let file = sandbox.dir.path().join("file");
+    fs::write(&file, "").unwrap();
+    sandbox.runtime = file;
+
+    sandbox
+        .wtctl(&["server", "start", "--json"])
+        .code(1)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"error":{"code":"server_start_failed","message":"the server did not start: it exited before it answered; its log is [LOG]"}}
+
+"#]]);
+
+    let log = fs::read_to_string(sandbox.log()).unwrap();
+    let reason = format!(
+        "error[server_start_failed]: cannot create {}",
+        sandbox.runtime.display()
+    );
+    assert!(log.starts_with(&reason), "{log}");
+}
+
+#[test]
+fn a_server_that_lost_its_socket_exits() {
+    let removed = Sandbox::new();
+    let replaced = Sandbox::new();
+    let servers = [removed.serve(&[]), replaced.serve(&[])];
+
+    fs::remove_file(removed.socket()).unwrap();
+    fs::remove_file(replaced.socket()).unwrap();
+    fs::write(replaced.socket(), "something else").unwrap();
+
+    for server in servers {
+        server.exited();
+    }
+    assert_eq!(
+        fs::read_to_string(replaced.socket()).unwrap(),
+        "something else"
+    );
+    removed
+        .wtctl(&["server", "start", "--json"])
+        .code(0)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"data":{"started":true}}
+
+"#]]);
+}
+
+#[test]
+fn start_waits_for_a_stopping_server_to_exit() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.serve(&[]);
+    // A caller that sends nothing holds up the exit for a few seconds.
+    let _idle = UnixStream::connect(sandbox.socket()).unwrap();
+    kill_process(Pid::from_child(&server.process), Signal::TERM).unwrap();
+    let mut line = String::new();
+    server.log.read_line(&mut line).unwrap();
+    assert!(line.contains(" stopping: "), "{line}");
+
+    sandbox
+        .wtctl(&["server", "start", "--json"])
+        .code(0)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"data":{"started":true}}
+
+"#]]);
+
+    server.exited();
+    sandbox
+        .wtctl(&["server", "status", "--json"])
+        .code(0)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]"}}
+
+"#]]);
 }

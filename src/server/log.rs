@@ -1,9 +1,15 @@
-use std::fmt::Display;
-use std::io::{self, Write};
+use std::io;
 
-/// Writes one line of the server's log on standard error. Whoever starts the
-/// server decides where that leads.
-pub(super) fn line(text: impl Display) {
-    // Nobody reading the log is no reason for the server to stop.
-    let _ = io::stderr().write_all(format!("{text}\n").as_bytes());
+/// Sends the server's log to standard error. Whoever starts the server decides
+/// where that leads.
+pub(super) fn init() {
+    // It fails only when the process has a log already.
+    let _ = tracing_subscriber::fmt()
+        .with_writer(io::stderr)
+        .with_ansi(false)
+        .with_target(false)
+        // It would report a failed write on standard error, and panic when
+        // that is closed. Nobody reading the log is no reason to stop.
+        .log_internal_errors(false)
+        .try_init();
 }

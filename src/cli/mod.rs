@@ -43,11 +43,13 @@ pub(crate) async fn run(args: &[OsString]) -> Outcome {
         Command::Version => output::success(&version::Version::current(), format),
         Command::Server { command: None } => return Outcome::RunServer(format),
         Command::Server {
-            command: Some(ServerCommand::Status),
-        } => report(server::status().await, format),
-        Command::Server {
-            command: Some(ServerCommand::Stop),
-        } => report(server::stop().await, format),
+            command: Some(command),
+        } => match command {
+            ServerCommand::Start => report(server::start().await, format),
+            ServerCommand::Status => report(server::status().await, format),
+            ServerCommand::Stop => report(server::stop().await, format),
+            ServerCommand::Restart => report(server::restart().await, format),
+        },
     })
 }
 

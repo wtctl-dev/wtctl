@@ -1,6 +1,6 @@
 use std::fs::{self, File, Permissions};
 use std::io;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use tokio::net::{UnixListener, UnixStream};
@@ -21,9 +21,15 @@ pub type Stream = UnixStream;
 pub struct Listener {
     inner: UnixListener,
     path: PathBuf,
+    identity: Identity,
     _socket_lock: File,
     _server_lock: ServerLock,
 }
+
+/// The device and the inode of a file. While the server has its socket open, no
+/// other file can have the same ones, even after the socket was removed.
+#[derive(Debug, PartialEq, Eq)]
+struct Identity(u64, u64);
 
 pub enum Caller {
     Owner(Stream),
@@ -58,6 +64,7 @@ impl Listener {
         let listener = Self {
             inner,
             path: path.clone(),
+            identity: identity(&path).map_err(failed)?,
             _socket_lock: socket_lock,
             _server_lock: server_lock,
         };
@@ -68,6 +75,20 @@ impl Listener {
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Whether the socket was removed or replaced, so that no caller can find
+    /// this server any more.
+    #[must_use]
+    pub fn is_lost(&self) -> bool {
+        match identity(&self.path) {
+            Ok(found) => found != self.identity,
+            // Any other failure does not say that the socket is gone.
+            Err(error) => matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ),
+        }
     }
 
     pub async fn accept(&self) -> io::Result<Caller> {
@@ -83,9 +104,12 @@ impl Listener {
 
 impl Drop for Listener {
     fn drop(&mut self) {
-        // A socket that stays behind does no harm: nothing answers on it, and
-        // the next server removes it.
-        let _ = remove_socket(&self.path);
+        // What has taken the socket's place belongs to someone else.
+        if !self.is_lost() {
+            // A socket that stays behind does no harm: nothing answers on it,
+            // and the next server removes it.
+            let _ = remove_socket(&self.path);
+        }
     }
 }
 
@@ -129,6 +153,11 @@ fn fits(path: &Path) -> bool {
 /// Whether the process at the other end runs as this user.
 fn is_same_user(stream: &Stream) -> io::Result<bool> {
     Ok(stream.peer_cred()?.uid() == rustix::process::geteuid().as_raw())
+}
+
+fn identity(path: &Path) -> io::Result<Identity> {
+    let found = fs::symlink_metadata(path)?;
+    Ok(Identity(found.dev(), found.ino()))
 }
 
 fn remove_socket(path: &Path) -> io::Result<()> {

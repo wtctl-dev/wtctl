@@ -43,8 +43,19 @@ impl Directories {
     }
 
     #[must_use]
+    pub fn state(&self) -> &Path {
+        &self.state
+    }
+
+    #[must_use]
     pub fn socket(&self) -> PathBuf {
         self.runtime.join("server.sock")
+    }
+
+    /// The log of a server that runs apart from any terminal.
+    #[must_use]
+    pub fn log(&self) -> PathBuf {
+        self.state.join("server.log")
     }
 }
 

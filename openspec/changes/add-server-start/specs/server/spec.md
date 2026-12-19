@@ -31,6 +31,13 @@ server was already running.
   create its socket
 - **THEN** the command fails with the error code `server_start_failed`
 - **AND** the message names the log file
+- **AND** the server it started is not left running
+
+#### Scenario: The running server is stopping
+- **WHEN** `wtctl server start --json` is run while a server of the same
+  version is stopping
+- **THEN** the command waits until that server has exited, and starts a new one
+- **AND** `data.started` is `true`
 
 ### Requirement: The restart command
 `wtctl server restart` SHALL stop a running server of any version, and SHALL
@@ -55,12 +62,18 @@ SHALL only start one. In JSON, `data` SHALL hold the booleans `stopped` and
 ### Requirement: A detached server
 A server started by `wtctl server start` SHALL keep running after the
 command returns and after the terminal that ran the command is closed. An
-interrupt typed in that terminal SHALL NOT reach it. `wtctl server stop`
-SHALL stop it as it stops any server.
+interrupt typed in that terminal SHALL NOT reach it. It SHALL NOT keep open
+any file that the caller of the command had open. `wtctl server stop` SHALL
+stop it as it stops any server.
 
 #### Scenario: The command returns
 - **WHEN** `wtctl server start` has returned
 - **THEN** the server is still running
+
+#### Scenario: The caller holds a lock on a file
+- **WHEN** a script that holds a lock on an open file runs `wtctl server start`
+  and then ends
+- **THEN** the lock is free, although the server is still running
 
 #### Scenario: The server is stopped
 - **WHEN** `wtctl server stop` is run while a detached server is running
@@ -84,8 +97,10 @@ remove what has taken the socket's place.
 
 ### Requirement: The log of a detached server
 A detached server SHALL write its log to `server.log` in the state
-directory, and only its owner SHALL be able to read the file. Each line
-SHALL start with the time in UTC. When the file is larger than 1 MiB as a
+directory, and only its owner SHALL be able to read the file. Each line that
+the server logs SHALL start with the time in UTC. A server that cannot start
+SHALL end with its error in the form every failed command prints, which
+carries no time. When the file is larger than 1 MiB as a
 server starts, it SHALL first be renamed to `server.log.old`, replacing any
 earlier file of that name.
 
@@ -94,6 +109,12 @@ earlier file of that name.
 - **THEN** `server.log` in the state directory says that the server is
   listening
 - **AND** only the owner can read the file
+
+#### Scenario: The server cannot start
+- **WHEN** `wtctl server start` has failed because the server it started could
+  not create its socket
+- **THEN** `server.log` holds a line that starts with
+  `error[server_start_failed]: `
 
 #### Scenario: The log has grown large
 - **WHEN** `wtctl server start` is run and `server.log` is larger than 1 MiB

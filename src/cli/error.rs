@@ -9,7 +9,7 @@ pub(super) enum Error {
     #[error("{message}")]
     Usage { message: String, advice: Advice },
 
-    #[error("no server is running at {}; run `wtctl server` to start one", socket.display())]
+    #[error("no server is running at {}; run `wtctl server start` to start one", socket.display())]
     ServerNotRunning { socket: PathBuf },
 
     #[error("cannot reach the server at {}: {reason}", socket.display())]
@@ -21,10 +21,14 @@ pub(super) enum Error {
 
     #[error(
         "this is wtctl {}, but the running server is version {server}; \
-         stop it with `wtctl server stop`, then run `wtctl server` again",
+         run `wtctl server restart` to replace it",
         env!("CARGO_PKG_VERSION")
     )]
     VersionMismatch { server: String },
+
+    /// A server was started apart from this process, and did not come up.
+    #[error("the server did not start: {0}")]
+    ServerStartFailed(String),
 
     /// The server that this process ran has failed.
     #[error("{message}")]
@@ -47,6 +51,7 @@ impl Error {
             Self::Usage { .. } => ErrorCode::Usage,
             Self::ServerNotRunning { .. } => ErrorCode::ServerNotRunning,
             Self::ServerUnreachable { .. } | Self::NoDirectories(_) => ErrorCode::ServerUnreachable,
+            Self::ServerStartFailed(_) => ErrorCode::ServerStartFailed,
             Self::VersionMismatch { .. } => ErrorCode::VersionMismatch,
             Self::Server { code, .. } => *code,
         }

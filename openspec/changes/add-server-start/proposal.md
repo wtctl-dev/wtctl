@@ -64,7 +64,9 @@ None.
   a started program apart from the terminal, and the log file.
 - **New crate:** `crates/wtctl-exec`, the one place a process is started. It
   begins with a single job: starting a program that outlives its parent.
-- **Dependencies:** none new.
+- **Dependencies:** `tracing` and `tracing-subscriber`, for the server's log,
+  and `close_fds`, so that a detached server does not keep its caller's files
+  open.
 - **Public interface:** two commands and their JSON join the contract.
   `wtctl server` itself does not change.
 

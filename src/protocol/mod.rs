@@ -10,6 +10,8 @@
 
 mod line;
 
+use std::ops::Not;
+
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -56,8 +58,15 @@ pub(crate) struct Reply {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Answer {
-    Ok {},
-    Error { kind: ErrorKind },
+    Ok {
+        /// The server was already stopping when the request came. It then keeps
+        /// the connection open for as long as it lives.
+        #[serde(default, skip_serializing_if = "Not::not")]
+        stopping: bool,
+    },
+    Error {
+        kind: ErrorKind,
+    },
 }
 
 /// There is no text here, because the CLI owns all wording.

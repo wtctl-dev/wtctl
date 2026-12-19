@@ -1,0 +1,85 @@
+# Spec Delta
+
+## ADDED Requirements
+
+### Requirement: The start command
+`wtctl server start` SHALL start a server that is detached from the
+terminal, and SHALL return once that server answers. When a server of the
+same version is already running, it SHALL change nothing and succeed. In
+JSON, `data` SHALL hold the boolean `started`, which is `false` when a
+server was already running.
+
+#### Scenario: No server is running
+- **WHEN** `wtctl server start --json` is run and no server is running
+- **THEN** `data.started` is `true`
+- **AND** `wtctl server status` reports a running server
+
+#### Scenario: A server is already running
+- **WHEN** `wtctl server start --json` is run while a server of the same
+  version is running
+- **THEN** `data.started` is `false`
+- **AND** the running server is left untouched
+
+#### Scenario: A server of another version is running
+- **WHEN** `wtctl server start` is run while a server of another version is
+  running
+- **THEN** the command fails with the error code `version_mismatch`
+- **AND** the running server is left untouched
+
+#### Scenario: The server cannot start
+- **WHEN** `wtctl server start` is run and the server it starts cannot
+  create its socket
+- **THEN** the command fails with the error code `server_start_failed`
+- **AND** the message names the log file
+
+### Requirement: The restart command
+`wtctl server restart` SHALL stop a running server of any version, and SHALL
+then start one as `wtctl server start` does. When no server is running, it
+SHALL only start one. In JSON, `data` SHALL hold the booleans `stopped` and
+`started`.
+
+#### Scenario: A server is running
+- **WHEN** `wtctl server restart --json` is run while a server is running
+- **THEN** `data.stopped` and `data.started` are both `true`
+- **AND** `wtctl server status` reports a running server
+
+#### Scenario: A server of another version is running
+- **WHEN** `wtctl server restart` of version 0.2.0 is run while a server of
+  version 0.1.0 is running
+- **THEN** `wtctl server status` reports a running server of version 0.2.0
+
+#### Scenario: No server is running
+- **WHEN** `wtctl server restart --json` is run and no server is running
+- **THEN** `data.stopped` is `false` and `data.started` is `true`
+
+### Requirement: A detached server
+A server started by `wtctl server start` SHALL keep running after the
+command returns and after the terminal that ran the command is closed. An
+interrupt typed in that terminal SHALL NOT reach it. `wtctl server stop`
+SHALL stop it as it stops any server.
+
+#### Scenario: The command returns
+- **WHEN** `wtctl server start` has returned
+- **THEN** the server is still running
+
+#### Scenario: The server is stopped
+- **WHEN** `wtctl server stop` is run while a detached server is running
+- **THEN** the server exits and its socket is gone
+
+### Requirement: The log of a detached server
+A detached server SHALL write its log to `server.log` in the state
+directory, and only its owner SHALL be able to read the file. Each line
+SHALL start with the time in UTC. When the file is larger than 1 MiB as a
+server starts, it SHALL first be renamed to `server.log.old`, replacing any
+earlier file of that name.
+
+#### Scenario: A server is started
+- **WHEN** `wtctl server start` has returned
+- **THEN** `server.log` in the state directory says that the server is
+  listening
+- **AND** only the owner can read the file
+
+#### Scenario: The log has grown large
+- **WHEN** `wtctl server start` is run and `server.log` is larger than 1 MiB
+- **THEN** the old content is in `server.log.old`
+- **AND** `server.log` holds only the lines of the new server

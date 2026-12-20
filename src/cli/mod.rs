@@ -7,6 +7,8 @@ mod args;
 mod auto_start;
 mod client;
 mod error;
+mod git;
+mod init;
 mod output;
 mod server;
 mod service;
@@ -44,6 +46,7 @@ pub(crate) async fn run(args: &[OsString]) -> Outcome {
 
     Outcome::Exit(match command {
         Command::Version => output::success(&version::Version::current(), format),
+        Command::Init { base_branch } => report(init::init(base_branch).await, format),
         Command::Server { command: None } => return Outcome::RunServer(format),
         Command::Server {
             command: Some(command),

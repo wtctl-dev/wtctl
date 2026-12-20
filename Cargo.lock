@@ -582,6 +582,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "wtctl-config",
  "wtctl-exec",
  "wtctl-model",
  "wtctl-platform",
@@ -589,10 +590,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "wtctl-config"
+version = "0.1.0"
+dependencies = [
+ "getrandom",
+ "tempfile",
+ "wtctl-model",
+]
+
+[[package]]
 name = "wtctl-exec"
 version = "0.1.0"
 dependencies = [
  "rustix",
+ "tempfile",
  "tokio",
  "wtctl-platform",
 ]

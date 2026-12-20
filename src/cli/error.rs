@@ -1,4 +1,6 @@
+use std::io;
 use std::path::PathBuf;
+use std::process::ExitStatus;
 
 use wtctl_model::ErrorCode;
 use wtctl_platform::NoDirectories;
@@ -36,6 +38,24 @@ pub(super) enum Error {
     #[error("{0}")]
     AutoStartFailed(String),
 
+    #[error("this folder is not in a git worktree; run the command inside your project")]
+    NotInWorktree,
+
+    #[error("{0}")]
+    GitFailed(String),
+
+    #[error(
+        "there is no branch `{name}`, neither here nor on `origin`; \
+         set the base branch with `--base-branch <name>`"
+    )]
+    BaseBranchNotFound { name: String },
+
+    #[error("{0}")]
+    ConfigExists(String),
+
+    #[error("cannot create {}: {source}", path.display())]
+    ConfigWriteFailed { path: PathBuf, source: io::Error },
+
     /// The server that this process ran has failed.
     #[error("{message}")]
     Server { code: ErrorCode, message: String },
@@ -61,7 +81,23 @@ impl Error {
             Self::VersionMismatch { .. } => ErrorCode::VersionMismatch,
             Self::AutoStartUnavailable(_) => ErrorCode::AutoStartUnavailable,
             Self::AutoStartFailed(_) => ErrorCode::AutoStartFailed,
+            Self::NotInWorktree => ErrorCode::NotInWorktree,
+            Self::GitFailed(_) => ErrorCode::GitFailed,
+            Self::BaseBranchNotFound { .. } => ErrorCode::BaseBranchNotFound,
+            Self::ConfigExists(_) => ErrorCode::ConfigExists,
+            Self::ConfigWriteFailed { .. } => ErrorCode::ConfigWriteFailed,
             Self::Server { code, .. } => *code,
         }
+    }
+}
+
+/// Tells the failure of another program in that program's own words, which are
+/// what it wrote on standard error.
+pub(super) fn program_failure(program: &str, status: ExitStatus, words: &str) -> String {
+    let words: Vec<_> = words.split_whitespace().collect();
+    if words.is_empty() {
+        format!("`{program}` failed with {status}")
+    } else {
+        format!("`{program}` said: {}", words.join(" "))
     }
 }

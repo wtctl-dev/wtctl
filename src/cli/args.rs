@@ -47,6 +47,14 @@ pub(super) enum Command {
     /// Print the version of wtctl
     Version,
 
+    /// Create the project config, `wtctl.yaml`, at the root of the worktree
+    Init {
+        /// The branch that new work starts from. Without it, this is the
+        /// default branch of `origin`, or `main` when git knows none
+        #[arg(long, value_name = "NAME")]
+        base_branch: Option<String>,
+    },
+
     /// Run the server in the foreground until it is stopped
     Server {
         #[command(subcommand)]

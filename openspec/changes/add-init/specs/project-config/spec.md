@@ -95,18 +95,6 @@ say to edit the file.
 - **THEN** the command fails with the error code `config_exists`
 - **AND** the file is unchanged
 
-### Requirement: One config for the project
-When the worktree has no config but the base branch holds one, `init` SHALL
-fail with the error code `config_exists` and create nothing. The message
-SHALL name the branch and say how to bring the file into the worktree.
-
-#### Scenario: A branch from before the config
-- **WHEN** `wtctl init` is run in a worktree without a config, and the branch
-  `main` has `wtctl.yaml` committed
-- **THEN** the command fails with the error code `config_exists`
-- **AND** the message names `main` and `wtctl.yaml`
-- **AND** no config was created
-
 ### Requirement: A config that cannot be written
 When the config cannot be written, `init` SHALL fail with the error code
 `config_write_failed`, and the message SHALL name the file. It SHALL NOT

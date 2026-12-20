@@ -18,9 +18,8 @@ This change belongs to phase 1.
   the default branch of `origin`, and `main` when git knows none.
 - `init` fails when the base branch does not exist, instead of writing a name
   that something would stumble over later.
-- `init` never changes a config that is already there, and never creates a
-  second one while the base branch already holds one. Two configs would mean
-  two project IDs for one project.
+- `init` never changes a config that is already there. It looks only in the
+  worktree it is run in, and not on other branches.
 - Five error codes: `not_in_worktree`, `git_failed`, `base_branch_not_found`,
   `config_exists` and `config_write_failed`.
 

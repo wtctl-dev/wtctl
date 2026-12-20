@@ -24,6 +24,13 @@ pub enum ErrorCode {
     AutoStartFailed,
     /// A newer wtctl has changed the database, and this one cannot read it.
     DatabaseTooNew,
+    /// The current folder is in no git worktree.
+    NotInWorktree,
+    /// Git is missing, or failed in a way the command does not expect.
+    GitFailed,
+    BaseBranchNotFound,
+    ConfigExists,
+    ConfigWriteFailed,
 }
 
 impl ErrorCode {
@@ -40,6 +47,11 @@ impl ErrorCode {
             Self::AutoStartUnavailable => "auto_start_unavailable",
             Self::AutoStartFailed => "auto_start_failed",
             Self::DatabaseTooNew => "database_too_new",
+            Self::NotInWorktree => "not_in_worktree",
+            Self::GitFailed => "git_failed",
+            Self::BaseBranchNotFound => "base_branch_not_found",
+            Self::ConfigExists => "config_exists",
+            Self::ConfigWriteFailed => "config_write_failed",
         }
     }
 
@@ -57,7 +69,12 @@ impl ErrorCode {
             | Self::VersionMismatch
             | Self::AutoStartUnavailable
             | Self::AutoStartFailed
-            | Self::DatabaseTooNew => 1,
+            | Self::DatabaseTooNew
+            | Self::NotInWorktree
+            | Self::GitFailed
+            | Self::BaseBranchNotFound
+            | Self::ConfigExists
+            | Self::ConfigWriteFailed => 1,
         }
     }
 }

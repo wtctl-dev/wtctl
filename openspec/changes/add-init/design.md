@@ -74,21 +74,31 @@ The type and the rule that makes an ID out of random bytes are in
 | Question | Command |
 | --- | --- |
 | The root of the worktree | `git rev-parse --show-toplevel` |
-| The default branch of `origin` | `git symbolic-ref --quiet --short refs/remotes/origin/HEAD` |
-| Whether a branch exists | `git show-ref --verify --quiet refs/heads/<name>`, then `refs/remotes/origin/<name>` |
+| The default branch of `origin` | `git symbolic-ref --quiet refs/remotes/origin/HEAD` |
+| Which branches exist, and whether there are commits | `git for-each-ref --format=%(refname)`, which prints nothing when there are none |
 | The current branch, when there are no commits | `git symbolic-ref --quiet --short HEAD` |
-| Whether a branch holds a config | `git cat-file -e <ref>:<file>` for each of the three names |
 
-A branch in the repository goes before the one of `origin` with the same
-name.
+Git is asked for all branches, and not for the one by its name. It would look
+for a file then, and find `main` for `Main` on a file system that ignores
+case, as on macOS.
+
+That the current branch has no commits does not mean that the repository has
+none. After `git init` and a first `git fetch`, they are on the branches of
+`origin`, and a current branch `main` that nobody uses must not count as
+existing. Hence the question whether there are commits.
+
+`HEAD` is never taken for a branch, although `refs/remotes/origin/HEAD`
+exists.
 
 The commands run in the current folder, through a new function in
 `wtctl-exec` that returns the exit status and what the program wrote on both
 outputs. Two things are set for them:
 
 - `LC_ALL=C`, because git tells "there is no repository here" from other
-  failures only in words. `not a git repository` and `must be run in a work
-  tree` become `not_in_worktree`, and anything else unexpected `git_failed`.
+  failures only in words. `not a git repository (or any` and `must be run in a
+  work tree` become `not_in_worktree`, and anything else unexpected
+  `git_failed`. That includes `not a git repository: <path>`, which git says in
+  a linked worktree that has lost its repository.
 - `GIT_DIR`, `GIT_WORK_TREE` and `GIT_COMMON_DIR` are removed. Git sets them
   for its hooks, and they would override the current folder.
 
@@ -108,21 +118,15 @@ questions, and could disagree with the git the user runs.
         |
  does that branch exist?       --no-->  base_branch_not_found
         | yes
- does that branch hold
- a config?                     --yes->  config_exists, "bring it over"
-        | no
  write wtctl.yaml
 ```
-
-The last check is for a worktree on a branch from before the config. Without
-it, `init` there would make up a second ID, and the project would fall apart
-once both files are committed. The message gives the command,
-`git checkout main -- wtctl.yaml`.
 
 ### 5. Writing the file
 
 The file is opened so that it fails if the file exists, which also settles two
-`init` at once. If writing fails, the part that was written is removed.
+`init` at once. The content is flushed to the disk, because some file systems,
+such as NFS, report a full disk only then. If writing or flushing fails, the
+file is removed.
 
 `base_branch` is always written in double quotes, with `"` and `\` escaped. A
 branch can be called `on` or `1.0`, which YAML would not read as text, and a
@@ -159,9 +163,10 @@ identity, so that the settings of the person who runs them play no part.
   the same project] → The comment in the file says what the ID is. The
   documentation will say to remove the file and run `init` again in a project
   made from a template.
-- [Somebody runs `init` on two branches before either is merged] → Both files
-  have the same name, so git reports a conflict when they meet, and a person
-  keeps one ID.
+- [Somebody runs `init` on two branches, or on a branch from before the config]
+  → `init` does not look at other branches, so each gets a config with an ID of
+  its own. Both files have the same name, so git reports a conflict when they
+  meet, and a person keeps one ID.
 - [Git does not know the default branch of `origin`, for example when the
   remote was added by hand] → `init` uses `main`, says so, and fails if there
   is no such branch.

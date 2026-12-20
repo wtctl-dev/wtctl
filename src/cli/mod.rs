@@ -67,7 +67,13 @@ pub(crate) async fn run(args: &[OsString]) -> Outcome {
         Command::Detach => report(detach::detach().await, format),
         Command::Status { all: false } => report(status::current().await, format),
         Command::Status { all: true } => report(status::all().await, format),
-        Command::Env { namespace } => report(env::env(namespace).await, format),
+        Command::Env { namespace } => {
+            let env = env::env(namespace).await;
+            if let (Ok(env), Format::Human) = (&env, format) {
+                output::warnings(env.warnings());
+            }
+            report(env, format)
+        }
         Command::Exec { namespace, command } => {
             output::failure(&exec::exec(namespace, command).await, format)
         }

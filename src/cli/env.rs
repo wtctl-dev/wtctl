@@ -8,7 +8,7 @@ use super::config::{self, InForce};
 use super::error::Error;
 use super::folder::{self, Claim};
 use super::{client, git};
-use crate::orchestrator::{self, VariablesError};
+use crate::orchestrator::{self, Resolved, VariablesError};
 use crate::protocol::Request;
 
 #[derive(Serialize)]
@@ -16,6 +16,8 @@ pub(super) struct Env {
     environment: String,
     namespace: String,
     variables: Vec<Variable>,
+    #[serde(rename = "warnings")]
+    not_set: Vec<NotSet>,
 }
 
 #[derive(Serialize)]
@@ -24,11 +26,25 @@ struct Variable {
     value: String,
 }
 
+/// A variable that the config declares and that has no value, with the warning
+/// about it.
+#[derive(Serialize)]
+pub(super) struct NotSet {
+    name: String,
+    message: String,
+}
+
 impl Env {
-    pub(super) fn variables(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.variables
-            .iter()
-            .map(|Variable { name, value }| (name.as_str(), value.as_str()))
+    /// Every variable that the config declares, also those without a value.
+    pub(super) fn variables(&self) -> impl Iterator<Item = (&str, Option<&str>)> {
+        let set = self.variables.iter();
+        let set = set.map(|Variable { name, value }| (name.as_str(), Some(value.as_str())));
+        let not_set = self.not_set.iter();
+        set.chain(not_set.map(|variable| (variable.name.as_str(), None)))
+    }
+
+    pub(super) fn warnings(&self) -> &[NotSet] {
+        &self.not_set
     }
 }
 
@@ -72,19 +88,28 @@ pub(super) async fn env(namespace: Option<String>) -> Result<Env, Error> {
     let Some((name, _)) = found else {
         return Err(not_found(namespace.as_deref(), &in_force));
     };
-    let variables = orchestrator::variables(config, name, &environment, generated);
-    let variables = variables.map_err(|error| match error {
+    let shell = |name: &str| std::env::var_os(name);
+    let resolved = orchestrator::variables(config, name, &environment, generated, shell);
+    let resolved = resolved.map_err(|error| match error {
         VariablesError::NoValue(_) => client::wrong_answer(&error.to_string()),
         VariablesError::TooLong(_) => Error::VariableTooLong(error.to_string()),
     })?;
-    Ok(Env {
+    let mut env = Env {
         environment,
         namespace: name.clone(),
-        variables: variables
-            .into_iter()
-            .map(|(name, value)| Variable { name, value })
-            .collect(),
-    })
+        variables: Vec::new(),
+        not_set: Vec::new(),
+    };
+    for (name, resolved) in resolved {
+        match resolved {
+            Resolved::Value(value) => env.variables.push(Variable { name, value }),
+            Resolved::Missing(reason) => {
+                let message = format!("{}.{name} is not set, because {reason}", env.namespace);
+                env.not_set.push(NotSet { name, message });
+            }
+        }
+    }
+    Ok(env)
 }
 
 fn not_included(file: &Path, in_force: &InForce) -> Error {
@@ -131,6 +156,12 @@ fn other_config(in_force: &InForce) -> String {
              with `wtctl attach --config <file>`"
         )
     })
+}
+
+impl fmt::Display for NotSet {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
 }
 
 impl fmt::Display for Env {

@@ -50,6 +50,7 @@ pub fn validate(
                 message: "it is a symbolic link, and could not be read from the base branch; put \
                           the file itself here"
                     .to_owned(),
+                missing_variable: None,
             });
         }
     }

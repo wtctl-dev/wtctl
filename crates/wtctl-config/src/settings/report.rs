@@ -17,6 +17,7 @@ impl Place {
             line: Some(self.line),
             key: Some(self.key.clone()),
             message,
+            missing_variable: None,
         }
     }
 }
@@ -59,6 +60,7 @@ impl Report {
             line,
             key: (!self.keys.is_empty()).then(|| self.keys.join(".")),
             message: message.into(),
+            missing_variable: None,
         }
     }
 

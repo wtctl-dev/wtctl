@@ -1,4 +1,6 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 
 use wtctl_config::{Config, Part, Reference, Template, Value};
 use wtctl_model::{GeneratedValue, VariableName, WantedValue};
@@ -42,45 +44,93 @@ pub(crate) enum VariablesError {
     TooLong(VariableName),
 }
 
+/// What a variable of the config comes to.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Resolved {
+    Value(String),
+    /// A program must not get a variable of this name, whoever has set it.
+    Missing(Missing),
+}
+
+/// Why the shell has no value for a reference, with the name of its variable.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum Missing {
+    #[error("the shell has no variable {0}")]
+    NotSet(String),
+    #[error("the value of the variable {0} of the shell is not valid UTF-8")]
+    NotUtf8(String),
+}
+
 /// What the app of a namespace gets in an environment. `generated` holds the
-/// values that the server made there, for every namespace.
+/// values that the server made there, for every namespace. `shell` looks up a
+/// variable of the caller's shell.
 pub(crate) fn variables(
     config: &Config,
     namespace: &str,
     environment: &str,
     generated: Vec<GeneratedValue>,
-) -> Result<BTreeMap<String, String>, VariablesError> {
+    shell: impl Fn(&str) -> Option<OsString>,
+) -> Result<BTreeMap<String, Resolved>, VariablesError> {
     let generated = generated.into_iter();
     let mut made: BTreeMap<_, _> = generated.map(|made| (made.variable, made.value)).collect();
     let mut known = Known {
         environment,
-        values: BTreeMap::new(),
+        shell,
+        variables: BTreeMap::new(),
     };
     for (name, value) in config.needed_by(namespace) {
-        let value = match value {
+        let resolved = match value {
             Value::Text(template) => known.fill(name, template)?,
             Value::Generated(_) => made
                 .remove(name)
+                .map(Resolved::Value)
                 .ok_or_else(|| VariablesError::NoValue(name.clone()))?,
         };
-        known.values.insert(name, value);
+        known.variables.insert(name, resolved);
     }
-    let values = known.values.into_iter();
-    Ok(values
+    let variables = known.variables.into_iter();
+    Ok(variables
         .filter(|(name, _)| name.namespace == namespace)
-        .map(|(name, value)| (name.name.clone(), value))
+        .map(|(name, resolved)| (name.name.clone(), resolved))
         .collect())
 }
 
 /// What references can stand for.
-struct Known<'a> {
+struct Known<'a, S> {
     environment: &'a str,
-    values: BTreeMap<&'a VariableName, String>,
+    shell: S,
+    variables: BTreeMap<&'a VariableName, Resolved>,
 }
 
-impl Known<'_> {
-    /// The value of the variable `name`, which holds `template`.
-    fn fill(&self, name: &VariableName, template: &Template) -> Result<String, VariablesError> {
+impl<S: Fn(&str) -> Option<OsString>> Known<'_, S> {
+    /// What the variable `name` comes to, which holds `template`.
+    fn fill(&self, name: &VariableName, template: &Template) -> Result<Resolved, VariablesError> {
+        // All of them come before the length is looked at, because a variable that
+        // is not set cannot be too long.
+        let mut texts: Vec<Cow<str>> = Vec::with_capacity(template.parts().len());
+        for part in template.parts() {
+            texts.push(match part {
+                Part::Text(text) => text.into(),
+                Part::Reference(Reference::EnvironmentId) => self.environment.into(),
+                Part::Reference(Reference::Shell(variable)) => match self.in_shell(variable) {
+                    Ok(value) => value.into(),
+                    Err(missing) => return Ok(Resolved::Missing(missing)),
+                },
+                Part::Reference(Reference::Variable(other)) => {
+                    let other = other.seen_from(&name.namespace);
+                    match self.variables.get(&other) {
+                        Some(Resolved::Value(value)) => value.into(),
+                        // The reason is passed on, because that is what can be
+                        // put right.
+                        Some(Resolved::Missing(missing)) => {
+                            return Ok(Resolved::Missing(missing.clone()));
+                        }
+                        None => return Err(VariablesError::NoValue(other)),
+                    }
+                }
+            });
+        }
+
         // A text as it is written is as long as the config, and no longer.
         let longest = if template.has_references() {
             LONGEST_VARIABLE
@@ -88,29 +138,29 @@ impl Known<'_> {
             usize::MAX
         };
         let mut value = String::new();
-        for part in template.parts() {
-            let text = match part {
-                Part::Text(text) => text,
-                Part::Reference(Reference::EnvironmentId) => self.environment,
-                Part::Reference(Reference::Variable(other)) => {
-                    let other = other.seen_from(&name.namespace);
-                    let value = self.values.get(&other);
-                    value.ok_or(VariablesError::NoValue(other))?
-                }
-            };
+        for text in texts {
             // A short config can describe a value that no memory can hold.
             if name.name.len() + value.len() + text.len() > longest {
                 return Err(VariablesError::TooLong(name.clone()));
             }
-            value.push_str(text);
+            value.push_str(&text);
         }
-        Ok(value)
+        Ok(Resolved::Value(value))
+    }
+
+    fn in_shell(&self, variable: &str) -> Result<String, Missing> {
+        let value = (self.shell)(variable).ok_or_else(|| Missing::NotSet(variable.to_owned()))?;
+        value
+            .into_string()
+            .map_err(|_| Missing::NotUtf8(variable.to_owned()))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsStr;
     use std::fmt::Write;
+    use std::os::unix::ffi::OsStrExt;
 
     use wtctl_config::{Parts, Source};
     use wtctl_model::{Generator, PortRange};
@@ -119,11 +169,11 @@ mod tests {
 
     const ENVIRONMENT: &str = "k7m2x9qd";
 
-    /// A config whose namespace `app` has the variables on these lines, and whose
-    /// namespace `api` has a generated port.
+    /// A config whose namespace `app` has the variables on these lines. Its
+    /// namespace `api` has a generated port, and refers to the shell.
     fn config(variables: &str) -> Config {
         let mut text = "project: w8n3r6ty\nnamespaces:\n  \
-            api: {path: api, variables: {PORT: {generate: port}}}\n  \
+            api: {path: api, variables: {PORT: {generate: port}, KEY: '${shell.API_KEY}'}}\n  \
             app:\n    path: .\n    variables:\n"
             .to_owned();
         for line in variables.lines() {
@@ -150,9 +200,23 @@ mod tests {
         }
     }
 
-    fn of_app(variables_of_app: &str) -> Result<BTreeMap<String, String>, VariablesError> {
+    fn shell(name: &str) -> Option<OsString> {
+        let value: &[u8] = match name {
+            "HOME" => b"/home/ada",
+            "EMPTY" => b"",
+            "LATIN_1" => b"caf\xe9",
+            _ => return None,
+        };
+        Some(OsStr::from_bytes(value).to_owned())
+    }
+
+    fn of_app(variables_of_app: &str) -> Result<BTreeMap<String, Resolved>, VariablesError> {
         let config = config(variables_of_app);
-        variables(&config, "app", ENVIRONMENT, vec![port()])
+        variables(&config, "app", ENVIRONMENT, vec![port()], shell)
+    }
+
+    fn value(value: impl Into<String>) -> Resolved {
+        Resolved::Value(value.into())
     }
 
     fn in_app(name: &str) -> VariableName {
@@ -169,7 +233,8 @@ mod tests {
 HOST: localhost:${api.PORT}
 NAME: shop-${environment.id}
 TEXT: $${NAME}
-COPY: ${TEXT}",
+COPY: ${TEXT}
+DATA_DIR: ${shell.HOME}/${shell.EMPTY}data",
         );
         let expected = [
             ("BASE_URL", "http://localhost:21374/"),
@@ -177,15 +242,40 @@ COPY: ${TEXT}",
             ("NAME", "shop-k7m2x9qd"),
             ("TEXT", "${NAME}"),
             ("COPY", "${NAME}"),
+            ("DATA_DIR", "/home/ada/data"),
         ];
-        let expected = expected.map(|(name, value)| (name.to_owned(), value.to_owned()));
+        let expected = expected.map(|(name, text)| (name.to_owned(), value(text)));
+        assert_eq!(found, Ok(BTreeMap::from(expected)));
+    }
+
+    #[test]
+    fn what_depends_on_a_missing_variable_of_the_shell_is_missing_too() {
+        let found = of_app(
+            "DATA_DIR: ${shell.DATA_ROOT}/cache
+LOG_DIR: ${DATA_DIR}/logs
+TOKEN: key-${api.KEY}
+PLACE: ${shell.LATIN_1}
+PORT: ${api.PORT}",
+        );
+        let not_set = |name: &str| Resolved::Missing(Missing::NotSet(name.to_owned()));
+        let expected = [
+            ("DATA_DIR", not_set("DATA_ROOT")),
+            ("LOG_DIR", not_set("DATA_ROOT")),
+            ("TOKEN", not_set("API_KEY")),
+            (
+                "PLACE",
+                Resolved::Missing(Missing::NotUtf8("LATIN_1".to_owned())),
+            ),
+            ("PORT", value("21374")),
+        ];
+        let expected = expected.map(|(name, resolved)| (name.to_owned(), resolved));
         assert_eq!(found, Ok(BTreeMap::from(expected)));
     }
 
     #[test]
     fn a_value_that_the_server_did_not_make_is_an_error() {
         let config = config("URL: ${api.PORT}");
-        let found = variables(&config, "app", ENVIRONMENT, Vec::new());
+        let found = variables(&config, "app", ENVIRONMENT, Vec::new(), shell);
         assert_eq!(found, Err(VariablesError::NoValue(port().variable)));
     }
 
@@ -197,7 +287,7 @@ COPY: ${TEXT}",
         }
         let found = of_app(&lines).unwrap();
         assert_eq!(found.len(), 10_001);
-        assert!(found.values().all(|value| value == "end"));
+        assert!(found.values().all(|found| *found == value("end")));
     }
 
     #[test]
@@ -211,18 +301,26 @@ COPY: ${TEXT}",
     }
 
     #[test]
+    fn a_variable_that_is_not_set_is_not_too_long() {
+        let big = "a".repeat(LONGEST_VARIABLE);
+        let found = of_app(&format!("A: {big}\nV: ${{A}}${{A}}${{shell.NOPE}}")).unwrap();
+        let missing = Missing::NotSet("NOPE".to_owned());
+        assert_eq!(found["V"], Resolved::Missing(missing));
+    }
+
+    #[test]
     fn the_name_counts_towards_the_longest_variable() {
         let text = |length| "a".repeat(length);
-        let value = LONGEST_VARIABLE - "NAME".len();
+        let longest = LONGEST_VARIABLE - "NAME".len();
         let with = |length| of_app(&format!("A: {}\nNAME: ${{A}}", text(length)));
-        assert_eq!(with(value).unwrap()["NAME"].len(), value);
+        assert_eq!(with(longest).unwrap()["NAME"], value(text(longest)));
         assert_eq!(
-            with(value + 1),
+            with(longest + 1),
             Err(VariablesError::TooLong(in_app("NAME")))
         );
 
         // Whether a text alone is too long is for the system to say.
         let alone = of_app(&format!("A: {}", text(LONGEST_VARIABLE)));
-        assert_eq!(alone.unwrap()["A"].len(), LONGEST_VARIABLE);
+        assert_eq!(alone.unwrap()["A"], value(text(LONGEST_VARIABLE)));
     }
 }

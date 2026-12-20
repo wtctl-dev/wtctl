@@ -1,0 +1,120 @@
+use std::collections::BTreeMap;
+
+use serde::de::MapAccess;
+
+use super::folder::folder;
+use super::report::Report;
+use super::section::{Section, section, text, unknown};
+use super::variables::{DeclaredVariable, Variables};
+use crate::name::{is_kept, is_namespace_name};
+
+/// An app as a config declares it.
+#[derive(Default)]
+pub(crate) struct DeclaredNamespace {
+    pub(crate) path: String,
+    pub(crate) variables: BTreeMap<String, DeclaredVariable>,
+}
+
+#[derive(Default)]
+pub(super) struct Namespaces {
+    pub(super) by_name: BTreeMap<String, DeclaredNamespace>,
+}
+
+impl Section for Namespaces {
+    fn set<'de, A: MapAccess<'de>>(
+        &mut self,
+        key: &str,
+        line: u64,
+        values: &mut A,
+        report: &mut Report,
+    ) -> Result<(), A::Error> {
+        check_namespace_name(key, line, report);
+        let start = OneNamespace {
+            name: key.to_owned(),
+            has_path: false,
+            content: DeclaredNamespace::default(),
+        };
+        let namespace = section(start, values, report)?;
+        if !namespace.has_path {
+            report.broken(
+                line,
+                "it has no `path`, the folder of the app; `.` is the root of the worktree",
+            );
+        }
+        self.by_name.insert(namespace.name, namespace.content);
+        Ok(())
+    }
+}
+
+struct OneNamespace {
+    name: String,
+    has_path: bool,
+    content: DeclaredNamespace,
+}
+
+impl Section for OneNamespace {
+    fn set<'de, A: MapAccess<'de>>(
+        &mut self,
+        key: &str,
+        line: u64,
+        values: &mut A,
+        report: &mut Report,
+    ) -> Result<(), A::Error> {
+        match key {
+            "path" => {
+                if let Some(written) = text(values, report)? {
+                    self.has_path = true;
+                    match folder(&written) {
+                        Ok(path) => {
+                            let mut others = report.folders.iter();
+                            if let Some((other, _)) = others.find(|(_, f)| f.path == path) {
+                                let message =
+                                    format!("`{path}` is the folder of `{other}` already");
+                                report.broken(line, message);
+                            }
+                            let folder = report.folder(path.clone(), line);
+                            report.folders.push((self.name.clone(), folder));
+                            self.content.path = path;
+                        }
+                        Err(reason) => report.broken(line, reason),
+                    }
+                }
+            }
+            "variables" => {
+                self.content.variables = section(Variables::default(), values, report)?.by_name;
+            }
+            _ => unknown(line, values, report)?,
+        }
+        Ok(())
+    }
+}
+
+/// Takes the name of a namespace that is the value of a setting.
+pub(super) fn namespace_name<'de, A: MapAccess<'de>>(
+    line: u64,
+    values: &mut A,
+    report: &mut Report,
+) -> Result<Option<String>, A::Error> {
+    let name = text(values, report)?;
+    match &name {
+        Some(name) => check_namespace_name(name, line, report),
+        None => report.broken(line, "it has no value, the name of the app"),
+    }
+    Ok(name)
+}
+
+fn check_namespace_name(name: &str, line: u64, report: &mut Report) {
+    if !is_namespace_name(name) {
+        report.broken(
+            line,
+            "the name of a namespace holds only lower-case letters, digits and hyphens, \
+             starts with a letter, and is at most 32 characters long",
+        );
+    } else if is_kept(name) {
+        let message = format!(
+            "`{name}` is kept for references such as `${{environment.id}}`; give the namespace \
+             another name, while its folder can stay as it is"
+        );
+        report.broken(line, message);
+    }
+}

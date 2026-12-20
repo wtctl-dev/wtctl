@@ -8,11 +8,11 @@ mod handler;
 mod store;
 
 use rusqlite::Transaction;
-use wtctl_model::{GeneratedValue, WantedValue};
+use wtctl_model::{GeneratedValue, VariableName, WantedValue};
 
 use crate::{ChangeError, Registry, environment};
 use handler::{Context, handler};
-use store::{Name, Store, Stored};
+use store::{Store, Stored};
 
 impl Registry {
     /// Makes the values that the environment does not have, replaces those that
@@ -67,15 +67,10 @@ fn make(
     let mut values = Vec::new();
     let mut missing = Vec::new();
     for WantedValue {
-        namespace,
-        variable,
+        variable: name,
         generator,
     } in wanted
     {
-        let name = Name {
-            namespace,
-            variable,
-        };
         match stored.remove(&name) {
             Some(kept) if kept.generator == generator => values.push(generated((name, kept))),
             replaced => {
@@ -113,10 +108,9 @@ fn make(
     Ok(values)
 }
 
-fn generated((name, stored): (Name, Stored)) -> GeneratedValue {
+fn generated((variable, stored): (VariableName, Stored)) -> GeneratedValue {
     GeneratedValue {
-        namespace: name.namespace,
-        variable: name.variable,
+        variable,
         generator: stored.generator,
         value: stored.value,
     }
@@ -158,8 +152,10 @@ mod tests {
             ranges: &[PortRange],
         ) -> Result<Vec<u16>, ChangeError> {
             let wanted = ranges.iter().enumerate().map(|(i, range)| WantedValue {
-                namespace: "app".to_owned(),
-                variable: format!("P{i}"),
+                variable: VariableName {
+                    namespace: "app".to_owned(),
+                    name: format!("P{i}"),
+                },
                 generator: Generator::Port { range: *range },
             });
             let made = self

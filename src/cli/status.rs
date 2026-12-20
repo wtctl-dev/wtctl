@@ -64,8 +64,8 @@ async fn ports(environment: String) -> Result<Vec<Port>, Error> {
                     return Err(client::wrong_answer(&reason));
                 };
                 ports.push(Port {
-                    namespace: made.namespace,
-                    name: made.variable,
+                    namespace: made.variable.namespace,
+                    name: made.variable.name,
                     number,
                 });
             }

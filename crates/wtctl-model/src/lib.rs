@@ -6,7 +6,9 @@
 mod error_code;
 mod generator;
 mod id;
+mod variable_name;
 
 pub use error_code::ErrorCode;
 pub use generator::{GeneratedValue, Generator, PortRange, WantedValue};
 pub use id::Id;
+pub use variable_name::VariableName;

@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::VariableName;
+
 /// What makes up the value of a variable for an environment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "options", rename_all = "snake_case")]
@@ -37,16 +39,16 @@ impl PortRange {
 /// A value that the config asks for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WantedValue {
-    pub namespace: String,
-    pub variable: String,
+    #[serde(flatten)]
+    pub variable: VariableName,
     pub generator: Generator,
 }
 
 /// A value that an environment has.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GeneratedValue {
-    pub namespace: String,
-    pub variable: String,
+    #[serde(flatten)]
+    pub variable: VariableName,
     /// The one that made it.
     pub generator: Generator,
     pub value: String,

@@ -6,4 +6,4 @@
 
 mod variables;
 
-pub(crate) use variables::{variables, wanted_values};
+pub(crate) use variables::{VariablesError, variables, wanted_values};

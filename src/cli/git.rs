@@ -31,6 +31,18 @@ pub(super) async fn root() -> Result<PathBuf, Error> {
     }
 }
 
+/// The current folder, relative to the root of its worktree.
+pub(super) async fn folder() -> Result<PathBuf, Error> {
+    let output = git(&["rev-parse", "--show-prefix"]).await?;
+    if !output.status.success() {
+        return Err(failure(&output));
+    }
+    // Not as text, because the name of a folder does not have to be one.
+    let prefix = output.stdout;
+    let prefix = prefix.strip_suffix(b"\n").unwrap_or(&prefix);
+    Ok(wtctl_platform::path_from_bytes(prefix))
+}
+
 /// The branch that is checked out, if one is.
 pub(super) async fn branch() -> Result<Option<String>, Error> {
     // Without `--short`, for the reason given in `default_branch`.

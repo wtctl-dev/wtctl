@@ -34,6 +34,10 @@ pub enum ErrorCode {
     ConfigNotFound,
     /// There is a config, but wtctl cannot use it.
     ConfigInvalid,
+    /// The config has no namespace of that name, or none for the current folder.
+    NamespaceNotFound,
+    /// The command needs an environment, and the worktree has none.
+    NotAttached,
     /// The worktree is a copy of one that has an environment.
     WorktreeCopied,
     /// What wtctl keeps in the worktree cannot be read, written or removed.
@@ -63,6 +67,8 @@ impl ErrorCode {
             Self::ConfigWriteFailed => "config_write_failed",
             Self::ConfigNotFound => "config_not_found",
             Self::ConfigInvalid => "config_invalid",
+            Self::NamespaceNotFound => "namespace_not_found",
+            Self::NotAttached => "not_attached",
             Self::WorktreeCopied => "worktree_copied",
             Self::EnvironmentFileFailed => "environment_file_failed",
             Self::DatabaseFailed => "database_failed",
@@ -91,6 +97,8 @@ impl ErrorCode {
             | Self::ConfigWriteFailed
             | Self::ConfigNotFound
             | Self::ConfigInvalid
+            | Self::NamespaceNotFound
+            | Self::NotAttached
             | Self::WorktreeCopied
             | Self::EnvironmentFileFailed
             | Self::DatabaseFailed => 1,

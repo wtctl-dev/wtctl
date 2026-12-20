@@ -89,11 +89,12 @@ found from inside the folder, because git gives the real path.
 ```
  wtctl-config                              cli
  +-----------------------------+           +-----------------------------+
- | read(root)                  |           | attach, status --all, env   |
- |   Config                    |---------->|   stop on problems          |
- |   problems: rules broken    |           | validate                    |
- |   unknown: settings ignored |           |   stops on both, and on a   |
- |                             |           |   folder that is not there  |
+ | read(root)                  |---------->| attach, status --all, env   |
+ |   stops on rules broken,    |           |                             |
+ |   ignores unknown settings  |           |                             |
+ | validate(root)              |---------->| validate                    |
+ |   stops on both, and on a   |           |                             |
+ |   folder that is not there  |           |                             |
  +-----------------------------+           +-----------------------------+
 ```
 
@@ -111,7 +112,7 @@ In human form:
 
 ```
 $ wtctl validate
-error[config_invalid]: the config has 2 problems
+error[config_invalid]: the config /work/app/wtctl.yaml has 2 problems
 /work/app/wtctl.yaml:9: namespaces.web.path: `/srv/web` is absolute; ...
 /work/app/wtctl.yaml:12: namespaces.web.varaibles: there is no such setting
 ```
@@ -141,7 +142,8 @@ list leaves room for more about a variable, such as whether it is secret.
 
 In human form, `eval "$(wtctl env)"` sets the variables in a POSIX shell. A
 value is put in single quotes when it holds anything but letters, digits and
-the characters `_./:@%+,=-`.
+the characters `_./:@%+,-`. `=` is not one of them, because zsh, the shell of
+macOS, puts the path of the program `ls` in the place of `=ls`.
 
 ### 7. Where the code goes
 
@@ -153,8 +155,12 @@ the characters `_./:@%+,=-`.
 
 ### 8. Platforms
 
-Nothing here depends on the operating system. `path` always uses `/`, so the
-same config works on native Windows later.
+`path` always uses `/`, so the same config works on native Windows later.
+
+macOS ignores case in the names of files, so it finds the folder `apps/web` as
+`apps/Web` too. Git gives the real name, and a command in that folder would then
+not find its namespace. `validate` therefore compares `path` with the names that
+the folders have, and the same config is valid on every system.
 
 ### 9. Tests
 

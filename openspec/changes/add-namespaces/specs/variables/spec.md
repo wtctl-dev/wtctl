@@ -80,7 +80,8 @@ fail with `server_not_running` when the worktree names an environment.
 In JSON, `data` SHALL hold the strings `environment` and `namespace`, and
 `variables`, a list of objects with the strings `name` and `value`, sorted by
 name. In human form, each variable SHALL be printed as `NAME=value`, sorted by
-name, with the value quoted for a POSIX shell when it needs to be.
+name, with the value quoted for a POSIX shell when it needs to be. zsh SHALL
+read the same value.
 
 #### Scenario: JSON
 - **WHEN** `web` declares `PORT: 3000` and `wtctl env --json` is run in its

@@ -3,6 +3,7 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use serde::Serialize;
+use wtctl_config::Problem;
 
 use super::error::{Advice, Error};
 
@@ -39,14 +40,23 @@ struct Document<'a, T> {
 #[serde(rename_all = "snake_case")]
 enum Outcome<'a, T> {
     Data(&'a T),
-    Error { code: &'static str, message: String },
+    Error {
+        code: &'static str,
+        message: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        problems: Option<&'a [Problem]>,
+    },
 }
 
 /// Prints a command's result. `Display` is its human form, and `Serialize`,
 /// which must give an object, is its JSON form.
 pub(super) fn success<T: Display + Serialize>(result: &T, format: Format) -> ExitCode {
     let printed = match format {
-        Format::Human => print(&format!("{result}\n")),
+        Format::Human => {
+            let text = result.to_string();
+            // A result that has nothing to say is not an empty line.
+            print(&if text.is_empty() { text } else { text + "\n" })
+        }
         Format::Json | Format::FormattedJson => print_json(Outcome::Data(result), format),
     };
     exit_code(&printed, ExitCode::SUCCESS)
@@ -82,6 +92,14 @@ pub(super) fn failure(error: &Error, format: Format) -> ExitCode {
                 advice: Advice::Hint(hint),
                 ..
             } => format!("error[{}]: {message}\n\n{hint}", code.as_str()),
+            Error::ConfigInvalid(problems) if problems.len() > 1 => {
+                let lines: Vec<_> = problems.iter().map(ToString::to_string).collect();
+                format!(
+                    "error[{}]: {message}\n{}\n",
+                    code.as_str(),
+                    lines.join("\n")
+                )
+            }
             _ => format!("error[{}]: {message}\n", code.as_str()),
         };
         // There is nowhere left to report that standard error is closed, and
@@ -93,6 +111,10 @@ pub(super) fn failure(error: &Error, format: Format) -> ExitCode {
     let outcome = Outcome::<()>::Error {
         code: code.as_str(),
         message,
+        problems: match error {
+            Error::ConfigInvalid(problems) => Some(problems),
+            _ => None,
+        },
     };
     exit_code(&print_json(outcome, format), status)
 }

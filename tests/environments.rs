@@ -193,7 +193,7 @@ fn a_copy_does_not_touch_the_environment_of_the_original() {
         let id = sandbox.attach(&original, &[]);
         let copy = sandbox.copy(&original);
 
-        for command in ["attach", "detach"] {
+        for command in ["attach", "detach", "env"] {
             assert_eq!(sandbox.error(&copy, &[command]), "worktree_copied");
         }
         assert_eq!(sandbox.state(&copy), ("copied".to_owned(), None));
@@ -253,6 +253,7 @@ run `wtctl attach` to give it a new one
 
 "#]]);
     assert_eq!(sandbox.state(&project), ("unknown".to_owned(), None));
+    assert_eq!(sandbox.error(&project, &["env"]), "not_attached");
     let new = sandbox.attach(&project, &[]);
     assert_ne!(new, lost);
     assert_eq!(sandbox.state(&project), attached_to(&new));
@@ -275,6 +276,7 @@ fn a_server_is_needed_only_where_an_environment_is_named() {
     for args in [
         ["attach"].as_slice(),
         &["detach"],
+        &["env"],
         &["status"],
         &["status", "--all"],
     ] {
@@ -364,7 +366,28 @@ error[config_not_found]: there is no config in [DIR]/app; run `wtctl init` to cr
         .wtctl_in(&project, &["attach"])
         .code(1)
         .stderr_eq(str![[r#"
-error[config_invalid]: cannot use the config [DIR]/app/wtctl.yaml: [..] line 2, column [..]
+error[config_invalid]: [DIR]/app/wtctl.yaml:2: this is not valid YAML: unclosed quote
+
+"#]]);
+
+    let broken = "project: w8n3r6ty\nnamespaces:\n  app: {}\n  Web: {path: /srv}\n";
+    fs::write(project.join("wtctl.yaml"), broken).unwrap();
+    sandbox
+        .wtctl_in(&project, &["attach"])
+        .code(1)
+        .stdout_eq(str![""])
+        .stderr_eq(str![[r#"
+error[config_invalid]: the config [DIR]/app/wtctl.yaml has 3 problems
+[DIR]/app/wtctl.yaml:3: namespaces.app: it has no `path`, the folder of the app; `.` is the root of the worktree
+[DIR]/app/wtctl.yaml:4: namespaces.Web: the name of a namespace holds only lower-case letters, digits and hyphens, starts with a letter, and is at most 32 characters long
+[DIR]/app/wtctl.yaml:4: namespaces.Web.path: `/srv` is absolute; write it relative to the root of the worktree
+
+"#]]);
+    sandbox
+        .wtctl_in(&project, &["attach", "--json"])
+        .code(1)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"error":{"code":"config_invalid","message":"the config [DIR]/app/wtctl.yaml has 3 problems","problems":[{"file":"[DIR]/app/wtctl.yaml","line":3,"key":"namespaces.app","message":"it has no `path`, the folder of the app; `.` is the root of the worktree"},{"file":"[DIR]/app/wtctl.yaml","line":4,"key":"namespaces.Web","message":"the name of a namespace holds only lower-case letters, digits and hyphens, starts with a letter, and is at most 32 characters long"},{"file":"[DIR]/app/wtctl.yaml","line":4,"key":"namespaces.Web.path","message":"`/srv` is absolute; write it relative to the root of the worktree"}]}}
 
 "#]]);
     assert!(!project.join(".wtctl").exists());
@@ -668,7 +691,8 @@ fn a_repository_kept_elsewhere_is_not_a_worktree() {
     let args = ["init", "--quiet", "--separate-git-dir", "repository", "app"];
     sandbox.git(&sandbox.path, &args);
     let project = sandbox.path.join("app");
-    fs::write(project.join("wtctl.yaml"), "project: w8n3r6ty\n").unwrap();
+    let config = "project: w8n3r6ty\nnamespaces: {app: {path: .}}\n";
+    fs::write(project.join("wtctl.yaml"), config).unwrap();
 
     let all = sandbox.json(&project, &["status", "--all"]);
     let listed = all["data"]["worktrees"].as_array().unwrap();

@@ -2,7 +2,7 @@ use std::io;
 use std::path::PathBuf;
 use std::process::ExitStatus;
 
-use wtctl_config::ReadError;
+use wtctl_config::{Problem, ReadError};
 use wtctl_model::ErrorCode;
 use wtctl_platform::NoDirectories;
 
@@ -60,8 +60,18 @@ pub(super) enum Error {
     #[error("{0}; run `wtctl init` to create one, or switch to a branch that has it")]
     ConfigNotFound(ReadError),
 
-    #[error(transparent)]
-    ConfigInvalid(ReadError),
+    /// There is at least one problem.
+    #[error("{}", summary(.0))]
+    ConfigInvalid(Vec<Problem>),
+
+    #[error("{0}")]
+    NamespaceNotFound(String),
+
+    #[error(
+        "{} is not attached; run `wtctl attach` to give it an environment",
+        worktree.display()
+    )]
+    NotAttached { worktree: PathBuf },
 
     #[error(
         "{} counts as a copy: its `.wtctl` folder was copied from another worktree, or was \
@@ -119,6 +129,8 @@ impl Error {
             Self::ConfigWriteFailed { .. } => ErrorCode::ConfigWriteFailed,
             Self::ConfigNotFound(_) => ErrorCode::ConfigNotFound,
             Self::ConfigInvalid(_) => ErrorCode::ConfigInvalid,
+            Self::NamespaceNotFound(_) => ErrorCode::NamespaceNotFound,
+            Self::NotAttached { .. } => ErrorCode::NotAttached,
             Self::WorktreeCopied { .. } => ErrorCode::WorktreeCopied,
             Self::EnvironmentFileFailed { .. } => ErrorCode::EnvironmentFileFailed,
             Self::DatabaseFailed { .. } => ErrorCode::DatabaseFailed,
@@ -131,8 +143,17 @@ impl From<ReadError> for Error {
     fn from(error: ReadError) -> Self {
         match error {
             ReadError::NotFound(_) => Self::ConfigNotFound(error),
-            ReadError::Invalid(_) => Self::ConfigInvalid(error),
+            ReadError::Invalid(problems) => Self::ConfigInvalid(problems),
         }
+    }
+}
+
+/// Many readers look at the first line only, so a single problem is in it.
+fn summary(problems: &[Problem]) -> String {
+    match problems {
+        [problem] => problem.to_string(),
+        [first, ..] => format!("the config {} has {} problems", first.file, problems.len()),
+        [] => "the config cannot be used".to_owned(),
     }
 }
 

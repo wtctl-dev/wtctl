@@ -26,9 +26,11 @@ without a server, and SHALL change nothing else in the repository.
 ### Requirement: A config wtctl cannot use
 A command that needs the config SHALL fail with the error code
 `config_invalid` when the file cannot be understood, when `project` is missing
-or is not a project ID, when a rule for namespaces or variables is broken, when
-the file is `wtctl.toml`, which is not supported yet, and when the folder holds
-more than one config. The message SHALL name the file, or each of the files.
+or is not a project ID, when `base_branch` is there and is not the name of a
+branch, such as a list or nothing, when a rule for namespaces or variables is
+broken, when the file is `wtctl.toml`, which is not supported yet, and when the
+folder holds more than one config. The message SHALL name the file, or each of
+the files.
 
 #### Scenario: The file is not YAML
 - **WHEN** `wtctl attach` is run and `wtctl.yaml` cannot be understood
@@ -44,6 +46,11 @@ more than one config. The message SHALL name the file, or each of the files.
   `wtctl.yml`
 - **THEN** the command fails with the error code `config_invalid`
 - **AND** the message names both files
+
+#### Scenario: The base branch has no name
+- **WHEN** `wtctl attach` is run and the config holds `base_branch:` with
+  nothing after it
+- **THEN** the command fails with the error code `config_invalid`
 
 #### Scenario: A namespace breaks a rule
 - **WHEN** `wtctl attach` is run and a namespace in the config has no `path`
@@ -102,11 +109,20 @@ that of another.
 and underscores, SHALL NOT start with a digit, and SHALL NOT start with
 `WTCTL_`, which is kept for wtctl. A value SHALL be a single text, number or
 boolean. Its text SHALL be taken as it is written. A variable without a value
-SHALL be an error, and `""` is the empty value.
+SHALL be an error, and `""` is the empty value. So SHALL a value that holds a
+NUL character, because no environment variable can hold one.
 
 #### Scenario: A number keeps its form
 - **WHEN** the config holds `VERSION: 1.10`
 - **THEN** the value of `VERSION` is `1.10`
+
+#### Scenario: A hash that looks like a number
+- **WHEN** the config holds `COMMIT: 1234e567`
+- **THEN** the value of `COMMIT` is `1234e567`
+
+#### Scenario: A NUL character
+- **WHEN** the config holds `A: "a\0b"`
+- **THEN** the config is not valid
 
 #### Scenario: No value
 - **WHEN** the config holds `TOKEN:` with nothing after it
@@ -139,7 +155,9 @@ SHALL report it as a problem.
 `wtctl validate` SHALL check the project config in the current worktree, and
 change nothing. It SHALL fail with the error code `config_invalid` when the
 config breaks a rule, holds a setting wtctl does not know, or names a folder
-that does not exist. It SHALL need neither a server nor an environment.
+that does not exist. A folder whose name differs in upper and lower case SHALL
+count as one that does not exist, on every file system. `validate` SHALL need
+neither a server nor an environment.
 
 #### Scenario: A valid config
 - **WHEN** `wtctl validate` is run in a worktree with a valid config, without
@@ -150,6 +168,12 @@ that does not exist. It SHALL need neither a server nor an environment.
 - **WHEN** the `path` of a namespace names a folder that is not there and
   `wtctl validate` is run
 - **THEN** the command fails with the error code `config_invalid`
+
+#### Scenario: A folder in another case
+- **WHEN** the `path` of a namespace is `apps/Web`, the folder is called
+  `apps/web`, and `wtctl validate` is run
+- **THEN** the command fails with the error code `config_invalid`
+- **AND** the message names `apps/web`
 
 ### Requirement: Every problem at once
 `validate` SHALL report every problem it finds. When a file is not YAML, when a
@@ -166,7 +190,8 @@ In JSON, a failure with the code `config_invalid` SHALL hold `problems` in
 `error`, a list of objects with `file`, `line`, `key` and `message`. `key` is
 the setting with those it is in, joined by dots. `line` and `key` are `null`
 when the problem has none. In human form, each problem SHALL be on a line of
-its own that holds the same four.
+its own that holds the same four, with a control character, such as a line
+break in a key, written as an escape.
 
 #### Scenario: A problem in a namespace
 - **WHEN** the namespace `web` has an absolute `path` on line 9 and

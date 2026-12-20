@@ -25,9 +25,10 @@ const NAMES: [&str; 3] = [NAME, "wtctl.yml", "wtctl.toml"];
 /// What the config of a project says.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Config {
-    /// The root config.
-    pub file: PathBuf,
+    /// The root config, as a message names it.
+    pub file: String,
     pub project: Id,
+    base_branch: Option<String>,
     pub namespaces: BTreeMap<String, Namespace>,
     /// The folders whose own configs are part of this one. Without `include`,
     /// there is no list.
@@ -89,6 +90,22 @@ impl fmt::Display for Problem {
 }
 
 impl Config {
+    /// Whether the two configs mean the same, wherever they are.
+    #[must_use]
+    pub fn says_the_same(&self, other: &Self) -> bool {
+        let Self {
+            file: _,
+            project,
+            base_branch,
+            namespaces,
+            included,
+        } = self;
+        *project == other.project
+            && *base_branch == other.base_branch
+            && *namespaces == other.namespaces
+            && *included == other.included
+    }
+
     /// The namespace whose folder holds `folder`, which is relative to the root
     /// of the worktree. Of several, it is the one whose folder is the deepest.
     #[must_use]
@@ -132,7 +149,8 @@ impl Config {
                     .flatten()
                     .any(|included| *f == Path::new(included))
             })
-            .find_map(|f| find(&root.join(f)))
+            .filter_map(|f| find(&root.join(f)))
+            .find(|file| *file != Path::new(&self.file))
     }
 }
 
@@ -150,19 +168,151 @@ fn find_all(folder: &Path) -> impl Iterator<Item = PathBuf> {
         .filter(|path| path.symlink_metadata().is_ok())
 }
 
-/// Reads the config of the project whose worktree has this root, with the
-/// configs it includes. Settings it does not know are ignored, because a branch
-/// can hold a config for another version of wtctl.
-pub fn read(root: &Path) -> Result<Config, ReadError> {
-    let (file, project) = read_files(root)?;
-    finish(file, project)
+/// The paths that a config in `folder` can have. They have `/` between the parts
+/// on every system, as `folder` has.
+#[must_use]
+pub fn paths_in(folder: &str) -> [String; 3] {
+    NAMES.map(|name| {
+        if folder == "." {
+            name.to_owned()
+        } else {
+            format!("{folder}/{name}")
+        }
+    })
 }
 
-/// Reads the config like `read`, and also refuses settings it does not know and
-/// folders in which a command would not find its namespace. `is_repository`
+/// A config as it was found. Nothing is known yet about what is in it.
+pub struct Source {
+    /// What to call it in a message.
+    pub file: String,
+    /// Or why there is none.
+    pub text: Result<String, String>,
+}
+
+/// The configs of a project, while they are being put together. Where they come
+/// from is up to the caller.
+pub struct Parts {
+    file: String,
+    project: Project,
+}
+
+impl Parts {
+    /// Starts with the configs that were found at the root. There is nothing to
+    /// start with when there are none.
+    #[must_use]
+    pub fn new(found: Vec<Source>) -> Option<Self> {
+        let file = found.first()?.file.clone();
+        let project = match only_one(found)? {
+            Ok((file, text)) => Project::from_root(&file, &text),
+            Err(problem) => Project::without_text(problem),
+        };
+        Some(Self { file, project })
+    }
+
+    /// The name of the root config.
+    #[must_use]
+    pub fn file(&self) -> &str {
+        &self.file
+    }
+
+    /// The folders whose configs are to be included.
+    #[must_use]
+    pub fn folders(&self) -> Vec<String> {
+        let folders = self.project.include.iter().flatten();
+        folders.map(|folder| folder.path.clone()).collect()
+    }
+
+    /// Adds the config of each of those folders. `configs_in` gives the ones it
+    /// found in a folder, or says what is wrong with the folder.
+    pub fn include(&mut self, mut configs_in: impl FnMut(&str) -> Result<Vec<Source>, String>) {
+        let project = &mut self.project;
+        for folder in project.include.clone().unwrap_or_default() {
+            match configs_in(&folder.path).map(only_one) {
+                Ok(Some(Ok((file, text)))) => project.add(&folder, &file, &text),
+                Ok(Some(Err(problem))) => project.add_without_text(problem),
+                Ok(None) => {
+                    let message = format!("there is no config in `{}`", folder.path);
+                    project.problems.push(folder.problem(message));
+                }
+                Err(message) => project.problems.push(folder.problem(message)),
+            }
+        }
+    }
+
+    /// Settings that wtctl does not know are ignored, because a branch can hold
+    /// a config for another version of wtctl.
+    pub fn finish(self) -> Result<Config, ReadError> {
+        let Self { file, project } = self;
+        let mut problems = project.problems;
+        match project.id {
+            Some(id) if problems.is_empty() => Ok(Config {
+                file,
+                project: id,
+                base_branch: project.base_branch,
+                namespaces: project.namespaces,
+                included: project
+                    .include
+                    .map(|folders| folders.into_iter().map(|f| f.path).collect()),
+            }),
+            _ => {
+                // File by file, and each from its top.
+                let files = project.files;
+                problems.sort_by_key(|problem| {
+                    let file = files.iter().position(|file| *file == problem.file);
+                    (file, problem.line.is_none(), problem.line)
+                });
+                Err(ReadError::Invalid(problems))
+            }
+        }
+    }
+}
+
+/// The name and the text of the one config in a folder, if there is a config.
+fn only_one(found: Vec<Source>) -> Option<Result<(String, String), Problem>> {
+    let mut found = found.into_iter();
+    let Source { file, text } = found.next()?;
+    let others: Vec<_> = found.map(|other| other.file).collect();
+    let text = if !others.is_empty() {
+        Err(format!(
+            "there can be only one config, but there is also {}; delete all but one",
+            others.join(" and ")
+        ))
+    } else if Path::new(&file)
+        .extension()
+        .is_some_and(|extension| extension == "toml")
+    {
+        Err("TOML is not supported yet; write it in YAML, as `wtctl.yaml`".to_owned())
+    } else {
+        text
+    };
+    Some(match text {
+        Ok(text) => Ok((file, text)),
+        Err(message) => Err(Problem {
+            file,
+            line: None,
+            key: None,
+            message,
+        }),
+    })
+}
+
+/// Reads the config from the files of the worktree with this root. `file` takes
+/// the place of the root config.
+pub fn read(root: &Path, file: Option<&Path>) -> Result<Config, ReadError> {
+    parts(root, file)?.finish()
+}
+
+/// Reads the config like `read`, and also refuses settings it does not know,
+/// configs that could not be read from the base branch, and folders in which a
+/// command would not find its namespace. `is_repository`
 /// says whether a folder is the root of a repository.
-pub fn validate(root: &Path, is_repository: impl Fn(&Path) -> bool) -> Result<Config, ReadError> {
-    let (file, mut project) = read_files(root)?;
+pub fn validate(
+    root: &Path,
+    file: Option<&Path>,
+    is_repository: impl Fn(&Path) -> bool,
+) -> Result<Config, ReadError> {
+    let mut parts = parts(root, file)?;
+    let project = &mut parts.project;
     for folder in &project.folders {
         if let Some(message) = wrong_folder(root, &folder.path) {
             project.problems.push(folder.problem(message));
@@ -177,65 +327,69 @@ pub fn validate(root: &Path, is_repository: impl Fn(&Path) -> bool) -> Result<Co
             project.problems.push(folder.problem(message));
         }
     }
-    project.problems.append(&mut project.unknown);
-    finish(file, project)
-}
-
-/// Gets the text of every file. What the text has to be is not known here.
-fn read_files(root: &Path) -> Result<(PathBuf, Project), ReadError> {
-    let Some(found) = text_in(root) else {
-        return Err(ReadError::NotFound(root.to_owned()));
-    };
-    let (file, text) = found.map_err(|problem| ReadError::Invalid(vec![problem]))?;
-    let mut project = Project::from_root(&file.display().to_string(), &text);
-    for folder in project.include.clone().unwrap_or_default() {
-        match text_in(&root.join(&folder.path)) {
-            Some(Ok((file, text))) => project.add(&folder, &file.display().to_string(), &text),
-            Some(Err(problem)) => {
-                project.files.push(problem.file.clone());
-                project.problems.push(problem);
-            }
-            None => {
-                let message = wrong_folder(root, &folder.path)
-                    .unwrap_or_else(|| format!("there is no config in `{}`", folder.path));
-                project.problems.push(folder.problem(message));
-            }
-        }
-    }
-    Ok((file, project))
-}
-
-/// The one config in a folder and its text, if there is a config.
-fn text_in(folder: &Path) -> Option<Result<(PathBuf, String), Problem>> {
-    let mut found = find_all(folder);
-    let file = found.next()?;
-    let others: Vec<_> = found.map(|path| path.display().to_string()).collect();
-    Some(
-        text_of(&file, &others)
-            .map_err(|message| Problem {
+    let folders = project.include.iter().flatten().map(|f| f.path.as_str());
+    // A file that takes the place of the root config is never read from there.
+    for folder in folders.chain(file.is_none().then_some("")) {
+        if let Some(file) = find(&root.join(folder))
+            && file.is_symlink()
+        {
+            project.problems.push(Problem {
                 file: file.display().to_string(),
                 line: None,
                 key: None,
-                message,
-            })
-            .map(|text| (file, text)),
-    )
+                message: "it is a symbolic link, and could not be read from the base branch; put \
+                          the file itself here"
+                    .to_owned(),
+            });
+        }
+    }
+    project.problems.append(&mut project.unknown);
+    parts.finish()
 }
 
-fn text_of(file: &Path, others: &[String]) -> Result<String, String> {
-    if !others.is_empty() {
-        return Err(format!(
-            "there can be only one config, but there is also {}; delete all but one",
-            others.join(" and ")
-        ));
+/// The base branch that the root config of a worktree names, if it names one.
+/// Other problems of that config do not matter. It is an error when they leave
+/// open what the name is, because any guess could be another branch.
+pub fn base_branch(root: &Path) -> Result<Option<String>, ReadError> {
+    match Parts::new(on_disk(root)) {
+        Some(parts) if !parts.project.is_base_branch_known => {
+            parts.finish().map(|config| config.base_branch)
+        }
+        Some(parts) => Ok(parts.project.base_branch),
+        None => Ok(None),
     }
-    if file
-        .extension()
-        .is_some_and(|extension| extension == "toml")
-    {
-        return Err("TOML is not supported yet; write it in YAML, as `wtctl.yaml`".to_owned());
+}
+
+fn parts(root: &Path, file: Option<&Path>) -> Result<Parts, ReadError> {
+    let found = match file {
+        Some(file) if !file.exists() => Vec::new(),
+        Some(file) => vec![source(file)],
+        None => on_disk(root),
+    };
+    let Some(mut parts) = Parts::new(found) else {
+        return Err(ReadError::NotFound(file.unwrap_or(root).to_owned()));
+    };
+    parts.include(|folder| {
+        let found = on_disk(&root.join(folder));
+        if found.is_empty()
+            && let Some(message) = wrong_folder(root, folder)
+        {
+            return Err(message);
+        }
+        Ok(found)
+    });
+    Ok(parts)
+}
+
+fn on_disk(folder: &Path) -> Vec<Source> {
+    find_all(folder).map(|file| source(&file)).collect()
+}
+
+fn source(file: &Path) -> Source {
+    Source {
+        file: file.display().to_string(),
+        text: fs::read_to_string(file).map_err(|e| format!("cannot read it: {e}")),
     }
-    fs::read_to_string(file).map_err(|e| format!("cannot read it: {e}"))
 }
 
 /// Says what is wrong when `path` is not the real name of a folder below `root`.
@@ -302,29 +456,6 @@ fn name_on_disk(folder: &Path, name: &str) -> Option<String> {
         .cloned()
 }
 
-fn finish(file: PathBuf, project: Project) -> Result<Config, ReadError> {
-    let mut problems = project.problems;
-    match project.id {
-        Some(id) if problems.is_empty() => Ok(Config {
-            file,
-            project: id,
-            namespaces: project.namespaces,
-            included: project
-                .include
-                .map(|folders| folders.into_iter().map(|f| f.path).collect()),
-        }),
-        _ => {
-            // File by file, and each from its top.
-            let files = project.files;
-            problems.sort_by_key(|problem| {
-                let file = files.iter().position(|file| *file == problem.file);
-                (file, problem.line.is_none(), problem.line)
-            });
-            Err(ReadError::Invalid(problems))
-        }
-    }
-}
-
 /// Creates the config at `path` for a new project, and returns the ID it made
 /// up. It never overwrites a file: if there is one, the error is of the kind
 /// `AlreadyExists`.
@@ -351,7 +482,8 @@ fn content(project: &Id, base_branch: &str) -> String {
     // boolean, and `#` can start a comment.
     let base_branch = base_branch.replace('\\', r"\\").replace('"', r#"\""#);
     format!(
-        r#"# The config of wtctl, https://wtctl.dev. Commit this file.
+        r#"# The config of wtctl, https://wtctl.dev. Commit this file. A change
+# takes effect once it is committed on the base branch.
 
 # Identifies this project to wtctl. Do not change it.
 project: {project}
@@ -407,7 +539,7 @@ mod tests {
 
     /// The problems of a config that consists of `files`.
     fn problems(files: &[(&str, &str)]) -> Vec<Problem> {
-        match read(worktree(files).path()) {
+        match read(worktree(files).path(), None) {
             Err(ReadError::Invalid(problems)) => problems,
             other => panic!("{other:?}"),
         }
@@ -419,13 +551,16 @@ mod tests {
     }
 
     fn read_text(text: &str) -> Config {
-        read(worktree(&[(NAME, text)]).path()).unwrap()
+        read(worktree(&[(NAME, text)]).path(), None).unwrap()
     }
 
     #[test]
     fn a_created_config_can_be_read() {
         let root = tempfile::tempdir().unwrap();
-        assert!(matches!(read(root.path()), Err(ReadError::NotFound(_))));
+        assert!(matches!(
+            read(root.path(), None),
+            Err(ReadError::NotFound(_))
+        ));
 
         let file = root.path().join(NAME);
         let project = create(&file, r#"fix/"on" #1"#).unwrap();
@@ -434,12 +569,13 @@ mod tests {
             variables: BTreeMap::new(),
         };
         let expected = Config {
-            file,
+            file: file.display().to_string(),
             project,
+            base_branch: Some(r#"fix/"on" #1"#.to_owned()),
             namespaces: BTreeMap::from([("app".to_owned(), app)]),
             included: None,
         };
-        assert_eq!(validate(root.path(), |_| false).unwrap(), expected);
+        assert_eq!(validate(root.path(), None, |_| false).unwrap(), expected);
     }
 
     /// Checks the line, the key and some words of the one problem that there is.
@@ -698,7 +834,7 @@ mod tests {
         let web = "namespace: web\nvariables: {A: 2}";
         let split = worktree(&[(NAME, root), ("apps/web/wtctl.yaml", web)]);
 
-        let split = validate(split.path(), |_| false).unwrap();
+        let split = validate(split.path(), None, |_| false).unwrap();
         assert_eq!(split.namespaces, read_text(&one_file).namespaces);
         assert_eq!(split.included.unwrap(), ["apps/web"]);
     }
@@ -707,7 +843,7 @@ mod tests {
     fn a_project_does_not_need_an_app_at_the_root() {
         let root = "project: w8n3r6ty\ninclude: [web]";
         let files = worktree(&[(NAME, root), ("web/wtctl.yaml", "namespace: web")]);
-        let config = read(files.path()).unwrap();
+        let config = read(files.path(), None).unwrap();
         assert_eq!(config.namespaces.keys().collect::<Vec<_>>(), ["web"]);
     }
 
@@ -748,6 +884,40 @@ mod tests {
             let config = read_text(&config(&text));
             assert_eq!(config.namespaces["app"].variables["A"], value);
         }
+    }
+
+    #[test]
+    fn the_base_branch_is_never_guessed() {
+        let known = [
+            ("project: 1", None),
+            ("", None),
+            ("base_branch: a\nproject: [b]", Some("a")),
+            ("base_branch: a\nnamespaces: {app", Some("a")),
+        ];
+        for (text, name) in known {
+            let files = worktree(&[(NAME, text)]);
+            assert_eq!(
+                base_branch(files.path()).unwrap().as_deref(),
+                name,
+                "{text}"
+            );
+        }
+        for text in [
+            "- a",
+            "project: [a]\nbase_branch: a",
+            "namespaces: {app\nbase_branch: a",
+            "base_branch: \"a",
+            "base_branch:",
+            "base_branch: a\nbase_branch: b",
+            "base_branch: a\nbase_branch: b\nnamespaces: {app",
+        ] {
+            assert!(
+                base_branch(worktree(&[(NAME, text)]).path()).is_err(),
+                "{text}"
+            );
+        }
+        let two = worktree(&[(NAME, "base_branch: a"), ("wtctl.yml", "base_branch: a")]);
+        assert!(base_branch(two.path()).is_err());
     }
 
     #[test]

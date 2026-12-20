@@ -1,8 +1,10 @@
+use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
 use std::process::ExitStatus;
 
-use wtctl_config::{Problem, ReadError};
+use serde::{Serialize, Serializer};
+use wtctl_config::Problem;
 use wtctl_model::ErrorCode;
 use wtctl_platform::NoDirectories;
 
@@ -57,8 +59,8 @@ pub(super) enum Error {
     #[error("cannot create {}: {source}", path.display())]
     ConfigWriteFailed { path: PathBuf, source: io::Error },
 
-    #[error("{0}; run `wtctl init` to create one, or switch to a branch that has it")]
-    ConfigNotFound(ReadError),
+    #[error("{0}")]
+    ConfigNotFound(String),
 
     /// There is at least one problem.
     #[error("{}", summary(.0))]
@@ -97,6 +99,12 @@ pub(super) enum Error {
     )]
     DatabaseFailed { log: PathBuf },
 
+    #[error("cannot run `{}`: {source}", program.display())]
+    ExecFailed {
+        program: OsString,
+        source: io::Error,
+    },
+
     /// The server that this process ran has failed.
     #[error("{message}")]
     Server { code: ErrorCode, message: String },
@@ -113,6 +121,18 @@ pub(super) enum Advice {
 }
 
 impl Error {
+    /// The message, and every problem on a line of its own.
+    pub(super) fn in_full(&self) -> String {
+        let mut lines = vec![self.to_string()];
+        // A single one is in the message.
+        if let Self::ConfigInvalid(problems) = self
+            && problems.len() > 1
+        {
+            lines.extend(problems.iter().map(ToString::to_string));
+        }
+        lines.join("\n")
+    }
+
     pub(super) fn code(&self) -> ErrorCode {
         match self {
             Self::Usage { .. } => ErrorCode::Usage,
@@ -134,17 +154,32 @@ impl Error {
             Self::WorktreeCopied { .. } => ErrorCode::WorktreeCopied,
             Self::EnvironmentFileFailed { .. } => ErrorCode::EnvironmentFileFailed,
             Self::DatabaseFailed { .. } => ErrorCode::DatabaseFailed,
+            Self::ExecFailed { .. } => ErrorCode::ExecFailed,
             Self::Server { code, .. } => *code,
         }
     }
 }
 
-impl From<ReadError> for Error {
-    fn from(error: ReadError) -> Self {
-        match error {
-            ReadError::NotFound(_) => Self::ConfigNotFound(error),
-            ReadError::Invalid(problems) => Self::ConfigInvalid(problems),
+impl Serialize for Error {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Fields<'a> {
+            code: &'static str,
+            message: String,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            problems: Option<&'a [Problem]>,
         }
+
+        let problems = match self {
+            Self::ConfigInvalid(problems) => Some(problems.as_slice()),
+            _ => None,
+        };
+        let fields = Fields {
+            code: self.code().as_str(),
+            message: self.to_string(),
+            problems,
+        };
+        fields.serialize(serializer)
     }
 }
 

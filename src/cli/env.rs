@@ -4,6 +4,7 @@ use std::path::Path;
 use serde::Serialize;
 use wtctl_config::Config;
 
+use super::config::{self, InForce};
 use super::error::Error;
 use super::git;
 use super::state::State;
@@ -21,25 +22,38 @@ struct Variable {
     value: String,
 }
 
+impl Env {
+    pub(super) fn variables(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.variables
+            .iter()
+            .map(|Variable { name, value }| (name.as_str(), value.as_str()))
+    }
+}
+
+/// The variables of a namespace, for every command that gives them to somebody.
 pub(super) async fn env(namespace: Option<String>) -> Result<Env, Error> {
     let root = git::root().await?;
-    let environment = match State::of(&root).await? {
-        State::Attached(environment) => environment,
+    let state = State::of(&root).await?;
+    let environment = match &state {
+        State::Attached { environment, .. } => environment.clone(),
         State::Copied => return Err(Error::WorktreeCopied { worktree: root }),
-        State::NotAttached | State::Unknown => return Err(Error::NotAttached { worktree: root }),
+        State::NotAttached | State::Unknown { .. } => {
+            return Err(Error::NotAttached { worktree: root });
+        }
     };
-    let config = wtctl_config::read(&root)?;
+    let in_force = config::in_force(&root, state.config()).await?;
+    let config = &in_force.config;
     let found = if let Some(name) = &namespace {
         config.namespaces.get_key_value(name)
     } else {
         let folder = git::folder().await?;
         if let Some(file) = config.not_included(&root, &folder) {
-            return Err(not_included(&file, &config));
+            return Err(not_included(&file, &in_force));
         }
         config.namespace_of(&folder)
     };
     let Some((name, found)) = found else {
-        return Err(not_found(namespace.as_deref(), &config));
+        return Err(not_found(namespace.as_deref(), &in_force));
     };
     let variables = found.variables.iter().map(|(name, value)| Variable {
         name: name.clone(),
@@ -52,11 +66,11 @@ pub(super) async fn env(namespace: Option<String>) -> Result<Env, Error> {
     })
 }
 
-fn not_included(file: &Path, config: &Config) -> Error {
-    let root = config.file.display();
+fn not_included(file: &Path, in_force: &InForce) -> Error {
+    let root = &in_force.config.file;
     // The two forms do not go together, so the advice has to keep to the one
     // that the project has.
-    let advice = if config.has_include() {
+    let advice = if in_force.config.has_include() {
         format!("add its folder to `include` in {root}")
     } else {
         format!(
@@ -65,20 +79,36 @@ fn not_included(file: &Path, config: &Config) -> Error {
         )
     };
     Error::NamespaceNotFound(format!(
-        "{} is not part of the project; {advice}, or choose a namespace with `--namespace <name>`",
-        file.display()
+        "{} is not part of the project; {advice}{}, or choose a namespace with \
+         `--namespace <name>`",
+        file.display(),
+        other_config(in_force)
     ))
 }
 
-fn not_found(name: Option<&str>, config: &Config) -> Error {
-    let names: Vec<_> = config.namespaces.keys().map(String::as_str).collect();
+fn not_found(name: Option<&str>, in_force: &InForce) -> Error {
+    let Config {
+        file, namespaces, ..
+    } = &in_force.config;
+    let names: Vec<_> = namespaces.keys().map(String::as_str).collect();
     let names = names.join(", ");
     Error::NamespaceNotFound(match name {
-        Some(name) => format!("there is no namespace `{name}`; the config has: {names}"),
+        Some(name) => format!("there is no namespace `{name}`; {file} has: {names}"),
         None => format!(
-            "this folder is in no namespace; choose one with `--namespace <name>`; \
-             the config has: {names}"
+            "this folder is in no namespace; choose one with `--namespace <name>`{}; \
+             {file} has: {names}",
+            other_config(in_force)
         ),
+    })
+}
+
+/// What to do about an app that only the branch of this worktree has.
+fn other_config(in_force: &InForce) -> String {
+    in_force.branch.as_ref().map_or_default(|branch| {
+        format!(
+            ", or, until that is on the base branch `{branch}`, use the config of this worktree \
+             with `wtctl attach --config <file>`"
+        )
     })
 }
 

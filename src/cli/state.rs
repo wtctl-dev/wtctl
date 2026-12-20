@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::client;
 use super::error::Error;
@@ -7,43 +7,60 @@ use crate::protocol::Request;
 
 /// How a worktree stands with the environment its folder names.
 pub(super) enum State {
-    /// It holds the ID of the environment.
-    Attached(String),
+    Attached {
+        environment: String,
+        /// The config that was chosen for the worktree.
+        config: Option<PathBuf>,
+    },
     NotAttached,
     /// The worktree is a copy, and the environment belongs to the original.
     Copied,
-    /// The server does not know the environment.
-    Unknown,
+    /// The server does not know the environment. What was chosen still counts.
+    Unknown {
+        config: Option<PathBuf>,
+    },
 }
 
 impl State {
-    /// `known` are environments the server knows. The one that is claimed has
-    /// to be among them, if it knows that one.
-    pub(super) fn new(claim: Claim, known: &[String]) -> Self {
-        match claim {
-            Claim::NoEnvironment => Self::NotAttached,
-            Claim::Copied => Self::Copied,
-            Claim::Environment(id) if known.contains(&id) => Self::Attached(id),
-            Claim::Environment(_) => Self::Unknown,
-        }
-    }
-
     /// It needs a server only if the worktree names an environment.
     pub(super) async fn of(root: &Path) -> Result<Self, Error> {
-        let claim = folder::read(root)?;
-        let known = if let Claim::Environment(id) = &claim {
-            let environment = id.clone();
-            client::environments(Request::FindEnvironment { environment }).await?
-        } else {
-            Vec::new()
+        Self::of_claim(folder::read(root)?, &[]).await
+    }
+
+    /// `known` are environments the server is known to have. It is asked about
+    /// any other one.
+    pub(super) async fn of_claim(claim: Claim, known: &[String]) -> Result<Self, Error> {
+        let found = match &claim {
+            Claim::Environment { id, .. } if !known.contains(id) => {
+                let environment = id.clone();
+                client::environments(Request::FindEnvironment { environment }).await?
+            }
+            _ => Vec::new(),
         };
-        Ok(Self::new(claim, &known))
+        Ok(match claim {
+            Claim::NoEnvironment => Self::NotAttached,
+            Claim::Copied => Self::Copied,
+            Claim::Environment { id, config } if known.contains(&id) || found.contains(&id) => {
+                Self::Attached {
+                    environment: id,
+                    config,
+                }
+            }
+            Claim::Environment { config, .. } => Self::Unknown { config },
+        })
     }
 
     pub(super) fn environment(&self) -> Option<&str> {
         match self {
-            Self::Attached(id) => Some(id),
-            Self::NotAttached | Self::Copied | Self::Unknown => None,
+            Self::Attached { environment, .. } => Some(environment),
+            Self::NotAttached | Self::Copied | Self::Unknown { .. } => None,
+        }
+    }
+
+    pub(super) fn config(&self) -> Option<&Path> {
+        match self {
+            Self::Attached { config, .. } | Self::Unknown { config } => config.as_deref(),
+            Self::NotAttached | Self::Copied => None,
         }
     }
 }

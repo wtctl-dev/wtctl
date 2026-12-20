@@ -124,7 +124,7 @@ attached [DIR]/app to new environment [..]
         .wtctl_in(&linked, &["attach", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktree":"[DIR]/linked","environment":"[..]","created":true}}
+{"schema_version":1,"data":{"worktree":"[DIR]/linked","environment":"[..]","created":true,"config":null}}
 
 "#]]);
     let (_, environment) = sandbox.state(&linked);
@@ -159,6 +159,7 @@ fn a_worktree_of_a_bare_repository_is_attached() {
                 "environment": id,
                 "state": "attached",
                 "current": true,
+                "config": null,
             }],
             "unmatched": [],
         })
@@ -523,7 +524,7 @@ run `wtctl attach` to give it an environment
         .wtctl_in(&project, &["status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktree":"[DIR]/app","branch":null,"environment":"[..]","state":"attached","current":true}}
+{"schema_version":1,"data":{"worktree":"[DIR]/app","branch":null,"environment":"[..]","state":"attached","current":true,"config":null}}
 
 "#]]);
 }
@@ -566,6 +567,7 @@ fn the_status_of_a_project() {
             "environment": environment,
             "state": state,
             "current": path == free,
+            "config": null,
         })
     };
     assert_eq!(

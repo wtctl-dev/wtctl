@@ -1,4 +1,5 @@
 use std::ffi::OsString;
+use std::path::PathBuf;
 
 use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
@@ -61,6 +62,15 @@ pub(super) enum Command {
         /// own
         #[arg(long = "override")]
         even_a_copy: bool,
+
+        /// Make this worktree use a config of its own, such as one with changes
+        /// to try out, in place of the one on the base branch
+        #[arg(long, value_name = "FILE")]
+        config: Option<PathBuf>,
+
+        /// Make this worktree use the config on the base branch again
+        #[arg(long, conflicts_with = "config")]
+        default_config: bool,
     },
 
     /// Remove the environment of the current worktree
@@ -76,6 +86,31 @@ pub(super) enum Command {
 
     /// Print the environment variables of a namespace
     Env {
+        /// The namespace. Without it, this is the one whose folder holds the
+        /// current folder
+        #[arg(long, value_name = "NAME")]
+        namespace: Option<String>,
+    },
+
+    /// Run a program with the environment variables of a namespace
+    ///
+    /// The program takes the place of wtctl. What follows its name is passed to
+    /// it, also what looks like a flag of wtctl.
+    Exec {
+        /// The namespace. Without it, this is the one whose folder holds the
+        /// current folder
+        #[arg(long, value_name = "NAME")]
+        namespace: Option<String>,
+
+        /// The program, and its arguments
+        // One list, because clap would look for flags of wtctl between a
+        // program and arguments of their own.
+        #[arg(required = true, trailing_var_arg = true, value_name = "PROGRAM")]
+        command: Vec<OsString>,
+    },
+
+    /// Open your shell with the environment variables of a namespace
+    Shell {
         /// The namespace. Without it, this is the one whose folder holds the
         /// current folder
         #[arg(long, value_name = "NAME")]
@@ -156,15 +191,26 @@ pub(super) fn parse(args: &[OsString]) -> Result<Request, Error> {
 
 /// The format to report a failure in when the command line did not parse, so
 /// that a caller who asked for JSON always gets it. A flag given a value, as in
-/// `--json=true`, is an error, but still asks for JSON. What follows `--` is
-/// meant for another program.
+/// `--json=true`, is an error, but still asks for JSON. The flags of a program
+/// that wtctl was to run do not.
 pub(super) fn requested_format(args: &[OsString]) -> Format {
-    let given = |flag: &str| {
-        args.iter()
-            .skip(1)
-            .take_while(|arg| *arg != "--")
-            .any(|arg| arg.to_string_lossy().split('=').next() == Some(flag))
-    };
+    let mut command = None;
+    let mut is_value = false;
+    let own: Vec<_> = args
+        .iter()
+        .skip(1)
+        .map(|arg| arg.to_string_lossy())
+        .take_while(|arg| {
+            let is_word = !is_value && !arg.starts_with('-');
+            is_value = arg == "--namespace";
+            let is_program = is_word && command.as_deref() == Some("exec");
+            if is_word && command.is_none() {
+                command = Some(arg.clone());
+            }
+            arg != "--" && !is_program
+        })
+        .collect();
+    let given = |flag| own.iter().any(|arg| arg.split('=').next() == Some(flag));
     Format::from_flags(given("--json"), given("--formatted"))
 }
 

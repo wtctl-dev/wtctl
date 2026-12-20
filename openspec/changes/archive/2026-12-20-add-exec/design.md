@@ -35,6 +35,10 @@ fails. It also puts back the handling of a closed pipe, which Rust programs
 change when they start. That the function does all this is to be confirmed by
 the tests.
 
+When the program cannot be started, that handling stays put back, and a closed
+pipe would end wtctl before it has reported the error and its status. So wtctl
+then handles the signal again.
+
 *Alternative:* starting a child and waiting for it. Every signal would have to
 be passed on, and a wtctl that is killed would leave the program running.
 

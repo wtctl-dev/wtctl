@@ -3,7 +3,6 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use serde::Serialize;
-use wtctl_config::Problem;
 
 use super::error::{Advice, Error};
 
@@ -40,12 +39,7 @@ struct Document<'a, T> {
 #[serde(rename_all = "snake_case")]
 enum Outcome<'a, T> {
     Data(&'a T),
-    Error {
-        code: &'static str,
-        message: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        problems: Option<&'a [Problem]>,
-    },
+    Error(&'a Error),
 }
 
 /// Prints a command's result. `Display` is its human form, and `Serialize`,
@@ -80,7 +74,6 @@ pub(super) fn nothing(format: Format) -> ExitCode {
 pub(super) fn failure(error: &Error, format: Format) -> ExitCode {
     let code = error.code();
     let status = ExitCode::from(code.exit_status());
-    let message = error.to_string();
 
     if format == Format::Human {
         let text = match error {
@@ -91,16 +84,8 @@ pub(super) fn failure(error: &Error, format: Format) -> ExitCode {
             Error::Usage {
                 advice: Advice::Hint(hint),
                 ..
-            } => format!("error[{}]: {message}\n\n{hint}", code.as_str()),
-            Error::ConfigInvalid(problems) if problems.len() > 1 => {
-                let lines: Vec<_> = problems.iter().map(ToString::to_string).collect();
-                format!(
-                    "error[{}]: {message}\n{}\n",
-                    code.as_str(),
-                    lines.join("\n")
-                )
-            }
-            _ => format!("error[{}]: {message}\n", code.as_str()),
+            } => format!("error[{}]: {error}\n\n{hint}", code.as_str()),
+            _ => format!("error[{}]: {}\n", code.as_str(), error.in_full()),
         };
         // There is nowhere left to report that standard error is closed, and
         // the status still tells the caller about the failure itself.
@@ -108,15 +93,7 @@ pub(super) fn failure(error: &Error, format: Format) -> ExitCode {
         return status;
     }
 
-    let outcome = Outcome::<()>::Error {
-        code: code.as_str(),
-        message,
-        problems: match error {
-            Error::ConfigInvalid(problems) => Some(problems),
-            _ => None,
-        },
-    };
-    exit_code(&print_json(outcome, format), status)
+    exit_code(&print_json(Outcome::<()>::Error(error), format), status)
 }
 
 /// Prints help, which is text whatever the format asked for.

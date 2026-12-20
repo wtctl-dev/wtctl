@@ -19,6 +19,10 @@ struct Content {
     /// The number of the very file this is written in. Moving a worktree keeps
     /// the number, but a copy of the file has another one.
     inode: u64,
+    /// The file that the worktree uses as its config, if one was chosen. In the
+    /// worktree, the path starts at its root, so that the worktree can be moved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    config: Option<PathBuf>,
 }
 
 /// What the folder says about its worktree. Whether it is still true, only the
@@ -28,7 +32,20 @@ pub(super) enum Claim {
     NoEnvironment,
     /// The folder was copied from another worktree.
     Copied,
-    Environment(String),
+    Environment {
+        id: String,
+        config: Option<PathBuf>,
+    },
+}
+
+impl Claim {
+    /// The config that was chosen for the worktree.
+    pub(super) fn config(&self) -> Option<&Path> {
+        match self {
+            Self::Environment { config, .. } => config.as_deref(),
+            Self::NoEnvironment | Self::Copied => None,
+        }
+    }
 }
 
 pub(super) fn read(root: &Path) -> Result<Claim, Error> {
@@ -44,7 +61,10 @@ pub(super) fn read(root: &Path) -> Result<Claim, Error> {
     Ok(match serde_json::from_slice::<Content>(&text) {
         Ok(content) if Id::parse(&content.id).is_none() => Claim::NoEnvironment,
         Ok(content) if content.inode != number => Claim::Copied,
-        Ok(content) => Claim::Environment(content.id),
+        Ok(content) => Claim::Environment {
+            id: content.id,
+            config: content.config.map(|path| root.join(path)),
+        },
         Err(_) => Claim::NoEnvironment,
     })
 }
@@ -83,6 +103,7 @@ pub(super) fn remove(root: &Path) -> Result<(), Error> {
 /// The file that will name the environment of a worktree. Until it is
 /// finished, it has another name, so that nobody reads half of it.
 pub(super) struct Draft {
+    root: PathBuf,
     folder: PathBuf,
     /// The folder was not there before.
     is_new_folder: bool,
@@ -110,6 +131,7 @@ impl Draft {
         };
         match start() {
             Ok((file, path, attempt)) => Ok(Self {
+                root: root.to_owned(),
                 folder,
                 is_new_folder,
                 file,
@@ -130,17 +152,20 @@ impl Draft {
         &self.attempt
     }
 
-    pub(super) fn finish(mut self, environment: &str) -> Result<(), Error> {
-        self.write(environment).map_err(|error| {
+    /// `config` is the path of the file that the worktree is to use.
+    pub(super) fn finish(mut self, environment: &str, config: Option<&Path>) -> Result<(), Error> {
+        self.write(environment, config).map_err(|error| {
             self.discard();
             failed("write", self.folder.join(FILE), error)
         })
     }
 
-    fn write(&mut self, environment: &str) -> io::Result<()> {
+    fn write(&mut self, environment: &str, config: Option<&Path>) -> io::Result<()> {
+        let from_root = |path: &Path| path.strip_prefix(&self.root).unwrap_or(path).to_owned();
         let content = Content {
             id: environment.to_owned(),
             inode: wtctl_platform::file_number(&self.file)?,
+            config: config.map(from_root),
         };
         self.file.write_all(&serde_json::to_vec(&content)?)?;
         // Some file systems report a full disk only now.
@@ -199,18 +224,46 @@ mod tests {
 
     fn attached() -> tempfile::TempDir {
         let root = tempfile::tempdir().unwrap();
-        Draft::create(root.path()).unwrap().finish(ID).unwrap();
+        let draft = Draft::create(root.path()).unwrap();
+        draft.finish(ID, None).unwrap();
         root
+    }
+
+    fn environment(config: Option<PathBuf>) -> Claim {
+        Claim::Environment {
+            id: ID.to_owned(),
+            config,
+        }
     }
 
     #[test]
     fn a_folder_names_the_environment_it_was_written_for() {
         let root = attached();
         let claim = read(root.path()).unwrap();
-        assert_eq!(claim, Claim::Environment(ID.to_owned()));
+        assert_eq!(claim, environment(None));
 
         let names = fs::read_dir(root.path().join(FOLDER)).unwrap();
         assert_eq!(names.count(), 2, "the draft is still there");
+    }
+
+    #[test]
+    fn a_chosen_config_is_kept_when_the_worktree_is_moved() {
+        let parent = tempfile::tempdir().unwrap();
+        let [old, new] = ["old", "new"].map(|name| parent.path().join(name));
+        fs::create_dir(&old).unwrap();
+        let outside = parent.path().join("other.yaml");
+        for (file, after_the_move) in [
+            (old.join("apps/a.yaml"), new.join("apps/a.yaml")),
+            (outside.clone(), outside),
+        ] {
+            let draft = Draft::create(&old).unwrap();
+            draft.finish(ID, Some(&file)).unwrap();
+            assert_eq!(read(&old).unwrap(), environment(Some(file)));
+
+            fs::rename(&old, &new).unwrap();
+            assert_eq!(read(&new).unwrap(), environment(Some(after_the_move)));
+            fs::rename(&new, &old).unwrap();
+        }
     }
 
     #[test]
@@ -231,9 +284,9 @@ mod tests {
         let second = Draft::create(root.path()).unwrap();
 
         first.discard();
-        second.finish(ID).unwrap();
+        second.finish(ID, None).unwrap();
         let claim = read(root.path()).unwrap();
-        assert_eq!(claim, Claim::Environment(ID.to_owned()));
+        assert_eq!(claim, environment(None));
         assert!(root.path().join(FOLDER).join(IGNORE).exists());
 
         remove(root.path()).unwrap();
@@ -251,7 +304,8 @@ mod tests {
 
         fs::create_dir(&folder).unwrap();
         symlink(&mine, folder.join(IGNORE)).unwrap();
-        Draft::create(root.path()).unwrap().finish(ID).unwrap();
+        let draft = Draft::create(root.path()).unwrap();
+        draft.finish(ID, None).unwrap();
         assert_eq!(fs::read_to_string(&mine).unwrap(), "mine");
         assert_eq!(fs::read_to_string(folder.join(IGNORE)).unwrap(), "*\n");
 

@@ -1,12 +1,12 @@
 use std::fmt;
+use std::path::Path;
 
 use serde::Serialize;
 
-use super::client;
 use super::error::Error;
 use super::folder::Draft;
-use super::git;
 use super::state::State;
+use super::{client, config, git};
 use crate::protocol::Request;
 
 #[derive(Serialize)]
@@ -14,45 +14,67 @@ pub(super) struct Attach {
     worktree: String,
     environment: String,
     created: bool,
+    /// The file that was chosen in place of the config of the project.
+    config: Option<String>,
+    /// There was such a file, and now there is none.
+    #[serde(skip)]
+    has_gone_back: bool,
 }
 
-pub(super) async fn attach(even_a_copy: bool) -> Result<Attach, Error> {
+/// `file` is a config to use from now on, and `go_back` ends the use of one.
+pub(super) async fn attach(
+    even_a_copy: bool,
+    file: Option<&Path>,
+    go_back: bool,
+) -> Result<Attach, Error> {
     let root = git::root().await?;
-    let worktree = root.display().to_string();
-    match State::of(&root).await? {
-        State::Attached(environment) => {
-            return Ok(Attach {
-                worktree,
-                environment,
-                created: false,
-            });
-        }
-        State::Copied if !even_a_copy => return Err(Error::WorktreeCopied { worktree: root }),
-        State::Copied | State::NotAttached | State::Unknown => {}
+    let chosen = match file {
+        Some(file) => Some(config::choose(&root, file)?),
+        None => None,
+    };
+    let state = State::of(&root).await?;
+    if matches!(state, State::Copied) && !even_a_copy {
+        return Err(Error::WorktreeCopied { worktree: root });
     }
-    let project = wtctl_config::read(&root)?.project.to_string();
+    let before = state.config();
+    let config = match &chosen {
+        Some(file) => Some(file.as_path()),
+        None if go_back => None,
+        None => before,
+    };
+    let attached = |environment: String, created| Attach {
+        worktree: root.display().to_string(),
+        environment,
+        created,
+        config: config.map(|file| file.display().to_string()),
+        has_gone_back: before.is_some() && config.is_none(),
+    };
+
+    if let Some(environment) = state.environment() {
+        if config != before {
+            Draft::create(&root)?.finish(environment, config)?;
+        }
+        return Ok(attached(environment.to_owned(), false));
+    }
+    let project = config::in_force(&root, config).await?.config.project;
 
     // This comes before the request, so that a worktree that cannot be written
     // to does not leave an environment on the server.
     let draft = Draft::create(&root)?;
     let attempt = draft.attempt().to_owned();
-    let environment = match client::create_environment(project, attempt).await {
+    let environment = match client::create_environment(project.to_string(), attempt).await {
         Ok(environment) => environment,
         Err(error) => {
             draft.discard();
             return Err(error);
         }
     };
-    if let Err(error) = draft.finish(&environment) {
+    if let Err(error) = draft.finish(&environment, config) {
         // No worktree has it. If this fails too, `status --all` shows it.
         let _ = client::environments(Request::RemoveEnvironment { environment }).await;
         return Err(error);
     }
-    Ok(Attach {
-        worktree,
-        environment,
-        created: true,
-    })
+    Ok(attached(environment, true))
 }
 
 impl fmt::Display for Attach {
@@ -61,14 +83,22 @@ impl fmt::Display for Attach {
             worktree,
             environment,
             created,
+            config,
+            has_gone_back,
         } = self;
         if *created {
-            write!(f, "attached {worktree} to new environment {environment}")
+            write!(f, "attached {worktree} to new environment {environment}")?;
         } else {
             write!(
                 f,
                 "{worktree} is already attached to environment {environment}"
-            )
+            )?;
         }
+        if let Some(config) = config {
+            write!(f, "\nit uses the config {config}")?;
+        } else if *has_gone_back {
+            f.write_str("\nit uses the config of the project again")?;
+        }
+        Ok(())
     }
 }

@@ -7,9 +7,11 @@ mod args;
 mod attach;
 mod auto_start;
 mod client;
+mod config;
 mod detach;
 mod env;
 mod error;
+mod exec;
 mod folder;
 mod git;
 mod init;
@@ -54,11 +56,22 @@ pub(crate) async fn run(args: &[OsString]) -> Outcome {
     Outcome::Exit(match command {
         Command::Version => output::success(&version::Version::current(), format),
         Command::Init { base_branch } => report(init::init(base_branch).await, format),
-        Command::Attach { even_a_copy } => report(attach::attach(even_a_copy).await, format),
+        Command::Attach {
+            even_a_copy,
+            config,
+            default_config,
+        } => {
+            let attached = attach::attach(even_a_copy, config.as_deref(), default_config);
+            report(attached.await, format)
+        }
         Command::Detach => report(detach::detach().await, format),
         Command::Status { all: false } => report(status::current().await, format),
         Command::Status { all: true } => report(status::all().await, format),
         Command::Env { namespace } => report(env::env(namespace).await, format),
+        Command::Exec { namespace, command } => {
+            output::failure(&exec::exec(namespace, command).await, format)
+        }
+        Command::Shell { namespace } => output::failure(&exec::shell(namespace).await, format),
         Command::Validate => report(validate::validate().await, format),
         Command::Server { command: None } => return Outcome::RunServer(format),
         Command::Server {

@@ -138,7 +138,7 @@ fn there_is_no_such_namespace() {
         .code(1)
         .stdout_eq(str![""])
         .stderr_eq(str![[r#"
-error[namespace_not_found]: this folder is in no namespace; choose one with `--namespace <name>`; the config has: api, web
+error[namespace_not_found]: this folder is in no namespace; choose one with `--namespace <name>`; [DIR]/app/wtctl.yaml has: api, web
 
 "#]]);
     sandbox
@@ -146,7 +146,7 @@ error[namespace_not_found]: this folder is in no namespace; choose one with `--n
         .code(1)
         .stdout_eq(str![""])
         .stderr_eq(str![[r#"
-error[namespace_not_found]: there is no namespace `wbe`; the config has: api, web
+error[namespace_not_found]: there is no namespace `wbe`; [DIR]/app/wtctl.yaml has: api, web
 
 "#]]);
 }

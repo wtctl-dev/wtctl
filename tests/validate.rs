@@ -27,6 +27,7 @@ fn the_config_that_init_creates_is_valid() {
         .stdout_eq(str![[r#"
 [DIR]/app/wtctl.yaml is valid
 namespace app has the folder .
+it is the config in force for this worktree
 
 "#]])
         .stderr_eq(str![""]);
@@ -34,7 +35,7 @@ namespace app has the folder .
         .wtctl_in(&project, &["validate", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"config":"[DIR]/app/wtctl.yaml","namespaces":[{"name":"app","path":"."}]}}
+{"schema_version":1,"data":{"config":"[DIR]/app/wtctl.yaml","namespaces":[{"name":"app","path":"."}],"in_force":"[DIR]/app/wtctl.yaml","in_force_error":null}}
 
 "#]]);
     let changes = sandbox.git(&project, &["status", "--porcelain"]);

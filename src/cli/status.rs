@@ -6,8 +6,9 @@ use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 
 use super::error::Error;
+use super::folder::Claim;
 use super::state::State;
-use super::{client, folder, git};
+use super::{client, config, folder, git};
 use crate::protocol::Request;
 
 pub(super) struct Worktree {
@@ -39,12 +40,17 @@ pub(super) struct Project {
 
 pub(super) async fn all() -> Result<Project, Error> {
     let root = git::root().await?;
-    let project = wtctl_config::read(&root)?.project.to_string();
+    // If this cannot be read, the worktree is listed as unreadable.
+    let claim = folder::read(&root).unwrap_or(Claim::NoEnvironment);
+    let project = config::in_force(&root, claim.config())
+        .await?
+        .config
+        .project;
+    let project = project.to_string();
     let known = client::environments(Request::ListEnvironments { project }).await?;
 
     let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
     let current = real(&root);
-    let state = |path: &Path| folder::read(path).map(|claim| State::new(claim, &known));
     let mut worktrees = Vec::new();
     for (path, branch) in git::worktrees().await? {
         // Git lists a deleted worktree until it is pruned, and in a submodule,
@@ -56,7 +62,7 @@ pub(super) async fn all() -> Result<Project, Error> {
         };
         if is_worktree {
             worktrees.push(Worktree {
-                state: state(&path),
+                state: state(&path, &known).await?,
                 is_current: real(&path) == current,
                 path,
                 branch,
@@ -65,7 +71,7 @@ pub(super) async fn all() -> Result<Project, Error> {
     }
     if !worktrees.iter().any(|worktree| worktree.is_current) {
         worktrees.push(Worktree {
-            state: state(&root),
+            state: state(&root, &known).await?,
             branch: git::branch().await?,
             path: root,
             is_current: true,
@@ -84,27 +90,43 @@ pub(super) async fn all() -> Result<Project, Error> {
     })
 }
 
+/// The outer error is one of the server, and concerns every worktree.
+async fn state(path: &Path, known: &[String]) -> Result<Result<State, Error>, Error> {
+    match folder::read(path) {
+        // It can belong to another project than the one of the config, when the
+        // worktree was attached with another config than it uses now.
+        Ok(claim) => State::of_claim(claim, known).await.map(Ok),
+        Err(error) => Ok(Err(error)),
+    }
+}
+
 impl Worktree {
     fn environment(&self) -> Option<&str> {
         self.state.as_ref().ok()?.environment()
+    }
+
+    fn config(&self) -> Option<String> {
+        let config = self.state.as_ref().ok()?.config()?;
+        Some(config.display().to_string())
     }
 }
 
 impl Serialize for Worktree {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let state = match self.state {
-            Ok(State::Attached(_)) => "attached",
+            Ok(State::Attached { .. }) => "attached",
             Ok(State::NotAttached) => "not_attached",
             Ok(State::Copied) => "copied",
-            Ok(State::Unknown) => "unknown",
+            Ok(State::Unknown { .. }) => "unknown",
             Err(_) => "unreadable",
         };
-        let mut fields = serializer.serialize_struct("Worktree", 5)?;
+        let mut fields = serializer.serialize_struct("Worktree", 6)?;
         fields.serialize_field("worktree", &self.path.display().to_string())?;
         fields.serialize_field("branch", &self.branch)?;
         fields.serialize_field("environment", &self.environment())?;
         fields.serialize_field("state", state)?;
         fields.serialize_field("current", &self.is_current)?;
+        fields.serialize_field("config", &self.config())?;
         fields.end()
     }
 }
@@ -114,7 +136,9 @@ impl fmt::Display for Worktree {
         let branch = self.branch.as_deref().unwrap_or("no branch");
         write!(f, "{} ({branch}) ", self.path.display())?;
         match &self.state {
-            Ok(State::Attached(id)) => write!(f, "is attached to environment {id}"),
+            Ok(State::Attached { environment, .. }) => {
+                write!(f, "is attached to environment {environment}")
+            }
             Ok(State::NotAttached) => {
                 f.write_str("is not attached\nrun `wtctl attach` to give it an environment")
             }
@@ -122,24 +146,30 @@ impl fmt::Display for Worktree {
                 "counts as a copy: its `.wtctl` folder was copied or recreated\n\
                  run `wtctl attach --override` to give it an environment of its own",
             ),
-            Ok(State::Unknown) => f.write_str(
+            Ok(State::Unknown { .. }) => f.write_str(
                 "is not attached: the server does not know its environment\n\
                  run `wtctl attach` to give it a new one",
             ),
             Err(error) => write!(f, "is unreadable: {error}"),
+        }?;
+        match self.config() {
+            Some(config) => write!(f, "\nit uses the config {config}"),
+            None => Ok(()),
         }
     }
 }
 
 impl fmt::Display for Project {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut rows = vec![[" ", "WORKTREE", "BRANCH", "ENVIRONMENT"].map(str::to_owned)];
+        let has_config = self.worktrees.iter().any(|w| w.config().is_some());
+        let config = if has_config { "CONFIG" } else { "" };
+        let mut rows = vec![[" ", "WORKTREE", "BRANCH", "ENVIRONMENT", config].map(str::to_owned)];
         for worktree in &self.worktrees {
             let state = match &worktree.state {
-                Ok(State::Attached(id)) => id,
+                Ok(State::Attached { environment, .. }) => environment,
                 Ok(State::NotAttached) => "not attached",
                 Ok(State::Copied) => "copied",
-                Ok(State::Unknown) => "unknown",
+                Ok(State::Unknown { .. }) => "unknown",
                 Err(_) => "unreadable",
             };
             rows.push([
@@ -147,18 +177,22 @@ impl fmt::Display for Project {
                 worktree.path.display().to_string(),
                 worktree.branch.clone().unwrap_or_else(|| "-".to_owned()),
                 state.to_owned(),
+                worktree.config().unwrap_or_default(),
             ]);
         }
         for id in &self.unmatched {
-            rows.push([" ", "no worktree here", "-", id].map(str::to_owned));
+            rows.push([" ", "no worktree here", "-", id, ""].map(str::to_owned));
         }
 
         let width = |column: usize| rows.iter().map(|row| row[column].chars().count()).max();
-        let (paths, branches) = (width(1).unwrap_or(0), width(2).unwrap_or(0));
+        let [paths, branches, states] = [1, 2, 3].map(|column| width(column).unwrap_or(0));
         let lines: Vec<_> = rows
             .iter()
-            .map(|[mark, path, branch, state]| {
-                format!("{mark} {path:<paths$}  {branch:<branches$}  {state}")
+            .map(|[mark, path, branch, state, config]| {
+                let line = format!(
+                    "{mark} {path:<paths$}  {branch:<branches$}  {state:<states$}  {config}"
+                );
+                line.trim_end().to_owned()
             })
             .collect();
         f.write_str(&lines.join("\n"))

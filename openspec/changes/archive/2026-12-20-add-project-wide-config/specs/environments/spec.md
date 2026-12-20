@@ -86,10 +86,18 @@ In JSON, each worktree that `wtctl status` reports SHALL also hold `config`,
 the file chosen with `--config`, or `null`. In human form, `wtctl status` SHALL
 name the file when there is one.
 
+A worktree whose environment belongs to another project than the one of the
+config SHALL NOT count as `unknown`.
+
 #### Scenario: A worktree with a config of its own
 - **WHEN** a worktree was attached with `--config wtctl.yaml` and
   `wtctl status` is run in it
 - **THEN** the output names that file
+
+#### Scenario: The chosen config is of another project
+- **WHEN** an attached worktree is attached again with `--config` and a file with
+  another project ID, and `wtctl status --all --json` is run in it
+- **THEN** the `state` of the worktree is `attached`
 
 #### Scenario: Any other worktree
 - **WHEN** a worktree was attached without the flag and `wtctl status --json`

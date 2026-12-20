@@ -1,7 +1,8 @@
 use rusqlite::{OptionalExtension, Transaction};
 use wtctl_model::Id;
 
-use crate::{ChangeError, Registry, generated_value};
+use crate::generated_value::Values;
+use crate::{ChangeError, Registry};
 
 /// The environments of every project.
 impl Registry {
@@ -60,7 +61,7 @@ impl Registry {
     /// Removes the environment and all that it has, if it is there.
     pub async fn remove_environment(&self, id: String) -> Result<(), ChangeError> {
         self.change(move |transaction| {
-            generated_value::destroy_all(transaction, &id)?;
+            Values::new(transaction, &id).destroy_all()?;
             transaction.execute("DELETE FROM environment WHERE id = ?1", [id])?;
             Ok::<_, ChangeError>(())
         })

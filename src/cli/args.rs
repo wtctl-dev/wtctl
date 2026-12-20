@@ -2,7 +2,8 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 use clap::error::ErrorKind;
-use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
+use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
+use wtctl_model::{Scope, VariableName};
 
 use super::error::{Advice, Error};
 use super::output::Format;
@@ -117,6 +118,14 @@ pub(super) enum Command {
         namespace: Option<String>,
     },
 
+    /// Replace the generated values of the current worktree's environment
+    ///
+    /// Without a namespace, this replaces the values of all of them, whichever
+    /// folder it is run in. A value that the config no longer asks for is
+    /// removed. Running programs keep the old values until they are started
+    /// again, and may then be unable to read data that was made with an old one.
+    Rotate(Rotate),
+
     /// Check the project config, and print every problem in it
     Validate,
 
@@ -125,6 +134,35 @@ pub(super) enum Command {
         #[command(subcommand)]
         command: Option<ServerCommand>,
     },
+}
+
+#[derive(Args)]
+pub(super) struct Rotate {
+    /// The one variable whose value to replace. It needs `--namespace`
+    name: Option<String>,
+
+    /// The namespace. Without it, the values of every namespace are replaced
+    #[arg(long, value_name = "NAME")]
+    namespace: Option<String>,
+}
+
+impl Rotate {
+    pub(super) fn scope(self) -> Result<Scope, Error> {
+        match (self.name, self.namespace) {
+            (None, None) => Ok(Scope::Environment),
+            (None, Some(namespace)) => Ok(Scope::Namespace(namespace)),
+            (Some(name), Some(namespace)) => Ok(Scope::Variable(VariableName { namespace, name })),
+            // The folder does not decide whose value is thrown away.
+            (Some(name), None) => Err(Error::Usage {
+                message: format!(
+                    "`{name}` needs a namespace; run `wtctl rotate {name} --namespace <name>`"
+                ),
+                advice: Advice::Hint(
+                    "For more information, try 'wtctl rotate --help'.\n".to_owned(),
+                ),
+            }),
+        }
+    }
 }
 
 #[derive(Subcommand)]

@@ -1,15 +1,18 @@
+use std::collections::HashSet;
 use std::fmt;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
-use wtctl_model::Generator;
+use wtctl_config::Config;
+use wtctl_model::{GeneratedValue, Generator, VariableName};
 
 use super::error::Error;
 use super::folder::Claim;
 use super::state::State;
 use super::{client, config, folder, git};
+use crate::orchestrator;
 use crate::protocol::Request;
 
 pub(super) struct Worktree {
@@ -28,6 +31,9 @@ pub(super) struct Current {
     /// Those that the environment has, also when the config no longer asks for
     /// them.
     ports: Vec<Port>,
+    /// The generated values that the config no longer asks for. Without a config
+    /// that can be used, nobody knows.
+    leftovers: Option<Vec<VariableName>>,
 }
 
 #[derive(Serialize)]
@@ -41,22 +47,37 @@ struct Port {
 
 pub(super) async fn current() -> Result<Current, Error> {
     let path = git::root().await?;
-    let worktree = Worktree {
-        state: Ok(State::of(&path).await?),
-        branch: git::branch().await?,
-        path,
-        is_current: true,
-    };
-    let ports = match worktree.environment() {
-        Some(environment) => ports(environment.to_owned()).await?,
+    let state = State::of(&path).await?;
+    let values = match state.environment() {
+        Some(environment) => client::values(environment.to_owned()).await?,
         None => Vec::new(),
     };
-    Ok(Current { worktree, ports })
+    let in_force = config::in_force(&path, state.config()).await;
+    Ok(Current {
+        leftovers: in_force.ok().map(|it| leftovers(&it.config, &values)),
+        ports: ports(values)?,
+        worktree: Worktree {
+            state: Ok(state),
+            branch: git::branch().await?,
+            path,
+            is_current: true,
+        },
+    })
 }
 
-async fn ports(environment: String) -> Result<Vec<Port>, Error> {
+fn leftovers(config: &Config, values: &[GeneratedValue]) -> Vec<VariableName> {
+    let wanted = orchestrator::wanted_values(config);
+    let wanted: HashSet<_> = wanted.into_iter().map(|wanted| wanted.variable).collect();
+    let names = values.iter().map(|value| &value.variable);
+    names
+        .filter(|name| !wanted.contains(name))
+        .cloned()
+        .collect()
+}
+
+fn ports(values: Vec<GeneratedValue>) -> Result<Vec<Port>, Error> {
     let mut ports = Vec::new();
-    for made in client::values(environment).await? {
+    for made in values {
         match made.generator {
             Generator::Port { .. } => {
                 let Ok(number) = made.value.parse() else {
@@ -213,6 +234,14 @@ impl fmt::Display for Current {
         } in &self.ports
         {
             write!(f, "\n{namespace}.{name} has the port {number}")?;
+        }
+        for name in self.leftovers.iter().flatten() {
+            write!(
+                f,
+                "\nthe config no longer asks for {name}; run `wtctl rotate {} --namespace {}` to \
+                 remove its value",
+                name.name, name.namespace
+            )?;
         }
         Ok(())
     }

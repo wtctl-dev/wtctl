@@ -278,6 +278,7 @@ fn a_server_is_needed_only_where_an_environment_is_named() {
         ["attach"].as_slice(),
         &["detach"],
         &["env"],
+        &["rotate"],
         &["status"],
         &["status", "--all"],
     ] {
@@ -524,7 +525,7 @@ run `wtctl attach` to give it an environment
         .wtctl_in(&project, &["status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktree":"[DIR]/app","branch":null,"environment":"[..]","state":"attached","current":true,"config":null,"ports":[]}}
+{"schema_version":1,"data":{"worktree":"[DIR]/app","branch":null,"environment":"[..]","state":"attached","current":true,"config":null,"ports":[],"leftovers":[]}}
 
 "#]]);
 }

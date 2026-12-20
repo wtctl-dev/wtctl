@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use tracing::warn;
-use wtctl_model::GeneratedValue;
+use wtctl_model::{GeneratedValue, Rotation};
 use wtctl_platform::Stream;
 use wtctl_registry::{ChangeError, Registry};
 
@@ -26,11 +26,13 @@ pub(super) async fn handle(
                 Ok(Found {
                     environments,
                     values,
+                    rotation,
                 }) => Answer::Ok {
                     stopping,
                     database,
                     environments,
                     values,
+                    rotation,
                 },
                 Err(ChangeError::NoFreePort) => {
                     warn!("there is no free port left to give");
@@ -67,6 +69,7 @@ pub(super) async fn handle(
 struct Found {
     environments: Vec<String>,
     values: Vec<GeneratedValue>,
+    rotation: Option<Rotation>,
 }
 
 /// Does what a request asks of the registry.
@@ -97,6 +100,13 @@ async fn carry_out(request: Request, registry: &Registry) -> Result<Found, Chang
                 found.environments = vec![environment];
                 found.values = values;
             }
+        }
+        Request::RotateValues {
+            environment,
+            wanted,
+            scope,
+        } => {
+            found.rotation = registry.rotate_values(environment, wanted, scope).await?;
         }
         Request::ListValues { environment } => {
             found.values = registry.values(environment).await?;

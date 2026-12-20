@@ -132,7 +132,8 @@ fn not_included(file: &Path, in_force: &InForce) -> Error {
     ))
 }
 
-fn not_found(name: Option<&str>, in_force: &InForce) -> Error {
+/// There is no namespace `name`, or none for the current folder.
+pub(super) fn not_found(name: Option<&str>, in_force: &InForce) -> Error {
     let Config {
         file, namespaces, ..
     } = &in_force.config;

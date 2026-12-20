@@ -89,8 +89,8 @@ Out of scope, in addition to the list in
 
 ### Setting up a project
 
-1. The developer runs `wtctl init` in the main checkout. It writes a starter
-   project config and the agent skill.
+1. The developer runs `wtctl init`. It writes a starter project config, with
+   the ID of the project, and the agent skill.
 2. The developer edits the config: which resources the project needs, which
    variables the app reads, and which hooks to run.
 3. The developer changes the app's own configuration to read those variables
@@ -114,8 +114,8 @@ Out of scope, in addition to the list in
    environment's variables. Two agents can run the same test suite at the
    same moment.
 5. When the user says the task is finished, the agent runs `wtctl detach`. If
-   the agent never does, and the worktree is deleted, the server removes the
-   environment.
+   the agent never does, and the worktree is deleted, `wtctl status --all`
+   shows that the environment has no worktree, and `wtctl cleanup` removes it.
 
 ### Working in a monorepo
 
@@ -135,7 +135,8 @@ sessions.
 
 | Term | Meaning |
 | --- | --- |
-| Project | One git repository, identified by its main checkout. |
+| Project | What one project config describes, identified by the project ID in it. Every worktree, clone or copy whose config holds that ID belongs to the project. |
+| Base branch | The branch that new work starts from, named in the project config. |
 | Environment | Everything wtctl sets up for one worktree: its resources, ports and variables. A worktree has at most one. |
 | Resource | Anything in an environment that must differ between worktrees: a database, a port, a container, a cache directory. |
 | Adapter | A built-in module that creates, clones, resets and removes one kind of resource. |
@@ -194,9 +195,10 @@ them by hand: the same `PATH`, the same toolchain versions.
   environment IDs.
 - It holds nothing between requests. Each request from the CLI is one atomic
   change or one read, and is safe to repeat.
-- It runs the jobs nobody is present for: removing the environment of a
-  deleted worktree, suspending and releasing idle environments, and
-  reclaiming leases held by dead sessions.
+- It records no path of a worktree, because folders are moved, copied and
+  deleted without the server knowing.
+- It runs the jobs nobody is present for: suspending and releasing idle
+  environments, and reclaiming leases held by dead sessions.
 
 **The server takes away but never creates.** It never creates a worktree, a
 database or any other resource, never starts a container, and never copies
@@ -248,13 +250,14 @@ and may change until 1.0.
   sent it. When it differs from the server's version, the command fails and
   says to restart the server. `wtctl server stop`, `restart` and `status`
   work across versions. Installing a new version stops a running server.
-- **SRV-11** (phase 1). When a worktree that has an environment is deleted,
-  the server removes the environment. A pooled worktree is the exception (see
-  POOL-7).
-- **SRV-12** (phase 1). For unattended work, the server uses the shell
+- **SRV-11** (phase 1). The server does not remove the environment of a
+  deleted worktree on its own, because it cannot tell a deleted worktree from
+  one that was moved. `wtctl status --all` shows environments without a
+  worktree, and a person removes them with `wtctl cleanup`.
+- **SRV-12** (phase 4). For unattended work, the server uses the shell
   environment that the CLI recorded when the environment was last attached,
   so the same tools are found.
-- **SRV-13** (phase 1). Unattended removal runs the project's destroy hooks.
+- **SRV-13** (phase 4). Unattended removal runs the project's destroy hooks.
   If the removal fails, `wtctl status` shows it and `wtctl cleanup` retries
   it.
 - **SRV-14** (phase 1). `wtctl server auto-start on` registers the server to
@@ -275,10 +278,9 @@ and may change until 1.0.
   never removes a worktree that wtctl did not create.
 - **ENV-5** (phase 1). wtctl refuses to remove a worktree that has
   uncommitted changes unless a flag forces it.
-- **ENV-6** (phase 1). The main checkout always has an environment. A person
-  creates it, by running `wtctl attach` in the main checkout. No other
-  worktree of the project can attach until it exists, and the error says what
-  to run.
+- **ENV-6** (phase 1). Worktrees attach in any order. The main checkout does
+  not have to be attached first. A feature that needs the environment of the
+  main checkout checks for it itself.
 - **ENV-7** (phase 1). The main checkout's environment gets new resources.
   wtctl never adopts or changes what the developer had before.
 - **ENV-8** (phase 1). The main checkout's environment is never released or
@@ -312,15 +314,16 @@ and may change until 1.0.
   a monorepo can keep its own.
 - **CFG-4** (phase 1). If more than one config file exists in a folder, wtctl
   stops with an error.
-- **CFG-5** (phase 1). An environment follows the config checked out in its
-  own worktree, so a branch can change the config and try it.
+- **CFG-5** (phase 1). One config is in force for the whole project. It does
+  not change with the branch that a worktree has checked out.
 - **CFG-6** (phase 1). The committed config holds no secrets. Secret values
   live in the vault.
 - **CFG-7** (phase 1). `wtctl validate` reports errors with file, line and
   key, before anything is created.
 - **CFG-8** (phase 1). wtctl publishes a JSON Schema for the config, so
   editors can validate and autocomplete both formats.
-- **CFG-9** (phase 1). `wtctl init` writes a commented starter config.
+- **CFG-9** (phase 1). `wtctl init` writes a commented starter config, with a
+  new project ID and the base branch.
 - **CFG-10** (phase 4). Settings that belong to the machine, such as the
   pool's maximum size and the idle periods, come from the user's own settings
   and never from a branch.
@@ -539,10 +542,13 @@ it must achieve.
 - **CLI-1** (phase 1). Every command can print machine-readable output.
 - **CLI-2** (phase 1). Every JSON output carries a schema version, and every
   failure has a documented error code.
-- **CLI-3** (phase 1). `wtctl status` shows each worktree with its
-  environment, state and ports, and anything waiting for a person.
-- **CLI-4** (phase 1). `wtctl cleanup` finds and removes what crashed
-  sessions and failed removals left behind.
+- **CLI-3** (phase 1). `wtctl status` shows the current worktree with its
+  environment, state and ports. `wtctl status --all` shows every worktree of
+  the project, and anything waiting for a person. Apart from `wtctl server`,
+  no command shows anything of another project.
+- **CLI-4** (phase 1). `wtctl cleanup` removes what deleted worktrees, crashed
+  sessions and failed removals left behind. It removes only what a person
+  names.
 - **CLI-5** (phase 1). Agents use a small set of commands: `status`,
   `attach`, `detach`, `env`, `exec`, `reset` and `validate`.
 - **CLI-6** (phase 4). `lease` and `return` join the agent commands.
@@ -651,8 +657,7 @@ their own.
 
 - A new environment's databases start empty, and an after-create hook
   migrates and seeds them.
-- The server's only unattended job is removing the environment of a deleted
-  worktree.
+- The server has no unattended job yet.
 - Phase 1 is checked against example apps in Phoenix with Ecto, Django,
   Express with Knex, and Prisma, with Postgres running natively and in a
   container.
@@ -710,7 +715,7 @@ Each is settled in the OpenSpec change named, not before.
 | --- | --- |
 | Where does wtctl create worktrees when the project config does not say? | Phase 1 |
 | Where does a destroy hook run when its worktree no longer exists? | Phase 1 |
-| Where in the worktree is the environment ID kept, and what happens when a worktree is moved or copied? | Phase 1 |
+| How does one project config stay in force while its worktrees are on different branches? | Phase 1 |
 | Must two commands in the same worktree be kept from changing its environment at the same time? | Phase 1 |
 | What moves an environment out of "Provisioning" when the command that was setting it up was killed? | Phase 1 |
 | Which sandbox settings do Claude Code and Codex need? | Phase 1 |
@@ -718,4 +723,5 @@ Each is settled in the OpenSpec change named, not before.
 | How does a namespace isolate a service that cannot be cloned, such as a cache or a broker: its own instance, or a name prefix on a shared one? | The adapter's own change |
 | How are Docker and Compose configured, and how is a Compose project copied without editing the file? | Phase 3 |
 | How does the server decide that a session holding a lease is dead? | Phase 4 |
+| How does the server tell whether a worktree is in use, when it records no path? | Phase 4 |
 | What are the default idle periods before an environment is suspended and released? | Phase 4 |

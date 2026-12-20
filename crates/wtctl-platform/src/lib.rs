@@ -2,9 +2,9 @@
 //! files, the lock that keeps a second server out, the local endpoint that
 //! only its owner can use, the signals that ask a program to stop, what makes a
 //! program independent of whoever started it, how a program takes the place of
-//! this one, and what it takes to have the server started at login. It also holds
-//! the number that tells a file from its copy, and the form that a path has
-//! outside wtctl.
+//! this one, how to find out whether a port is in use, and what it takes to have
+//! the server started at login. It also holds the number that tells a file from its
+//! copy, and the form that a path has outside wtctl.
 //!
 //! It knows nothing about what is said over the endpoint, and it does not
 //! print.
@@ -17,6 +17,7 @@ mod file_number;
 mod lock;
 mod log_file;
 mod path;
+mod port;
 mod replace;
 mod signals;
 
@@ -28,6 +29,7 @@ pub use file_number::file_number;
 pub use lock::{AutoStartLock, ServerLock};
 pub use log_file::open_log;
 pub use path::path_from_bytes;
+pub use port::is_port_in_use;
 pub use replace::replace;
 pub use signals::StopSignals;
 

@@ -151,7 +151,7 @@ fn status_and_stop_with_a_server() {
         .code(0)
         .stdout_eq(str![[r#"
 server [VERSION] is running at [SOCKET]
-its database is [DATABASE], with layout version 1
+its database is [DATABASE], with layout version 2
 auto-start is off
 
 "#]]);
@@ -159,7 +159,7 @@ auto-start is off
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":1,"auto_start":false}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":2,"auto_start":false}}
 
 "#]]);
     sandbox
@@ -214,7 +214,7 @@ error[server_already_running]: a server is already running for this user
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":1,"auto_start":false}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":2,"auto_start":false}}
 
 "#]]);
 }
@@ -300,7 +300,7 @@ fn a_database_of_a_newer_wtctl_is_refused() {
         .wtctl(&["server", "--json"])
         .code(1)
         .stdout_eq(str![[r#"
-{"schema_version":1,"error":{"code":"database_too_new","message":"cannot use the database [DATABASE]: a newer wtctl has changed its layout to version 9, and this one knows no version above 1"}}
+{"schema_version":1,"error":{"code":"database_too_new","message":"cannot use the database [DATABASE]: a newer wtctl has changed its layout to version 9, and this one knows no version above 2"}}
 
 "#]]);
     assert_eq!(fs::read(sandbox.database()).unwrap(), content);
@@ -347,7 +347,7 @@ fn a_socket_left_by_a_dead_server_is_replaced() {
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":1,"auto_start":false}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":2,"auto_start":false}}
 
 "#]]);
 }
@@ -513,7 +513,7 @@ fn start_gives_a_detached_server() {
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":1,"auto_start":false}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":2,"auto_start":false}}
 
 "#]]);
     let log = fs::read_to_string(sandbox.log()).unwrap();
@@ -587,7 +587,7 @@ the server has started
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":1,"auto_start":false}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":2,"auto_start":false}}
 
 "#]]);
 }
@@ -684,7 +684,7 @@ fn start_waits_for_a_stopping_server_to_exit() {
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":1,"auto_start":false}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":2,"auto_start":false}}
 
 "#]]);
 }
@@ -730,7 +730,7 @@ fn auto_start_needs_a_service_manager() {
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":1,"auto_start":false}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":2,"auto_start":false}}
 
 "#]]);
 }
@@ -767,7 +767,7 @@ fn no_server_is_started_outside_the_service_manager() {
         .code(0)
         .stdout_eq(str![[r#"
 server [VERSION] is running at [SOCKET]
-its database is [DATABASE], with layout version 1
+its database is [DATABASE], with layout version 2
 auto-start is on
 
 "#]]);
@@ -800,7 +800,7 @@ fn auto_start_that_is_refused_changes_nothing() {
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":1,"auto_start":false}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":2,"auto_start":false}}
 
 "#]]);
 
@@ -839,7 +839,7 @@ fn a_registration_of_another_program_is_not_started() {
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":1,"auto_start":true}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":2,"auto_start":true}}
 
 "#]]);
 }
@@ -903,7 +903,7 @@ fn turning_auto_start_off_from_another_shell_keeps_the_server() {
             .code(0)
             .stdout_eq(str![[r#"
 server [VERSION] is running at [SOCKET]
-its database is [DATABASE], with layout version 1
+its database is [DATABASE], with layout version 2
 auto-start is off
 
 "#]]);

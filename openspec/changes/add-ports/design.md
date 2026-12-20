@@ -110,13 +110,19 @@ In a worktree that is not attached:
 When step 2 fails, `attach` asks the server to remove the environment and
 discards the draft, as it does when step 3 fails. In an attached worktree, it
 reads the config that will be used from now on, sends `make_values`, and only
-then records a change of the config. So a command that fails has changed nothing.
+then records a change of the config. So when making the values fails, nothing has
+changed.
+
+The file and the database cannot change in one step. When the draft cannot be
+finished in an attached worktree, values that were replaced stay replaced, and the
+next command makes them again for the config that is still in force. That is rare,
+because creating the draft has shown that the worktree can be written to.
 
 ### 5. The table
 
 ```sql
 CREATE TABLE generated_value (
-    environment TEXT NOT NULL REFERENCES environment (id) ON DELETE CASCADE,
+    environment TEXT NOT NULL REFERENCES environment (id),
     namespace TEXT NOT NULL,
     variable TEXT NOT NULL,
     kind TEXT NOT NULL,
@@ -130,8 +136,10 @@ CREATE UNIQUE INDEX port_is_unique ON generated_value (value) WHERE kind = 'port
 ```
 
 This is step 2 of the layout. The index makes a port that is given out twice
-impossible, whatever the code does. Foreign keys are switched on already, so
-removing an environment removes its values in the same change.
+impossible, whatever the code does. Each value is destroyed
+before its environment is removed, in the same change. There is no
+`ON DELETE CASCADE`, so that the database refuses to remove an environment whose
+values were passed over.
 
 *Alternative:* a table for ports with a number in it. The next kind would need
 a table of its own, or a move of the data.
@@ -210,11 +218,27 @@ text.
 ### 10. Where the code goes
 
 - `wtctl-model`: the generator and the names of the ranges.
-- `wtctl-config`: the value of a variable is a text or a generator.
-- `wtctl-registry`: a module for generated values, and one for choosing ports.
+- `wtctl-config`: the value of a variable is a text or a generator. The options of
+  a generator and the first reading of a file have modules of their own.
+- `wtctl-registry`: a module for generated values, in three parts:
+
+  | Part | Decides |
+  | --- | --- |
+  | `generated_value` | when a value is made, kept or replaced |
+  | `store` | how it is kept. Its type `Store` has all SQL for the table, and is what a handler gets in place of the transaction. |
+  | `handler` | how it is made, renewed and destroyed, with one file for each kind |
+
+  A kind implements the trait `ValueHandler`: it makes a value, renews one that
+  the same kind has made, and destroys one. Destroying deletes the row, which is all
+  that a port needs to be free again. A kind that holds more gives that back there
+  too. A `match` on the generator finds the right kind, so one that has no handler
+  does not compile.
 - `src/orchestrator/`: from a config and the values of the server to the
   variables of a namespace. The design of `add-namespaces` puts this here as
   soon as a value has to be worked out.
+
+The generator itself stays an enum. It is sent, stored and compared, so it is data.
+A text in the config has no handler, because it is complete without the server.
 
 ### 11. Platforms
 

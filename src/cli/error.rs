@@ -99,6 +99,12 @@ pub(super) enum Error {
     )]
     DatabaseFailed { log: PathBuf },
 
+    #[error(
+        "there is no port left to give, because all are taken or in use; run `wtctl detach` in \
+         the worktrees you no longer need"
+    )]
+    NoFreePort,
+
     #[error("cannot run `{}`: {source}", program.display())]
     ExecFailed {
         program: OsString,
@@ -154,6 +160,7 @@ impl Error {
             Self::WorktreeCopied { .. } => ErrorCode::WorktreeCopied,
             Self::EnvironmentFileFailed { .. } => ErrorCode::EnvironmentFileFailed,
             Self::DatabaseFailed { .. } => ErrorCode::DatabaseFailed,
+            Self::NoFreePort => ErrorCode::NoFreePort,
             Self::ExecFailed { .. } => ErrorCode::ExecFailed,
             Self::Server { code, .. } => *code,
         }

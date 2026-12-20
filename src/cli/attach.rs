@@ -7,6 +7,7 @@ use super::error::Error;
 use super::folder::Draft;
 use super::state::State;
 use super::{client, config, git};
+use crate::orchestrator;
 use crate::protocol::Request;
 
 #[derive(Serialize)]
@@ -50,26 +51,57 @@ pub(super) async fn attach(
         has_gone_back: before.is_some() && config.is_none(),
     };
 
+    let in_force = config::in_force(&root, config).await?.config;
+    let make_values = async |environment: &str| {
+        let wanted = orchestrator::wanted_values(&in_force);
+        let made = client::make_values(environment.to_owned(), wanted).await?;
+        // Another command can have detached the worktree since.
+        made.ok_or_else(|| Error::NotAttached {
+            worktree: root.clone(),
+        })
+    };
+
     if let Some(environment) = state.environment() {
-        if config != before {
-            Draft::create(&root)?.finish(environment, config)?;
+        // Making values can replace some. So it comes after the draft, which shows
+        // whether the worktree can be written to, and before the worktree goes
+        // over to the other config.
+        let draft = if config == before {
+            None
+        } else {
+            Some(Draft::create(&root)?)
+        };
+        if let Err(error) = make_values(environment).await {
+            if let Some(draft) = draft {
+                draft.discard();
+            }
+            return Err(error);
+        }
+        if let Some(draft) = draft {
+            draft.finish(environment, config)?;
         }
         return Ok(attached(environment.to_owned(), false));
     }
-    let project = config::in_force(&root, config).await?.config.project;
 
     // This comes before the request, so that a worktree that cannot be written
     // to does not leave an environment on the server.
     let draft = Draft::create(&root)?;
     let attempt = draft.attempt().to_owned();
-    let environment = match client::create_environment(project.to_string(), attempt).await {
+    let project = in_force.project.to_string();
+    let environment = match client::create_environment(project, attempt).await {
         Ok(environment) => environment,
         Err(error) => {
             draft.discard();
             return Err(error);
         }
     };
-    if let Err(error) = draft.finish(&environment, config) {
+    let finished = match make_values(&environment).await {
+        Ok(_) => draft.finish(&environment, config),
+        Err(error) => {
+            draft.discard();
+            Err(error)
+        }
+    };
+    if let Err(error) = finished {
         // No worktree has it. If this fails too, `status --all` shows it.
         let _ = client::environments(Request::RemoveEnvironment { environment }).await;
         return Err(error);

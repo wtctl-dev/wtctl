@@ -4,7 +4,9 @@
 //! It does no I/O and does not use the async runtime.
 
 mod error_code;
+mod generator;
 mod id;
 
 pub use error_code::ErrorCode;
+pub use generator::{GeneratedValue, Generator, PortRange, WantedValue};
 pub use id::Id;

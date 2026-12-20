@@ -5,6 +5,7 @@
 //! second process ever has the database open.
 
 mod environment;
+mod generated_value;
 mod layout;
 
 use std::io;
@@ -79,6 +80,8 @@ pub enum ChangeError {
     NoTurn,
     #[error("the system gave no random bytes: {0}")]
     NoRandomBytes(#[from] getrandom::Error),
+    #[error("every port is taken or in use")]
+    NoFreePort,
 }
 
 impl Registry {
@@ -115,10 +118,14 @@ impl Registry {
     ///
     /// Changes run one after the other, so what `work` reads stays true until it
     /// ends.
-    pub async fn change<T: Send + 'static>(
+    pub async fn change<T, E>(
         &self,
-        work: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<T> + Send + 'static,
-    ) -> Result<T, ChangeError> {
+        work: impl FnOnce(&Transaction<'_>) -> Result<T, E> + Send + 'static,
+    ) -> Result<T, ChangeError>
+    where
+        T: Send + 'static,
+        E: Into<ChangeError> + 'static,
+    {
         // It waits here, and not on a blocking thread, because the server cannot
         // exit before every blocking thread has ended.
         let turn = Arc::clone(&self.connection).lock_owned();
@@ -126,7 +133,7 @@ impl Registry {
             .await
             .map_err(|_| ChangeError::NoTurn)?;
         let changed = spawn_blocking(move || in_transaction(&mut connection, work));
-        Ok(changed.await??)
+        changed.await?
     }
 }
 
@@ -158,12 +165,12 @@ fn open(path: &Path, steps: &[M<'_>]) -> Result<(Connection, usize), Reason> {
 }
 
 /// Commits what `work` did, or undoes it if `work` fails.
-fn in_transaction<T>(
+fn in_transaction<T, E: Into<ChangeError>>(
     connection: &mut Connection,
-    work: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<T>,
-) -> rusqlite::Result<T> {
+    work: impl FnOnce(&Transaction<'_>) -> Result<T, E>,
+) -> Result<T, ChangeError> {
     let transaction = connection.transaction()?;
-    let result = work(&transaction)?;
+    let result = work(&transaction).map_err(Into::into)?;
     transaction.commit()?;
     Ok(result)
 }
@@ -201,7 +208,7 @@ mod tests {
         let created = fs::read(&path).unwrap();
 
         let registry = Registry::open(path.clone()).await.unwrap();
-        assert_eq!(registry.layout(), 1);
+        assert_eq!(registry.layout(), 2);
         assert_eq!(fs::read(&path).unwrap(), created);
     }
 

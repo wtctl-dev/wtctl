@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use tokio::io::AsyncReadExt;
 use tokio::time::{sleep, timeout};
+use wtctl_model::{GeneratedValue, WantedValue};
 use wtctl_platform::{ConnectError, Directories, Stream};
 
 use super::error::Error;
@@ -26,6 +27,8 @@ pub(super) struct Answered {
     pub(super) database: Option<Database>,
     /// The environments it was asked for.
     environments: Vec<String>,
+    /// The values it was asked for.
+    values: Vec<GeneratedValue>,
     stream: Stream,
 }
 
@@ -56,11 +59,13 @@ pub(super) async fn send(socket: &Path, request: Request) -> Result<Answered, Er
             stopping,
             database,
             environments,
+            values,
         } => Ok(Answered {
             version: reply.version,
             stopping,
             database,
             environments,
+            values,
             stream,
         }),
         Answer::Error {
@@ -73,6 +78,9 @@ pub(super) async fn send(socket: &Path, request: Request) -> Result<Answered, Er
         } => Err(Error::DatabaseFailed {
             log: Directories::from_env()?.log(),
         }),
+        Answer::Error {
+            kind: ErrorKind::NoFreePort,
+        } => Err(Error::NoFreePort),
     }
 }
 
@@ -88,6 +96,36 @@ pub(super) async fn create_environment(project: String, attempt: String) -> Resu
     let request = Request::CreateEnvironment { project, attempt };
     let created = send(&socket, request).await?.environments.pop();
     created.ok_or_else(|| unreachable(&socket, "its answer names no environment"))
+}
+
+/// Asks for values of the environment, which are made if they are missing. There
+/// is nothing when the server does not know the environment.
+pub(super) async fn make_values(
+    environment: String,
+    wanted: Vec<WantedValue>,
+) -> Result<Option<Vec<GeneratedValue>>, Error> {
+    let socket = Directories::from_env()?.socket();
+    let request = Request::MakeValues {
+        environment,
+        wanted,
+    };
+    let answered = send(&socket, request).await?;
+    Ok((!answered.environments.is_empty()).then_some(answered.values))
+}
+
+/// Asks for every value that the environment has.
+pub(super) async fn values(environment: String) -> Result<Vec<GeneratedValue>, Error> {
+    let socket = Directories::from_env()?.socket();
+    let request = Request::ListValues { environment };
+    Ok(send(&socket, request).await?.values)
+}
+
+/// The server has answered something that cannot be true.
+pub(super) fn wrong_answer(reason: &str) -> Error {
+    match Directories::from_env() {
+        Ok(directories) => unreachable(&directories.socket(), reason),
+        Err(error) => error.into(),
+    }
 }
 
 impl Answered {

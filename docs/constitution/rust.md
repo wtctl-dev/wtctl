@@ -85,6 +85,58 @@ crates/
 - Everything is private unless it has to be seen. Use `pub(crate)` inside a
   crate, and `pub` only for what a crate offers to its users.
 
+## Design
+
+Decide on the types and the modules before writing the code. The code follows
+the SOLID principles, which mean this in wtctl:
+
+- **Single responsibility.** A module, a type or a function has one reason to
+  change. Deciding what happens, storing it and carrying it out are separate. A
+  file that is about to take on a second job is split first.
+- **Open for extension, closed for change.** Where wtctl supports several kinds
+  of a thing, such as adapters or generated values, each kind is a type of its
+  own, in a file of its own, behind a trait. Adding one touches a single lookup,
+  and not the code that all kinds share.
+- **Substitution.** Code that uses a trait never asks which implementation it
+  has, and every implementation keeps what the trait promises.
+- **Small interfaces.** A trait has only the methods that its callers need. It
+  is added when kinds differ in what they do. What is only sent, stored or
+  compared is data, and stays an enum or a struct.
+- **Dependency inversion.** Logic does not know about SQL, sockets or file
+  formats. A table, a file or a message has one module that knows its form. What
+  an implementation needs is handed to it, in a context struct where that can
+  grow.
+
+A type owns the whole life of what it makes: it creates it, renews it and
+destroys it. No other code removes it behind the back of that type, and where the
+compiler or the database can enforce this, it does.
+
+## Writing Rust
+
+Rust is not written like a scripting language, with strings, flags and loose
+functions. The types say what is true, and the compiler checks it.
+
+- **Types in place of strings.** A closed set of things is an enum, and an ID or
+  a name with rules has a type. Text is parsed where it comes in, and everything
+  after that works with the parsed type.
+- **No invalid states.** Several `bool`s or `Option`s that have to agree with
+  each other are one enum that holds its data. A tuple that goes further than the
+  next few lines is a struct with named fields.
+- **Exhaustive matches.** A `match` on an enum of wtctl names every variant and
+  has no `_`, so that the compiler points at each place a new one concerns.
+- **Behaviour belongs to its type.** It is a method, or a standard trait such as
+  `From`, `TryFrom`, `FromStr`, `Display` or `Iterator`. A free function is for
+  what belongs to no type.
+- **Borrow first.** A function takes `&str`, `&Path` or `&[T]`, and takes
+  ownership only of what it keeps. A `clone` that is there to please the borrow
+  checker is a sign that the wrong part owns the value.
+- **Static dispatch first.** Generics and `impl Trait` are the default.
+  `Box<dyn Trait>` is for a kind that is known only at run time.
+- **Cleanup by ownership.** A lock, a temporary file or a socket is released by
+  `Drop`. Cleanup that can fail or has to wait is a method that returns an error.
+- **Iterators for turning data into other data.** A loop is for work with side
+  effects.
+
 ## Async
 
 - wtctl is async, on Tokio. `main.rs` is the only place a runtime is created.

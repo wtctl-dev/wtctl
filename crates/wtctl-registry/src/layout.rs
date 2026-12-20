@@ -11,9 +11,12 @@ use crate::Reason;
 ///
 /// Steps are only ever added. A step that was released is never edited, because
 /// somebody's database has already run it.
-pub(crate) const STEPS: &[M<'_>] = &[M::up(include_str!(
-    "../migrations/0001_create_environment.sql"
-))];
+pub(crate) const STEPS: &[M<'_>] = &[
+    M::up(include_str!("../migrations/0001_create_environment.sql")),
+    M::up(include_str!(
+        "../migrations/0002_create_generated_value.sql"
+    )),
+];
 
 /// Returns the version of the layout, unless `steps` do not reach that far.
 pub(crate) fn check(connection: &Connection, steps: &[M<'_>]) -> Result<usize, Reason> {

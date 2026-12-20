@@ -20,9 +20,11 @@ design decisions here.
 
 - `docs/constitution/` holds the principles the project is run by:
   contributions, branching and releases. Follow it.
-- `docs/constitution/rust.md` holds the Rust conventions: where code goes,
-  how tests are organised and tagged, and when to write a comment. Read it
-  before writing Rust, and do not invent a layout or convention of your own.
+- `docs/constitution/rust.md` holds the Rust conventions: where code goes, how
+  it is designed along the SOLID principles, how Rust is written, how tests are
+  organised and tagged, and when to write a comment. Read it before writing
+  Rust, and do not invent a layout or convention of your own. Before calling
+  work done, check it against "Design" and "Writing Rust" there.
 - **Never commit, push or open a pull request until the maintainer tells you
   to.** When the work is done, leave it uncommitted, say it is ready, and
   stop, so that the maintainer can review it first. Being told to do one of

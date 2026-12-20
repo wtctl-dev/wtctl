@@ -27,7 +27,8 @@ See `proposal.md` for the motivation, and `specs/` for the behaviour.
 | Command | Asked for by the config | No longer asked for |
 | --- | --- | --- |
 | `wtctl rotate` | all are replaced | all are removed |
-| `wtctl rotate web.PORT` | this one is replaced | this one is removed |
+| `wtctl rotate --namespace web` | those of `web` are replaced | those of `web` are removed |
+| `wtctl rotate PORT --namespace web` | this one is replaced | this one is removed |
 
 *Alternatives:*
 
@@ -45,14 +46,14 @@ will often make.
 
 There is no flag for it and no question. What an environment holds is
 disposable, and the output names what was replaced. `env` and `exec` without a
-name work on the namespace of the folder. `rotate` works on all of them, because
+namespace work on that of the folder. `rotate` works on all of them, because
 the values belong to the environment. The help of the command says so.
 
 ### 3. One request
 
 | Request | Holds | The server |
 | --- | --- | --- |
-| `rotate_values` | environment, the wanted values, and the name of one or nothing | replaces and removes, and answers with the names of both |
+| `rotate_values` | environment, the wanted values, and the scope: all, a namespace or a variable | replaces and removes, and answers with the names of both |
 
 The CLI sends what the config asks for, as it does with `make_values`, and the
 server compares it with what it has. All of it is one transaction.
@@ -76,20 +77,29 @@ rotated twice. The result is the same as that of doing it once: new values. A
 value that was removed the first time is then missing in the second answer, and
 is not named in the output.
 
-With the name of one value, the others that are missing are not made. The next
-`env` or `exec` does that.
+Values outside the scope that are missing are not made. The next `env` or `exec`
+does that.
 
 ### 4. Names
 
-A name is read as in a reference: `PORT` is in the namespace of the folder, and
-`web.PORT` names it. So the command needs no `--namespace`. With a namespace in
-the name, it does not have to be in the config, because the namespace itself may
+`--namespace` is the flag that `env`, `exec` and `shell` have, so that there is
+one way to name a namespace on the command line. A namespace that does not exist
+gives the same error, `namespace_not_found`. It does not have to be in the config
+when the environment still has values for it, because the namespace itself may
 have been taken out.
+
+Unlike those three, `rotate` does not take the namespace of the folder. They only
+read, and are run all day in the folder of an app. `rotate` throws something
+away, and the same words would do so to another app in another folder. So a name
+without `--namespace` is an error of the command line.
+
+*Alternative:* `web.PORT`, as in a reference. It would be a second way to name a
+namespace, which no other command has.
 
 A name that cannot be rotated has one error code, whether the variable has a
 fixed value or does not exist, because the caller does the same about both. The
-message lists the names that work, so that an agent needs no second command to
-find them.
+message lists the names of that namespace that work, so that an agent needs no
+second command to find them.
 
 ### 5. Status
 
@@ -106,12 +116,12 @@ Nothing here differs between systems.
 
 ### 7. Tests
 
-- **In `wtctl-registry`:** all values, one value, one that is left behind, and no
-  free port, after which everything is as it was. A port that is in use is
+- **In `wtctl-registry`:** all values, those of a namespace, one value, one that
+  is left behind, and no free port, after which everything is as it was. A port that is in use is
   replaced by another one.
 - **Through the binary:** `rotate` in two worktrees with `exec` before and after,
-  a name with and without a namespace, `not_generated`, snapshots of the output,
-  and `status` with a value that is left behind.
+  a namespace, a name with and without one, `not_generated`,
+  `namespace_not_found`, snapshots of the output, and `status` with a value that is left behind.
 
 ## Risks / Trade-offs
 

@@ -106,6 +106,9 @@ pub(super) enum Error {
     NoFreePort,
 
     #[error("{0}")]
+    NotGenerated(String),
+
+    #[error("{0}")]
     VariableTooLong(String),
 
     #[error("cannot run `{}`: {source}", program.display())]
@@ -164,6 +167,7 @@ impl Error {
             Self::EnvironmentFileFailed { .. } => ErrorCode::EnvironmentFileFailed,
             Self::DatabaseFailed { .. } => ErrorCode::DatabaseFailed,
             Self::NoFreePort => ErrorCode::NoFreePort,
+            Self::NotGenerated(_) => ErrorCode::NotGenerated,
             Self::VariableTooLong(_) => ErrorCode::VariableTooLong,
             Self::ExecFailed { .. } => ErrorCode::ExecFailed,
             Self::Server { code, .. } => *code,

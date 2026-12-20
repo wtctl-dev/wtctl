@@ -2,12 +2,14 @@
 //! destroyed.
 
 mod port;
+mod text;
 
 use wtctl_model::{Generator, VariableName};
 
 use super::store::Store;
 use crate::ChangeError;
 use port::Port;
+use text::Text;
 
 /// The value that a handler works on, and what it can use for that.
 pub(super) struct Context<'a> {
@@ -36,6 +38,7 @@ pub(super) trait ValueHandler {
 pub(super) fn handler(generator: Generator) -> Box<dyn ValueHandler> {
     match generator {
         Generator::Port { range } => Box::new(Port { range }),
+        Generator::Text { length } => Box::new(Text { length }),
     }
 }
 

@@ -26,7 +26,7 @@ fn the_config_that_init_creates_is_valid() {
         .code(0)
         .stdout_eq(str![[r#"
 [DIR]/app/wtctl.yaml is valid
-namespace app has the folder .
+namespace root has the folder .
 it is the config in force for this worktree
 
 "#]])
@@ -35,7 +35,7 @@ it is the config in force for this worktree
         .wtctl_in(&project, &["validate", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"config":"[DIR]/app/wtctl.yaml","namespaces":[{"name":"app","path":"."}],"in_force":"[DIR]/app/wtctl.yaml","in_force_error":null}}
+{"schema_version":1,"data":{"config":"[DIR]/app/wtctl.yaml","namespaces":[{"name":"root","path":"."}],"in_force":"[DIR]/app/wtctl.yaml","in_force_error":null}}
 
 "#]]);
     let changes = sandbox.git(&project, &["status", "--porcelain"]);
@@ -134,8 +134,7 @@ error[config_invalid]: the configs [DIR]/app/web/wtctl.yaml and [DIR]/app/api/wt
 "#]]);
 }
 
-/// Git gives the real name of the current folder, so that no command would find
-/// these namespaces from inside their folders.
+/// Folders are compared by their names, so each can have only one.
 #[test]
 fn a_folder_behind_a_symbolic_link_is_a_problem() {
     let sandbox = Sandbox::new();

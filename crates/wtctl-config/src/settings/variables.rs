@@ -158,36 +158,6 @@ mod tests {
                 "namespaces.app.variables.A",
                 "write `$${`",
             ),
-            (
-                variable("A: {range: web}"),
-                Some(7),
-                "namespaces.app.variables.A",
-                "no `generate`",
-            ),
-            (
-                variable("A:\n        generate: prot"),
-                Some(8),
-                "namespaces.app.variables.A.generate",
-                "`prot`",
-            ),
-            (
-                variable("A: {generate: }"),
-                Some(7),
-                "namespaces.app.variables.A.generate",
-                "no value",
-            ),
-            (
-                variable("A: {generate: port, secret: true}"),
-                Some(7),
-                "namespaces.app.variables.A.secret",
-                "no such option",
-            ),
-            (
-                variable("A: {generate: port, range: }"),
-                Some(7),
-                "namespaces.app.variables.A.range",
-                "no value",
-            ),
         ]);
     }
 

@@ -9,6 +9,7 @@
 mod sandbox;
 
 use std::fs::{self, Permissions};
+use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -39,6 +40,20 @@ impl Sandbox {
         project
     }
 
+    /// Creates a repository with this config and a second worktree of it, and
+    /// attaches both.
+    fn two_worktrees(&self, config: &str) -> [PathBuf; 2] {
+        let project = self.project(config);
+        self.commit(&project);
+        let linked = self.path.join("linked");
+        let args = ["worktree", "add", "--quiet", linked.to_str().unwrap()];
+        self.git(&project, &args);
+        for worktree in [&project, &linked] {
+            self.wtctl_in(worktree, &["attach"]).code(0);
+        }
+        [project, linked]
+    }
+
     fn data(&self, folder: &Path, args: &[&str]) -> Value {
         let output = self.wtctl_in(folder, &[args, &["--json"]].concat()).code(0);
         let mut answer: Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
@@ -62,6 +77,11 @@ impl Sandbox {
     }
 }
 
+/// Uses a port, as another program would, so that it is not given again.
+fn listen(port: u16) -> TcpListener {
+    TcpListener::bind(("127.0.0.1", port)).unwrap()
+}
+
 fn write(project: &Path, config: &str) {
     fs::write(project.join("wtctl.yaml"), config).unwrap();
 }
@@ -70,14 +90,7 @@ fn write(project: &Path, config: &str) {
 fn every_app_in_every_worktree_has_a_port_of_its_own() {
     let sandbox = Sandbox::new();
     let server = sandbox.serve(&[]);
-    let project = sandbox.project(TWO_PORTS);
-    sandbox.commit(&project);
-    let linked = sandbox.path.join("linked");
-    let args = ["worktree", "add", "--quiet", linked.to_str().unwrap()];
-    sandbox.git(&project, &args);
-    for worktree in [&project, &linked] {
-        sandbox.wtctl_in(worktree, &["attach"]).code(0);
-    }
+    let [project, linked] = sandbox.two_worktrees(TWO_PORTS);
 
     let ports = || {
         [&project, &linked].map(|worktree| {
@@ -95,6 +108,24 @@ fn every_app_in_every_worktree_has_a_port_of_its_own() {
     server.exited();
     let _server = sandbox.serve(&[]);
     assert_eq!(ports(), before);
+}
+
+#[test]
+fn every_worktree_has_a_text_of_its_own() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let [project, linked] = sandbox.two_worktrees(&config("KEY: {generate: text}"));
+
+    let texts = || [&project, &linked].map(|it| sandbox.variable(it, "KEY").unwrap());
+    let before = texts();
+    assert_ne!(before[0], before[1]);
+    assert_eq!(before.each_ref().map(String::len), [32, 32]);
+
+    // This is the length it has anyway.
+    write(&project, &config("KEY: {generate: text, length: 32}"));
+    assert_eq!(texts(), before);
+    // It is not a port.
+    assert_eq!(sandbox.data(&project, &["status"])["ports"], json!([]));
 }
 
 #[test]
@@ -139,7 +170,10 @@ fn attaching_again_makes_what_is_missing() {
     let failed = sandbox.wtctl_in(&project, &["attach", "--json"]).code(1);
     let failed: Value = serde_json::from_slice(&failed.get_output().stdout).unwrap();
     assert_eq!(failed["error"]["code"], "config_invalid");
-    assert_eq!(sandbox.data(&project, &["status"]), before);
+    assert_eq!(
+        sandbox.data(&project, &["status"])["ports"],
+        before["ports"]
+    );
 
     write(&project, &config("B: {generate: port}"));
     let attached = sandbox.data(&project, &["attach"]);
@@ -249,4 +283,280 @@ web.PORT has the port 2[..]
         .wtctl_in(&project, &["status"])
         .code(0)
         .stdout_eq(human);
+}
+
+#[test]
+fn rotate_works_on_the_root_namespace_in_any_folder() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project(
+        "project: w8n3r6ty
+namespaces:
+  root: {path: ., variables: {PORT: {generate: port}, OTHER: {generate: port}}}
+  web: {path: web, variables: {PORT: {generate: port}}}
+",
+    );
+    let web_folder = project.join("web");
+    fs::create_dir(&web_folder).unwrap();
+    sandbox.wtctl_in(&project, &["attach"]).code(0);
+    let ports = || ["root", "web"].map(|name| sandbox.port(&project, name));
+    let first = ports();
+    let _used = first.map(listen);
+
+    sandbox
+        .wtctl_in(&web_folder, &["rotate"])
+        .code(0)
+        .stdout_eq(str![[r#"
+rotated in environment [..]: root.OTHER, root.PORT
+running programs keep the old values until they are started again
+
+"#]]);
+    let second = ports();
+    assert_ne!(second[0], first[0]);
+    assert_eq!(second[1], first[1]);
+    let _used = listen(second[0]);
+
+    sandbox
+        .wtctl_in(&web_folder, &["rotate", "PORT"])
+        .code(0)
+        .stdout_eq(str![[r#"
+rotated in environment [..]: root.PORT
+running programs keep the old values until they are started again
+
+"#]]);
+    let third = ports();
+    assert_ne!(third[0], second[0]);
+    assert_eq!(third[1], second[1]);
+}
+
+#[test]
+fn rotate_all_gives_one_worktree_other_ports() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    // It needs no root namespace.
+    let [project, linked] = sandbox.two_worktrees(TWO_PORTS);
+    let ports = |worktree| ["api", "web"].map(|name| sandbox.port(worktree, name));
+    let [before, of_linked] = [ports(&project), ports(&linked)];
+    let _used = before.map(listen);
+
+    sandbox
+        .wtctl_in(&project, &["rotate", "--all"])
+        .code(0)
+        .stdout_eq(str![[r#"
+rotated in environment [..]: api.PORT, web.PORT
+running programs keep the old values until they are started again
+
+"#]]);
+    let after = ports(&project);
+    assert_ne!(after[0], before[0]);
+    assert_ne!(after[1], before[1]);
+    assert_eq!(ports(&linked), of_linked);
+}
+
+#[test]
+fn rotate_can_replace_a_part() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project(TWO_PORTS);
+    let api_folder = project.join("api");
+    fs::create_dir(&api_folder).unwrap();
+    sandbox.wtctl_in(&project, &["attach"]).code(0);
+    let ports = || ["api", "web"].map(|name| sandbox.port(&project, name));
+    let first = ports();
+    let _used = first.map(listen);
+
+    sandbox
+        .wtctl_in(&project, &["rotate", "PORT", "--namespace", "api"])
+        .code(0);
+    let second = ports();
+    assert_ne!(second[0], first[0]);
+    assert_eq!(second[1], first[1]);
+    let _used = listen(second[0]);
+
+    sandbox
+        .wtctl_in(&api_folder, &["rotate", "--namespace", "web", "--json"])
+        .code(0)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"data":{"environment":"[..]","rotated":[{"namespace":"web","name":"PORT"}],"removed":[]}}
+
+"#]]);
+    let third = ports();
+    assert_eq!(third[0], second[0]);
+    assert_ne!(third[1], second[1]);
+
+    for args in [&["rotate"][..], &["rotate", "PORT"]] {
+        sandbox
+            .wtctl_in(&api_folder, args)
+            .code(1)
+            .stdout_eq(str![""])
+            .stderr_eq(str![[r#"
+error[namespace_not_found]: the project has no root namespace, the one whose folder is `.`; choose one with `--namespace <name>`; [DIR]/app/wtctl.yaml has: api, web
+
+"#]]);
+    }
+    for args in [&["--namespace", "web"][..], &["PORT"]] {
+        let args = [&["rotate", "--all", "--json"], args].concat();
+        let failed = sandbox.wtctl_in(&project, &args).code(2);
+        let failed: Value = serde_json::from_slice(&failed.get_output().stdout).unwrap();
+        assert_eq!(failed["error"]["code"], "usage");
+    }
+    for args in [&["--namespace", "wbe"][..], &["PORT", "--namespace", "wbe"]] {
+        sandbox
+            .wtctl_in(&project, &[&["rotate"], args].concat())
+            .code(1)
+            .stdout_eq(str![""])
+            .stderr_eq(str![[r#"
+error[namespace_not_found]: there is no namespace `wbe`; [DIR]/app/wtctl.yaml has: api, web
+
+"#]]);
+    }
+    assert_eq!(ports(), third);
+}
+
+#[test]
+fn a_value_that_is_left_behind_is_named_and_removed() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let web = |variables: &str| {
+        format!(
+            "project: w8n3r6ty\nnamespaces: {{web: {{path: web, variables: {{{variables}}}}}}}\n"
+        )
+    };
+    let project = sandbox.project(&web(
+        "PORT: {generate: port}, OLD_PORT: {generate: port}, TEXT: {generate: port}",
+    ));
+    sandbox.wtctl_in(&project, &["attach"]).code(0);
+    let before = sandbox.data(&project, &["status"]);
+    assert_eq!(before["leftovers"], json!([]));
+
+    // A variable that now has a text has left its value behind too.
+    write(&project, &web("PORT: {generate: port}, TEXT: a"));
+    sandbox
+        .wtctl_in(&project, &["status"])
+        .code(0)
+        .stdout_eq(str![[r#"
+[DIR]/app (main) is attached to environment [..]
+web.OLD_PORT has the port [..]
+web.PORT has the port [..]
+web.TEXT has the port [..]
+the config no longer asks for web.OLD_PORT; run `wtctl rotate OLD_PORT --namespace web` to remove its value
+the config no longer asks for web.TEXT; run `wtctl rotate TEXT --namespace web` to remove its value
+
+"#]]);
+    assert_eq!(
+        sandbox.data(&project, &["status"])["leftovers"],
+        json!([
+            {"namespace": "web", "name": "OLD_PORT"},
+            {"namespace": "web", "name": "TEXT"},
+        ])
+    );
+
+    sandbox
+        .wtctl_in(&project, &["rotate", "TEXT", "--namespace", "web"])
+        .code(0)
+        .stdout_eq(str![[r#"
+removed from environment [..]: web.TEXT
+running programs keep the old values until they are started again
+
+"#]]);
+    let left = sandbox.data(&project, &["status"]);
+    assert_eq!(left["ports"][0], before["ports"][0]);
+    assert_eq!(left["ports"][1], before["ports"][1]);
+    assert_eq!(left["ports"].as_array().unwrap().len(), 2);
+
+    sandbox
+        .wtctl_in(&project, &["rotate", "--namespace", "web", "--json"])
+        .code(0)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"data":{"environment":"[..]","rotated":[{"namespace":"web","name":"PORT"}],"removed":[{"namespace":"web","name":"OLD_PORT"}]}}
+
+"#]]);
+    // The namespace itself can be gone as well.
+    write(&project, &config("A: 1"));
+    sandbox
+        .wtctl_in(&project, &["rotate"])
+        .code(0)
+        .stdout_eq(str![[r#"
+namespace app has no generated value to rotate
+
+"#]]);
+    sandbox
+        .wtctl_in(&project, &["rotate", "--namespace", "web"])
+        .code(0);
+    write(&project, &web("PORT: {generate: port}"));
+    sandbox.wtctl_in(&project, &["attach"]).code(0);
+    write(&project, &config("A: 1"));
+    sandbox
+        .wtctl_in(&project, &["rotate", "--all"])
+        .code(0)
+        .stdout_eq(str![[r#"
+removed from environment [..]: web.PORT
+running programs keep the old values until they are started again
+
+"#]]);
+    sandbox
+        .wtctl_in(&project, &["rotate", "--all"])
+        .code(0)
+        .stdout_eq(str![[r#"
+environment [..] has no generated value to rotate
+
+"#]]);
+}
+
+#[test]
+fn a_name_without_a_generated_value_cannot_be_rotated() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project(&config("PORT: {generate: port}, LOG_LEVEL: debug"));
+    sandbox
+        .wtctl_in(&project, &["rotate", "LOG_LEVEL", "--namespace", "app"])
+        .code(1)
+        .stderr_eq(str![[r#"
+error[not_attached]: [DIR]/app is not attached; run `wtctl attach` to give it an environment
+
+"#]]);
+    sandbox.wtctl_in(&project, &["attach"]).code(0);
+    let before = sandbox.data(&project, &["status"]);
+
+    sandbox
+        .wtctl_in(&project, &["rotate", "LOG_LEVEL", "--namespace", "app"])
+        .code(1)
+        .stdout_eq(str![""])
+        .stderr_eq(str![[r#"
+error[not_generated]: the value of app.LOG_LEVEL is fixed in the config; in this namespace, these can be rotated: PORT
+
+"#]]);
+    sandbox
+        .wtctl_in(&project, &["rotate", "PROT", "--namespace", "app", "--json"])
+        .code(1)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"error":{"code":"not_generated","message":"there is no variable app.PROT in the config; in this namespace, these can be rotated: PORT"}}
+
+"#]]);
+    assert_eq!(sandbox.data(&project, &["status"]), before);
+}
+
+#[test]
+fn status_works_with_a_config_that_cannot_be_used() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project(&config("PORT: {generate: port}"));
+    sandbox.wtctl_in(&project, &["attach"]).code(0);
+
+    write(&project, &config("1ST: 1"));
+    sandbox
+        .wtctl_in(&project, &["status", "--json"])
+        .code(0)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"data":{"worktree":"[DIR]/app","branch":"main","environment":"[..]","state":"attached","current":true,"config":null,"ports":[{"namespace":"app","name":"PORT","port":[..]}],"leftovers":null}}
+
+"#]]);
+    sandbox
+        .wtctl_in(&project, &["status"])
+        .code(0)
+        .stdout_eq(str![[r#"
+[DIR]/app (main) is attached to environment [..]
+app.PORT has the port [..]
+
+"#]]);
 }

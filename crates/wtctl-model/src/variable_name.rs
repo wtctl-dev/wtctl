@@ -3,11 +3,12 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 /// What tells a variable from all others of a project.
+///
+/// Callers of wtctl see it in this form in the JSON output.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct VariableName {
     pub namespace: String,
     /// Its name in that namespace.
-    #[serde(rename = "variable")]
     pub name: String,
 }
 

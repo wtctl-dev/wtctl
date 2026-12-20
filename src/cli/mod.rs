@@ -16,6 +16,7 @@ mod folder;
 mod git;
 mod init;
 mod output;
+mod rotate;
 mod server;
 mod service;
 mod state;
@@ -78,6 +79,7 @@ pub(crate) async fn run(args: &[OsString]) -> Outcome {
             output::failure(&exec::exec(namespace, command).await, format)
         }
         Command::Shell { namespace } => output::failure(&exec::shell(namespace).await, format),
+        Command::Rotate(args) => report(rotate::rotate(args).await, format),
         Command::Validate => report(validate::validate().await, format),
         Command::Server { command: None } => return Outcome::RunServer(format),
         Command::Server {

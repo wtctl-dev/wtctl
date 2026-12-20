@@ -13,8 +13,10 @@ This change belongs to phase 1.
 
 - `wtctl rotate` throws away every generated value of the environment, and makes
   new ones for what the config asks for.
-- `wtctl rotate web.PORT` does so for one value and leaves the others alone.
-  `wtctl rotate PORT` takes the namespace of the current folder.
+- `wtctl rotate --namespace web` does so for one namespace, and
+  `wtctl rotate PORT --namespace web` for one value. The others are left alone.
+- The current folder never decides what is rotated. A name without a namespace is
+  an error.
 - A value that the config no longer asks for is removed and not replaced. So the
   command also clears up what is left behind.
 - It asks for no confirmation, and names everything that it replaced or removed.
@@ -36,7 +38,7 @@ This change belongs to phase 1.
 - **CLI-1** and **CLI-2** for the new command.
 - **CLI-5**: `rotate` joins the commands that agents use.
 
-This change also edits CLI-5 in `docs/prd.md`.
+This change also edits GEN-4 in `docs/prd.md`, which now names the namespace.
 
 ### Open questions settled
 

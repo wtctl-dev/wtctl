@@ -1,7 +1,7 @@
 use serde::de::MapAccess;
-use wtctl_model::{Generator, PortRange};
+use wtctl_model::{Generator, PortRange, TextLength};
 
-use super::report::Report;
+use super::report::{Place, Report};
 use super::section::{Section, ignore, section, text};
 
 /// Takes a generator that is the value of a variable. There is none when it
@@ -11,18 +11,37 @@ pub(super) fn generator<'de, A: MapAccess<'de>>(
     values: &mut A,
     report: &mut Report,
 ) -> Result<Option<Generator>, A::Error> {
-    let settings = section(GeneratorSettings::default(), values, report)?;
-    Ok(match settings.kind {
+    let GeneratorSettings {
+        kind,
+        range,
+        length,
+    } = section(GeneratorSettings::default(), values, report)?;
+    Ok(match kind {
         Kind::Missing => {
             let message = "it has no `generate`, the kind of the generator, such as `port`";
             report.broken(line, message);
             None
         }
         Kind::Unusable => None,
-        Kind::Port => Some(Generator::Port {
-            range: settings.range.unwrap_or(PortRange::Common),
-        }),
+        Kind::Port => {
+            refuse(length, Generator::PORT, report);
+            let range = range.map_or(PortRange::Common, |range| range.value);
+            Some(Generator::Port { range })
+        }
+        Kind::Text => {
+            refuse(range, Generator::TEXT, report);
+            let length = length.map_or_default(|length| length.value);
+            Some(Generator::Text { length })
+        }
     })
+}
+
+/// Reports an option that `kind` does not have, if it is there.
+fn refuse<T>(option: Option<Choice<T>>, kind: &str, report: &mut Report) {
+    if let Some(Choice { place, .. }) = option {
+        let message = format!("the generator `{kind}` has no such option");
+        report.problems.push(place.problem(message));
+    }
 }
 
 /// What `generate` says.
@@ -33,12 +52,21 @@ enum Kind {
     /// What is wrong with it is reported already.
     Unusable,
     Port,
+    Text,
+}
+
+/// An option that was chosen. Whether the kind has it is known only at the end,
+/// because `generate` can come last.
+struct Choice<T> {
+    place: Place,
+    value: T,
 }
 
 #[derive(Default)]
 struct GeneratorSettings {
     kind: Kind,
-    range: Option<PortRange>,
+    range: Option<Choice<PortRange>>,
+    length: Option<Choice<TextLength>>,
 }
 
 impl Section for GeneratorSettings {
@@ -53,8 +81,10 @@ impl Section for GeneratorSettings {
             "generate" => {
                 self.kind = match text(values, report)?.as_deref() {
                     Some(Generator::PORT) => Kind::Port,
+                    Some(Generator::TEXT) => Kind::Text,
                     Some(kind) => {
-                        let message = format!("there is no generator `{kind}`, only `port`");
+                        let message =
+                            format!("there is no generator `{kind}`, only `port` and `text`");
                         report.broken(line, message);
                         Kind::Unusable
                     }
@@ -70,8 +100,12 @@ impl Section for GeneratorSettings {
                     return Ok(());
                 };
                 let mut ranges = PortRange::NAMED.into_iter();
-                self.range = ranges.find(|(n, _)| *n == name).map(|(_, range)| range);
-                if self.range.is_none() {
+                let range = ranges.find(|(n, _)| *n == name).map(|(_, range)| range);
+                self.range = Some(Choice {
+                    place: report.place(line),
+                    value: range.unwrap_or(PortRange::Common),
+                });
+                if range.is_none() {
                     let names = PortRange::NAMED.map(|(name, _)| format!("`{name}`"));
                     let message = format!(
                         "there is no range `{name}`, only {}; without one of them, the port comes \
@@ -81,6 +115,19 @@ impl Section for GeneratorSettings {
                     let problem = report.at(Some(line), message);
                     report.unknown.push(problem);
                 }
+            }
+            "length" => {
+                let length = text(values, report)?;
+                let length = length.as_deref().and_then(TextLength::parse);
+                if length.is_none() {
+                    let message = format!(
+                        "it must be a whole number from 1 to {}, the number of characters",
+                        TextLength::LONGEST.characters()
+                    );
+                    report.broken(line, message);
+                }
+                let place = report.place(line);
+                self.length = length.map(|value| Choice { place, value });
             }
             // Ignoring it, as with other settings, could do harm: a later wtctl
             // may know an option that says how to protect the value.
@@ -98,7 +145,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-    use crate::testing::{assert_problem, config, read_text, worktree};
+    use crate::testing::{assert_problem, assert_problems, config, read_text, worktree};
     use crate::{NAME, ReadError, Template, Value, read, validate};
 
     const fn port(range: PortRange) -> Value {
@@ -148,6 +195,114 @@ namespaces: *apps
         let api = &namespaces["api"].variables;
         assert_eq!(api["A"], Value::Text(Template::of("1.10")));
         assert_eq!(namespaces["web"].variables["A"], port(PortRange::Common));
+    }
+
+    #[test]
+    fn every_broken_rule_for_a_generator_is_a_problem() {
+        let variable = |line: &str| {
+            config(&format!(
+                "  app:\n    path: .\n    variables:\n      {line}\n"
+            ))
+        };
+
+        assert_problems(&[
+            (
+                variable("A: {range: web}"),
+                Some(7),
+                "namespaces.app.variables.A",
+                "no `generate`",
+            ),
+            (
+                variable("A:\n        generate: prot"),
+                Some(8),
+                "namespaces.app.variables.A.generate",
+                "`prot`",
+            ),
+            (
+                variable("A: {generate: }"),
+                Some(7),
+                "namespaces.app.variables.A.generate",
+                "no value",
+            ),
+            (
+                variable("A: {generate: port, secret: true}"),
+                Some(7),
+                "namespaces.app.variables.A.secret",
+                "no such option",
+            ),
+            (
+                variable("A: {generate: port, range: }"),
+                Some(7),
+                "namespaces.app.variables.A.range",
+                "no value",
+            ),
+            (
+                variable("A: {generate: text, length: 0}"),
+                Some(7),
+                "namespaces.app.variables.A.length",
+                "from 1 to 1024",
+            ),
+            (
+                variable("A: {generate: text, length: 1025}"),
+                Some(7),
+                "namespaces.app.variables.A.length",
+                "from 1 to 1024",
+            ),
+            (
+                variable("A: {generate: text, length: long}"),
+                Some(7),
+                "namespaces.app.variables.A.length",
+                "from 1 to 1024",
+            ),
+            (
+                variable("A: {generate: text, length: +8}"),
+                Some(7),
+                "namespaces.app.variables.A.length",
+                "from 1 to 1024",
+            ),
+            (
+                variable("A: {generate: text, length: }"),
+                Some(7),
+                "namespaces.app.variables.A.length",
+                "from 1 to 1024",
+            ),
+            (
+                variable("A: {range: wbe, generate: text}"),
+                Some(7),
+                "namespaces.app.variables.A.range",
+                "`text` has no such option",
+            ),
+            (
+                variable("A: {generate: port, length: 8}"),
+                Some(7),
+                "namespaces.app.variables.A.length",
+                "`port` has no such option",
+            ),
+        ]);
+    }
+
+    #[test]
+    fn a_text_has_the_length_that_is_meant() {
+        let generator = |settings: &str| {
+            let variables = format!("{{A: {{{settings}}}}}");
+            let text = config(&format!("  app: {{path: ., variables: {variables}}}\n"));
+            let mut config = read_text(&text);
+            let mut app = config.namespaces.remove("app").unwrap();
+            app.variables.remove("A").unwrap()
+        };
+
+        let without = generator("generate: text");
+        assert_eq!(generator("generate: text, length: 32"), without);
+        for (settings, characters) in [
+            ("generate: text", 32),
+            ("generate: text, length: 1", 1),
+            ("length: 1024, generate: text", 1024),
+        ] {
+            let Value::Generated(Generator::Text { length }) = generator(settings) else {
+                panic!("{settings}");
+            };
+            assert_eq!(length.characters(), characters, "{settings}");
+        }
     }
 
     #[test]

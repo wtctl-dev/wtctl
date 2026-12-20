@@ -11,7 +11,7 @@ a setting is put to use belongs to the capability that uses it.
 ### Requirement: The init command
 `wtctl init` SHALL create the project config `wtctl.yaml` at the root of the
 worktree, with a project ID, a base branch and one namespace, and a comment
-that explains each. The namespace SHALL be called `app`, SHALL have the root of
+that explains each. The namespace SHALL be called `root`, SHALL have the root of
 the repository as its folder, and SHALL have no variables. `init` SHALL work
 without a server, and SHALL change nothing else in the repository.
 
@@ -230,10 +230,18 @@ namespace of the project.
 ### Requirement: The name of a namespace
 The name of a namespace SHALL consist of lower-case letters, digits and
 hyphens, SHALL start with a letter, and SHALL be at most 32 characters long.
+Only the namespace whose folder is `.` SHALL be called `root`, and it MAY have
+any other name.
 
 #### Scenario: A name with a capital
 - **WHEN** a namespace is called `Web`
 - **THEN** the config is not valid
+
+#### Scenario: Another folder is called root
+- **WHEN** the namespace `root` has the `path` `apps/web`, or the included config
+  `apps/web/wtctl.yaml` holds `namespace: root`
+- **THEN** the config is not valid
+- **AND** the message says that the name is for the folder `.`
 
 ### Requirement: The folder of a namespace
 `path` SHALL be the folder of the namespace, relative to the root of the
@@ -329,9 +337,9 @@ neither a server nor an environment.
 
 ### Requirement: A folder behind a symbolic link
 `wtctl validate` SHALL fail with the error code `config_invalid` when the folder
-of a namespace is a symbolic link or lies behind one, because a command that is
-run in it would not find its namespace. The message SHALL name the real folder
-when that is in the worktree.
+of a namespace is a symbolic link or lies behind one, because wtctl tells folders
+apart by their names, and such a folder has two. The message SHALL name the real
+folder when that is in the worktree.
 
 #### Scenario: A symbolic link
 - **WHEN** the `path` of a namespace is `web`, which is a symbolic link to
@@ -605,8 +613,9 @@ with `--config`.
 ### Requirement: A variable with a generator
 The value of a variable MAY be a generator in place of a text: settings that
 hold the kind of the generator as `generate`, and the options of that kind. The
-kind SHALL be `port`. Its one option is `range`, the name of a range. A
-generator SHALL have the same meaning in both forms of the config.
+kind SHALL be `port`, whose one option is `range`, the name of a range, or
+`text`, whose one option is `length`. A generator SHALL have the same meaning in
+both forms of the config.
 
 #### Scenario: A port
 - **WHEN** a namespace declares `PORT: { generate: port }`
@@ -614,6 +623,10 @@ generator SHALL have the same meaning in both forms of the config.
 
 #### Scenario: A port in an included config
 - **WHEN** an included config declares `PORT: { generate: port, range: web }`
+- **THEN** the config is valid
+
+#### Scenario: A text
+- **WHEN** a namespace declares `SUBDOMAIN: { generate: text, length: 8 }`
 - **THEN** the config is valid
 
 ### Requirement: A generator wtctl cannot use
@@ -754,3 +767,27 @@ shell has one of that name, the message SHALL name the form with `shell.`.
   `wtctl validate` is run
 - **THEN** the command fails with the error code `config_invalid`
 - **AND** the message names `${shell.HOME}`
+
+### Requirement: The length of a text
+`length` SHALL be a whole number from 1 to 1024, written in digits. Anything else
+SHALL make the config invalid.
+
+#### Scenario: A length of nothing
+- **WHEN** a variable holds `{ generate: text, length: 0 }`
+- **THEN** the config is not valid
+
+#### Scenario: A word
+- **WHEN** a variable holds `{ generate: text, length: long }`
+- **THEN** the config is not valid
+- **AND** the message names the line
+
+### Requirement: An option of another kind
+An option that one kind of generator has SHALL NOT be valid with another kind.
+
+#### Scenario: A text with a range
+- **WHEN** a variable holds `{ generate: text, range: web }`
+- **THEN** the config is not valid
+
+#### Scenario: A port with a length
+- **WHEN** a variable holds `{ generate: port, length: 8 }`
+- **THEN** the config is not valid

@@ -13,9 +13,9 @@ pub fn read(root: &Path, file: Option<&Path>) -> Result<Config, ReadError> {
 }
 
 /// Reads the config like `read`, and also refuses settings it does not know,
-/// configs that could not be read from the base branch, and folders in which a
-/// command would not find its namespace. `is_repository`
-/// says whether a folder is the root of a repository.
+/// configs that could not be read from the base branch, and folders that are not
+/// called by their real name. `is_repository` says whether a folder is the root
+/// of a repository.
 pub fn validate(
     root: &Path,
     file: Option<&Path>,
@@ -105,8 +105,9 @@ fn source(file: &Path) -> Source {
 
 /// Says what is wrong when `path` is not the real name of a folder below `root`.
 /// A folder is also found through a symbolic link, or in another case where the
-/// file system ignores that. But a command that is run in it gets the real name,
-/// and would not find its namespace, or would take that of a folder around it.
+/// file system ignores that. But folders are compared by their names, and under a
+/// second one, nobody would notice that two namespaces have the same folder, or
+/// that it is the root.
 fn wrong_folder(root: &Path, path: &str) -> Option<String> {
     let mut folder = root.to_owned();
     let mut names = Vec::new();

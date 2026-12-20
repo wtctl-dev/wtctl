@@ -22,41 +22,67 @@ SHALL NOT ask for confirmation. It SHALL replace all of them or none.
 - **WHEN** two worktrees are attached and `wtctl rotate` is run in one
 - **THEN** the values of the other are the same as before
 
-### Requirement: Rotating one value
-`wtctl rotate <name>` SHALL do this for one value and SHALL NOT touch another.
-The name SHALL be that of a variable in the namespace of the current folder, or
-SHALL have the name of the namespace and a dot before it.
+### Requirement: Rotating a part
+`wtctl rotate --namespace <name>` SHALL do this for the values of one namespace,
+and `wtctl rotate <variable> --namespace <name>` for one value. Neither SHALL
+touch another value. The current folder SHALL NOT change what is rotated.
 
 #### Scenario: One port
 - **WHEN** a program listens on the port of `web.PORT`, and
-  `wtctl rotate web.PORT` is run in any folder of the worktree
+  `wtctl rotate PORT --namespace web` is run in any folder of the worktree
 - **THEN** `web.PORT` has another port than before
 - **AND** every other value is the same as before
 
-#### Scenario: The namespace of the folder
-- **WHEN** a program listens on the port of `api.PORT`, and `wtctl rotate PORT`
-  is run in the folder of `api`
-- **THEN** `api.PORT` has another port than before
+#### Scenario: One namespace
+- **WHEN** a program listens on each port of `api` and `web`, and
+  `wtctl rotate --namespace web` is run in the folder of `api`
+- **THEN** every port of `web` is another one than before
+- **AND** every port of `api` is the same as before
 
 #### Scenario: One that is left behind
 - **WHEN** an environment has a value for `web.OLD_PORT`, the config no longer
-  has that variable, and `wtctl rotate web.OLD_PORT` is run
+  has that variable, and `wtctl rotate OLD_PORT --namespace web` is run
 - **THEN** that value is removed, and every other one is the same as before
 
+### Requirement: A variable without a namespace
+`wtctl rotate <variable>` without `--namespace` SHALL fail with the error code
+`usage` and SHALL NOT change a value, also in the folder of a namespace. The
+message SHALL name the flag.
+
+#### Scenario: In the folder of a namespace
+- **WHEN** `wtctl rotate PORT` is run in the folder of `api`
+- **THEN** the command fails with the error code `usage`
+- **AND** every value is the same as before
+
+### Requirement: An unknown namespace in rotate
+When `--namespace` names a namespace that the config does not have and the
+environment has no value for, `rotate` SHALL fail with the error code
+`namespace_not_found`, and the message SHALL list the namespaces of the config.
+
+#### Scenario: A misspelt namespace
+- **WHEN** `wtctl rotate --namespace wbe` is run and there is no such namespace
+- **THEN** the command fails with the error code `namespace_not_found`
+
+#### Scenario: A namespace that was taken out
+- **WHEN** an environment has a value for `web.PORT`, the config no longer has
+  the namespace `web`, and `wtctl rotate --namespace web` is run
+- **THEN** that value is removed
+
 ### Requirement: A name without a generated value
-When the config has no generator for the name and the environment has no value
+When the config has no generator for the variable and the environment has no value
 for it, `rotate` SHALL fail with the error code `not_generated`. The message
 SHALL say whether the variable has a fixed value or does not exist, and SHALL
-list the names that can be rotated, if there are any.
+list the variables of that namespace that can be rotated, if there are any.
 
 #### Scenario: A variable with a text
-- **WHEN** `LOG_LEVEL` of `web` is `debug`, `web.PORT` has a generator, and
-  `wtctl rotate web.LOG_LEVEL` is run
+- **WHEN** `LOG_LEVEL` of `web` is `debug`, `PORT` of `web` has a generator, and
+  `wtctl rotate LOG_LEVEL --namespace web` is run
 - **THEN** the command fails with the error code `not_generated`
-- **AND** the message says that the value is fixed, and names `web.PORT`
+- **AND** the message says that the value is fixed, and names `PORT`
 
 #### Scenario: A misspelt name
-- **WHEN** `wtctl rotate web.PROT` is run and there is no such variable
+- **WHEN** `wtctl rotate PROT --namespace web` is run and there is no such
+  variable
 - **THEN** the command fails with the error code `not_generated`
 
 ### Requirement: A rotated port
@@ -65,12 +91,12 @@ The new port MAY be the same as the old one, unless a program is using it.
 
 #### Scenario: Another program took the port
 - **WHEN** a program listens on the port of `web.PORT` and
-  `wtctl rotate web.PORT` is run
+  `wtctl rotate PORT --namespace web` is run
 - **THEN** `web.PORT` has another port than before
 
 #### Scenario: The last free port
 - **WHEN** every other port is taken, no program uses the port of `web.PORT`, and
-  `wtctl rotate web.PORT` is run
+  `wtctl rotate PORT --namespace web` is run
 - **THEN** the command succeeds and `web.PORT` has the same port as before
 
 #### Scenario: No port is free

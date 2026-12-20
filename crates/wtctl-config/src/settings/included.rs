@@ -60,6 +60,7 @@ mod tests {
             ("", None, "", "no `namespace`"),
             ("namespace: [web]", Some(1), "namespace", "single text"),
             ("namespace: app", Some(1), "namespace", "wtctl.yaml already"),
+            ("namespace: root", Some(1), "namespace", "folder is `.`"),
             ("namespace: vault", Some(1), "namespace", "folder can stay"),
             (
                 "namespace: web\nproject: w8n3r6ty",

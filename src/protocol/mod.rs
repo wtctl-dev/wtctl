@@ -14,7 +14,7 @@ use std::ops::Not;
 
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite};
-use wtctl_model::{GeneratedValue, WantedValue};
+use wtctl_model::{GeneratedValue, Rotation, Scope, WantedValue};
 
 pub(crate) use line::Error;
 
@@ -49,6 +49,14 @@ pub(crate) enum Request {
     MakeValues {
         environment: String,
         wanted: Vec<WantedValue>,
+    },
+    /// Replaces the values in the scope that are wanted, and removes the others in
+    /// it. The answer says which those were, if the server knows the environment. Sent again, it replaces them
+    /// again, and no longer names those that it has removed.
+    RotateValues {
+        environment: String,
+        wanted: Vec<WantedValue>,
+        scope: Scope,
     },
     /// The answer holds every value that the environment has.
     ListValues {
@@ -102,6 +110,9 @@ pub(crate) enum Answer {
         /// The values that a request about them asked for.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         values: Vec<GeneratedValue>,
+        /// Only the answer to `Request::RotateValues` holds it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rotation: Option<Rotation>,
     },
     Error {
         kind: ErrorKind,

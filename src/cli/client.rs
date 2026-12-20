@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use tokio::io::AsyncReadExt;
 use tokio::time::{sleep, timeout};
-use wtctl_model::{GeneratedValue, WantedValue};
+use wtctl_model::{GeneratedValue, Rotation, Scope, WantedValue};
 use wtctl_platform::{ConnectError, Directories, Stream};
 
 use super::error::Error;
@@ -29,6 +29,8 @@ pub(super) struct Answered {
     environments: Vec<String>,
     /// The values it was asked for.
     values: Vec<GeneratedValue>,
+    /// The values it has replaced and removed, if it was asked to.
+    rotation: Option<Rotation>,
     stream: Stream,
 }
 
@@ -60,12 +62,14 @@ pub(super) async fn send(socket: &Path, request: Request) -> Result<Answered, Er
             database,
             environments,
             values,
+            rotation,
         } => Ok(Answered {
             version: reply.version,
             stopping,
             database,
             environments,
             values,
+            rotation,
             stream,
         }),
         Answer::Error {
@@ -111,6 +115,23 @@ pub(super) async fn make_values(
     };
     let answered = send(&socket, request).await?;
     Ok((!answered.environments.is_empty()).then_some(answered.values))
+}
+
+/// Asks to replace the values in the scope that are wanted, and to remove the
+/// others in it. There is nothing when the server does not know the
+/// environment.
+pub(super) async fn rotate_values(
+    environment: String,
+    wanted: Vec<WantedValue>,
+    scope: Scope,
+) -> Result<Option<Rotation>, Error> {
+    let socket = Directories::from_env()?.socket();
+    let request = Request::RotateValues {
+        environment,
+        wanted,
+        scope,
+    };
+    Ok(send(&socket, request).await?.rotation)
 }
 
 /// Asks for every value that the environment has.

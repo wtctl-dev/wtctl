@@ -43,7 +43,7 @@ impl Sandbox {
 }
 
 #[test]
-fn the_folder_chooses_the_namespace() {
+fn every_folder_gives_the_root_namespace() {
     let sandbox = Sandbox::new();
     let _server = sandbox.serve(&[]);
     let project = sandbox.attached(TWO_APPS);
@@ -66,8 +66,7 @@ PORT=3000
     for (folder, args, expected) in [
         ("", ["env"].as_slice(), &app),
         ("apps/web-admin", &["env"], &app),
-        ("apps/web", &["env"], &web),
-        ("apps/web/src", &["env"], &web),
+        ("apps/web/src", &["env"], &app),
         ("", &["env", "--namespace", "web"], &web),
         ("apps/web", &["env", "--namespace", "app"], &app),
     ] {
@@ -79,7 +78,7 @@ PORT=3000
     }
 
     sandbox
-        .wtctl_in(&project.join("apps/web"), &["env", "--json"])
+        .wtctl_in(&project, &["env", "--namespace", "web", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
 {"schema_version":1,"data":{"environment":"[..]","namespace":"web","variables":[{"name":"LOG_LEVEL","value":"info"},{"name":"PORT","value":"3000"}],"warnings":[]}}
@@ -133,14 +132,18 @@ fn there_is_no_such_namespace() {
         "project: w8n3r6ty\nnamespaces:\n  web: {path: apps/web}\n  api: {path: apps/api}\n",
     );
 
-    sandbox
-        .wtctl_in(&project, &["env"])
-        .code(1)
-        .stdout_eq(str![""])
-        .stderr_eq(str![[r#"
-error[namespace_not_found]: this folder is in no namespace; choose one with `--namespace <name>`; [DIR]/app/wtctl.yaml has: api, web
+    let web = project.join("apps/web");
+    fs::create_dir_all(&web).unwrap();
+    for folder in [&project, &web] {
+        sandbox
+            .wtctl_in(folder, &["env"])
+            .code(1)
+            .stdout_eq(str![""])
+            .stderr_eq(str![[r#"
+error[namespace_not_found]: the project has no root namespace, the one whose folder is `.`; choose one with `--namespace <name>`; [DIR]/app/wtctl.yaml has: api, web
 
 "#]]);
+    }
     sandbox
         .wtctl_in(&project, &["env", "--namespace", "wbe"])
         .code(1)
@@ -149,71 +152,6 @@ error[namespace_not_found]: this folder is in no namespace; choose one with `--n
 error[namespace_not_found]: there is no namespace `wbe`; [DIR]/app/wtctl.yaml has: api, web
 
 "#]]);
-}
-
-/// Somebody added an app, and forgot to add it to the root config.
-#[test]
-fn a_config_that_is_not_included_is_not_passed_over() {
-    let sandbox = Sandbox::new();
-    let _server = sandbox.serve(&[]);
-    let project = sandbox.repository("app", "main");
-    for (folder, config) in [
-        ("", "project: w8n3r6ty\ninclude: [web]\nnamespace: app\n"),
-        ("web", "namespace: web\nvariables: {PORT: 3000}\n"),
-        ("web/src", ""),
-        ("api", "namespace: api\n"),
-        ("api/src", ""),
-    ] {
-        fs::create_dir_all(project.join(folder)).unwrap();
-        if !config.is_empty() {
-            fs::write(project.join(folder).join("wtctl.yaml"), config).unwrap();
-        }
-    }
-    sandbox.wtctl_in(&project, &["attach"]).code(0);
-
-    sandbox
-        .wtctl_in(&project.join("web/src"), &["env"])
-        .code(0)
-        .stdout_eq(str![[r#"
-PORT=3000
-
-"#]]);
-    for folder in ["api", "api/src"] {
-        sandbox
-            .wtctl_in(&project.join(folder), &["env"])
-            .code(1)
-            .stdout_eq(str![""])
-            .stderr_eq(str![[r#"
-error[namespace_not_found]: [DIR]/app/api/wtctl.yaml is not part of the project; add its folder to `include` in [DIR]/app/wtctl.yaml, or choose a namespace with `--namespace <name>`
-
-"#]]);
-    }
-    sandbox
-        .wtctl_in(&project.join("api"), &["env", "--namespace", "web"])
-        .code(0)
-        .stdout_eq(str![[r#"
-PORT=3000
-
-"#]]);
-}
-
-/// In a project with one config, another one below it means nothing.
-#[test]
-fn a_second_config_in_the_folder_of_a_namespace_is_not_passed_over() {
-    let sandbox = Sandbox::new();
-    let _server = sandbox.serve(&[]);
-    let project = sandbox.attached(TWO_APPS);
-    fs::create_dir_all(project.join("apps/web/src")).unwrap();
-    fs::write(project.join("apps/web/wtctl.yaml"), "namespace: web\n").unwrap();
-
-    sandbox
-        .wtctl_in(&project.join("apps/web/src"), &["env"])
-        .code(1)
-        .stderr_eq(str![[r#"
-error[namespace_not_found]: [DIR]/app/apps/web/wtctl.yaml is not part of the project; delete it and put its settings into `namespaces` in [DIR]/app/wtctl.yaml, which does not use `include`, or choose a namespace with `--namespace <name>`
-
-"#]]);
-    sandbox.wtctl_in(&project, &["env"]).code(0);
 }
 
 #[test]

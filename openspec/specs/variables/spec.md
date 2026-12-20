@@ -8,44 +8,39 @@ How variables are declared belongs to the project config.
 
 ## Requirements
 
-### Requirement: The namespace of a folder
-A command that works on a namespace SHALL take the one whose folder contains
-the current folder. When there are several, it SHALL take the one whose folder
-is the deepest.
+### Requirement: The root namespace
+The root namespace SHALL be the one whose folder is `.`, whatever its name is. A
+command that works on a namespace SHALL take the root namespace. The current
+folder SHALL NOT change which one it takes.
 
-#### Scenario: A folder inside an app
-- **WHEN** `app` has the folder `.` and `web` has `apps/web`, and `wtctl env`
-  is run in `apps/web/src`
-- **THEN** it prints the variables of `web`
+#### Scenario: In the folder of another namespace
+- **WHEN** `root` has the folder `.` and `web` has `apps/web`, and `wtctl env` is
+  run in `apps/web/src`
+- **THEN** it prints the variables of `root`
 
-#### Scenario: Any other folder
-- **WHEN** `app` has the folder `.` and `web` has `apps/web`, and `wtctl env`
-  is run in `docs`
-- **THEN** it prints the variables of `app`
-
-#### Scenario: A folder whose name starts the same
-- **WHEN** `app` has the folder `.` and `web` has `apps/web`, and `wtctl env`
-  is run in `apps/web-admin`
-- **THEN** it prints the variables of `app`
+#### Scenario: Another name
+- **WHEN** the namespace with the folder `.` is called `shop`, and `wtctl env` is
+  run
+- **THEN** it prints the variables of `shop`
 
 ### Requirement: Naming a namespace
-Such a command SHALL accept `--namespace <name>`, which takes the place of the
-current folder.
+Such a command SHALL accept `--namespace <name>`, and SHALL then take that
+namespace in place of the root one.
 
 #### Scenario: The flag is given
 - **WHEN** `wtctl env --namespace web` is run at the root of the worktree
 - **THEN** it prints the variables of `web`
 
 ### Requirement: No such namespace
-When the current folder is in no namespace, and when `--namespace` names one
-that the config does not have, the command SHALL fail with the error code
-`namespace_not_found`. The message SHALL list the namespaces.
+When `--namespace` is not given and the config has no root namespace, and when it
+names one that the config does not have, the command SHALL fail with the error
+code `namespace_not_found`. The message SHALL list the namespaces.
 
 #### Scenario: Nothing is declared for the root
 - **WHEN** the only namespace is `web` with the folder `apps/web`, and
-  `wtctl env` is run at the root of the worktree
+  `wtctl env` is run in any folder of the worktree
 - **THEN** the command fails with the error code `namespace_not_found`
-- **AND** the message names `web`
+- **AND** the message names `web` and `--namespace`
 
 #### Scenario: A name that does not exist
 - **WHEN** `wtctl env --namespace wbe` is run
@@ -90,49 +85,31 @@ name, with the value quoted for a POSIX shell when it needs to be. zsh SHALL
 read the same value.
 
 #### Scenario: JSON
-- **WHEN** `web` declares `PORT: 3000` and `wtctl env --json` is run in its
-  folder
+- **WHEN** `web` declares `PORT: 3000` and `wtctl env --namespace web --json` is
+  run
 - **THEN** `data.namespace` is `web`
 - **AND** `data.variables` is `[{"name":"PORT","value":"3000"}]`
 
 #### Scenario: A value with a space
-- **WHEN** a namespace declares `GREETING: it's me` and `wtctl env` is run
+- **WHEN** a namespace declares `GREETING: it's me` and `wtctl env` prints its
+  variables
 - **THEN** a POSIX shell that evaluates the output has `GREETING` set to
   `it's me`
 
-### Requirement: A config that is not included
-When the current folder, or one between it and the folder of the namespace it
-would belong to, holds a config that is not part of the project's config, the
-command SHALL fail with the error code `namespace_not_found`. The message SHALL
-name that file and `include`. When the root config uses `namespaces`, it SHALL
-NOT advise to add the folder to `include`, because the two do not go together.
-With `--namespace`, this SHALL NOT be checked.
-
-#### Scenario: A new app was not added to the list
-- **WHEN** the root config has the namespace `app` with the folder `.`,
-  `apps/api/wtctl.yaml` is not included, and `wtctl env` is run in `apps/api`
-- **THEN** the command fails with the error code `namespace_not_found`
-- **AND** the message names `apps/api/wtctl.yaml` and `include`
-
-#### Scenario: A second config in the other form
-- **WHEN** the root config declares `web` under `namespaces` with the folder
-  `apps/web`, `apps/web/wtctl.yaml` exists, and `wtctl env` is run in
-  `apps/web`
-- **THEN** the command fails with the error code `namespace_not_found`
-- **AND** the message says to put the settings into `namespaces`
-
-#### Scenario: The namespace is named
-- **WHEN** `wtctl env --namespace app` is run in the same folder
-- **THEN** it prints the variables of `app`
-
 ### Requirement: An app that the base branch does not have
-When a command fails because the current folder holds a config that is not
-included, and the config in force comes from a branch, the message SHALL name
-that branch and `wtctl attach --config`.
+When a command fails because the config in force does not have the namespace that
+`--namespace` names, or has no root namespace, and that config comes from a
+branch, the message SHALL name that branch and `wtctl attach --config`.
 
 #### Scenario: An app added on a feature branch
-- **WHEN** a branch adds `apps/api` with a config and includes it, the base
-  branch does not have it, and `wtctl env` is run in `apps/api`
+- **WHEN** a branch adds the namespace `api`, the base branch does not have it,
+  and `wtctl env --namespace api` is run in a worktree of that branch
+- **THEN** the command fails with the error code `namespace_not_found`
+- **AND** the message names the base branch and `wtctl attach --config`
+
+#### Scenario: A root namespace added on a feature branch
+- **WHEN** a branch adds a namespace with the folder `.`, the base branch has
+  none, and `wtctl env` is run in a worktree of that branch
 - **THEN** the command fails with the error code `namespace_not_found`
 - **AND** the message names the base branch and `wtctl attach --config`
 
@@ -315,13 +292,13 @@ they do not use.
 
 #### Scenario: A key is missing
 - **WHEN** `STRIPE_KEY` of `web` holds `${shell.MY_STRIPE_KEY}`, the shell has no
-  such variable, and `wtctl exec npm test` is run in the folder of `web`
+  such variable, and `wtctl exec --namespace web npm test` is run
 - **THEN** `npm test` is run
 - **AND** a line on standard error names `web.STRIPE_KEY` and `MY_STRIPE_KEY`
 
 #### Scenario: Another app
-- **WHEN** only `api` refers to a variable that is missing, and `wtctl exec` is
-  run in `web`
+- **WHEN** only `api` refers to a variable that is missing, and
+  `wtctl exec --namespace web npm test` is run
 - **THEN** there is no warning
 
 ### Requirement: Warnings in the JSON of env

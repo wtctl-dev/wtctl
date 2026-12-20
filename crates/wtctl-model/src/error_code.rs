@@ -34,7 +34,7 @@ pub enum ErrorCode {
     ConfigNotFound,
     /// There is a config, but wtctl cannot use it.
     ConfigInvalid,
-    /// The config has no namespace of that name, or none for the current folder.
+    /// The config has no namespace of that name, or none for the root.
     NamespaceNotFound,
     /// The command needs an environment, and the worktree has none.
     NotAttached,
@@ -46,6 +46,8 @@ pub enum ErrorCode {
     DatabaseFailed,
     /// Every port that wtctl can give is taken or in use.
     NoFreePort,
+    /// The variable has no generated value that could be replaced.
+    NotGenerated,
     /// With its references replaced, a variable is longer than a program can get.
     VariableTooLong,
     /// The program that the command was given cannot be started.
@@ -79,6 +81,7 @@ impl ErrorCode {
             Self::EnvironmentFileFailed => "environment_file_failed",
             Self::DatabaseFailed => "database_failed",
             Self::NoFreePort => "no_free_port",
+            Self::NotGenerated => "not_generated",
             Self::VariableTooLong => "variable_too_long",
             Self::ExecFailed => "exec_failed",
         }
@@ -112,6 +115,7 @@ impl ErrorCode {
             | Self::EnvironmentFileFailed
             | Self::DatabaseFailed
             | Self::NoFreePort
+            | Self::NotGenerated
             | Self::VariableTooLong
             | Self::ExecFailed => 1,
         }

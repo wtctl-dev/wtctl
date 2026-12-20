@@ -1,10 +1,8 @@
 use std::fmt;
-use std::path::Path;
 
 use serde::Serialize;
-use wtctl_config::Config;
 
-use super::config::{self, InForce};
+use super::config;
 use super::error::Error;
 use super::folder::{self, Claim};
 use super::{client, git};
@@ -76,17 +74,10 @@ pub(super) async fn env(namespace: Option<String>) -> Result<Env, Error> {
     let Some(generated) = client::make_values(environment.clone(), wanted).await? else {
         return Err(Error::NotAttached { worktree: root });
     };
-    let found = if let Some(name) = &namespace {
-        config.namespaces.get_key_value(name)
-    } else {
-        let folder = git::folder().await?;
-        if let Some(file) = config.not_included(&root, &folder) {
-            return Err(not_included(&file, &in_force));
-        }
-        config.namespace_of(&folder)
-    };
-    let Some((name, _)) = found else {
-        return Err(not_found(namespace.as_deref(), &in_force));
+    let name = match &namespace {
+        None => in_force.root_namespace()?,
+        Some(name) if config.namespaces.contains_key(name) => name,
+        Some(name) => return Err(in_force.no_such_namespace(name)),
     };
     let shell = |name: &str| std::env::var_os(name);
     let resolved = orchestrator::variables(config, name, &environment, generated, shell);
@@ -96,7 +87,7 @@ pub(super) async fn env(namespace: Option<String>) -> Result<Env, Error> {
     })?;
     let mut env = Env {
         environment,
-        namespace: name.clone(),
+        namespace: name.to_owned(),
         variables: Vec::new(),
         not_set: Vec::new(),
     };
@@ -110,52 +101,6 @@ pub(super) async fn env(namespace: Option<String>) -> Result<Env, Error> {
         }
     }
     Ok(env)
-}
-
-fn not_included(file: &Path, in_force: &InForce) -> Error {
-    let root = &in_force.config.file;
-    // The two forms do not go together, so the advice has to keep to the one
-    // that the project has.
-    let advice = if in_force.config.has_include() {
-        format!("add its folder to `include` in {root}")
-    } else {
-        format!(
-            "delete it and put its settings into `namespaces` in {root}, which does not use \
-             `include`"
-        )
-    };
-    Error::NamespaceNotFound(format!(
-        "{} is not part of the project; {advice}{}, or choose a namespace with \
-         `--namespace <name>`",
-        file.display(),
-        other_config(in_force)
-    ))
-}
-
-fn not_found(name: Option<&str>, in_force: &InForce) -> Error {
-    let Config {
-        file, namespaces, ..
-    } = &in_force.config;
-    let names: Vec<_> = namespaces.keys().map(String::as_str).collect();
-    let names = names.join(", ");
-    Error::NamespaceNotFound(match name {
-        Some(name) => format!("there is no namespace `{name}`; {file} has: {names}"),
-        None => format!(
-            "this folder is in no namespace; choose one with `--namespace <name>`{}; \
-             {file} has: {names}",
-            other_config(in_force)
-        ),
-    })
-}
-
-/// What to do about an app that only the branch of this worktree has.
-fn other_config(in_force: &InForce) -> String {
-    in_force.branch.as_ref().map_or_default(|branch| {
-        format!(
-            ", or, until that is on the base branch `{branch}`, use the config of this worktree \
-             with `wtctl attach --config <file>`"
-        )
-    })
 }
 
 impl fmt::Display for NotSet {

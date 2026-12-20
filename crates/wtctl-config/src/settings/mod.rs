@@ -16,8 +16,10 @@ use std::collections::{BTreeMap, HashMap};
 use wtctl_model::Id;
 
 use crate::Problem;
+use crate::name::misuses_root;
 use folder::Folder;
 use included::Included;
+use namespaces::ONLY_FOR_ROOT;
 use root::Root;
 use section::parse;
 
@@ -99,7 +101,9 @@ impl Project {
                 None => report.missing("it has no `namespace`, the name of the app"),
                 Some((_, None)) => {}
                 Some((line, Some(name))) => {
-                    if let Some(other) = self.declared.get(&name) {
+                    if misuses_root(&name, &folder.path) {
+                        report.broken_at("namespace", line, ONLY_FOR_ROOT);
+                    } else if let Some(other) = self.declared.get(&name) {
                         let message = format!("`{name}` is declared in {other} already");
                         report.broken_at("namespace", line, &message);
                     } else {
@@ -127,10 +131,10 @@ mod tests {
     #[test]
     fn both_forms_give_the_same_namespaces() {
         let one_file = config(
-            "  app: {path: ., variables: {A: 1}}\n  \
+            "  root: {path: ., variables: {A: 1}}\n  \
              web: {path: apps/web, variables: {A: 2, B: {generate: port, range: web}}}\n",
         );
-        let root = "project: w8n3r6ty\ninclude: [./apps/web/]\nnamespace: app\nvariables: {A: 1}";
+        let root = "project: w8n3r6ty\ninclude: [./apps/web/]\nnamespace: root\nvariables: {A: 1}";
         let web = "namespace: web\nvariables: {A: 2, B: {range: web, generate: port}}";
         let split = worktree(&[(NAME, root), ("apps/web/wtctl.yaml", web)]);
 

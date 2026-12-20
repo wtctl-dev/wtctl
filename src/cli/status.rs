@@ -90,6 +90,7 @@ fn ports(values: Vec<GeneratedValue>) -> Result<Vec<Port>, Error> {
                     number,
                 });
             }
+            Generator::Text { .. } => {}
         }
     }
     Ok(ports)

@@ -7,16 +7,20 @@ use crate::VariableName;
 #[serde(tag = "kind", content = "options", rename_all = "snake_case")]
 pub enum Generator {
     Port { range: PortRange },
+    Text { length: TextLength },
 }
 
 impl Generator {
     /// The name of the kind that makes a port.
     pub const PORT: &str = "port";
+    /// The name of the kind that makes a random text.
+    pub const TEXT: &str = "text";
 
     #[must_use]
     pub const fn kind(self) -> &'static str {
         match self {
             Self::Port { .. } => Self::PORT,
+            Self::Text { .. } => Self::TEXT,
         }
     }
 }
@@ -34,6 +38,37 @@ pub enum PortRange {
 impl PortRange {
     /// The ranges that a config can name.
     pub const NAMED: [(&str, Self); 2] = [("web", Self::Web), ("database", Self::Database)];
+}
+
+/// How many characters a random text has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextLength(u16);
+
+impl TextLength {
+    pub const LONGEST: Self = Self(1024);
+
+    /// Returns nothing when `text` is not a whole number from 1 to the longest.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        // Rust would accept a plus sign too.
+        let is_number = text.bytes().all(|b| b.is_ascii_digit());
+        let length = text.parse().ok().filter(|_| is_number)?;
+        (1..=Self::LONGEST.0)
+            .contains(&length)
+            .then_some(Self(length))
+    }
+
+    #[must_use]
+    pub fn characters(self) -> usize {
+        self.0.into()
+    }
+}
+
+impl Default for TextLength {
+    /// Enough for a key: each character is worth a little more than 5 bits.
+    fn default() -> Self {
+        Self(32)
+    }
 }
 
 /// A value that the config asks for.

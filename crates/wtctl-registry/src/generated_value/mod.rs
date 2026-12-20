@@ -184,7 +184,7 @@ fn generated((variable, stored): (VariableName, Stored)) -> GeneratedValue {
 mod tests {
     use std::net::TcpListener;
 
-    use wtctl_model::PortRange;
+    use wtctl_model::{PortRange, TextLength};
 
     use super::handler::take_ports;
     use super::*;
@@ -305,6 +305,39 @@ mod tests {
         // The old one is nobody's any more.
         let recorded = sandbox.ports(&id).await;
         assert_eq!(recorded, [after[0], after[1]].map(|port| port.to_string()));
+    }
+
+    #[tokio::test]
+    async fn another_kind_or_length_gives_another_value() {
+        let sandbox = Sandbox::new().await;
+        let [id, other] = [
+            sandbox.environment("1").await,
+            sandbox.environment("2").await,
+        ];
+        let port = sandbox.make(&id, &[PortRange::Common]).await.unwrap();
+        take_ports(&sandbox.registry, 26000..30000).await;
+        let text = async |length: &str| {
+            let wanted = WantedValue {
+                variable: variable(0),
+                generator: Generator::Text {
+                    length: TextLength::parse(length).unwrap(),
+                },
+            };
+            let made = sandbox.registry.make_values(id.clone(), vec![wanted]);
+            let [made] = made.await.unwrap().unwrap().try_into().unwrap();
+            made.value
+        };
+
+        let first = text("32").await;
+        assert_eq!(first.len(), 32);
+        // Every other one is taken.
+        let freed = sandbox.make(&other, &[PortRange::Common]).await.unwrap();
+        assert_eq!(freed, port);
+
+        assert_eq!(text("32").await, first);
+        let longer = text("64").await;
+        assert_eq!(longer.len(), 64);
+        assert!(!longer.starts_with(&first));
     }
 
     #[tokio::test]

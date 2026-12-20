@@ -111,6 +111,24 @@ fn every_app_in_every_worktree_has_a_port_of_its_own() {
 }
 
 #[test]
+fn every_worktree_has_a_text_of_its_own() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let [project, linked] = sandbox.two_worktrees(&config("KEY: {generate: text}"));
+
+    let texts = || [&project, &linked].map(|it| sandbox.variable(it, "KEY").unwrap());
+    let before = texts();
+    assert_ne!(before[0], before[1]);
+    assert_eq!(before.each_ref().map(String::len), [32, 32]);
+
+    // This is the length it has anyway.
+    write(&project, &config("KEY: {generate: text, length: 32}"));
+    assert_eq!(texts(), before);
+    // It is not a port.
+    assert_eq!(sandbox.data(&project, &["status"])["ports"], json!([]));
+}
+
+#[test]
 fn a_port_follows_the_config() {
     let sandbox = Sandbox::new();
     let _server = sandbox.serve(&[]);

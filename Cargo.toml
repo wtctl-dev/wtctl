@@ -12,12 +12,14 @@ categories = ["command-line-utilities", "development-tools"]
 
 [dependencies]
 clap.workspace = true
+getrandom.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "time"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
+wtctl-config.workspace = true
 wtctl-exec.workspace = true
 wtctl-model.workspace = true
 wtctl-platform.workspace = true
@@ -52,10 +54,15 @@ repository = "https://github.com/wtctl-dev/wtctl"
 # Without its `color` feature, clap renders plain text only.
 clap = { version = "4.6", default-features = false, features = ["derive", "error-context", "help", "std", "suggestions", "usage"] }
 close_fds = "0.3"
+getrandom = { version = "0.4", features = ["std"] }
 # `bundled` compiles SQLite into the binary, which takes a C compiler.
-rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
+# Its version is the one that `rusqlite_migration` needs: there can be only one.
+rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
+rusqlite_migration = { version = "2.9", default-features = false }
 rustix = { version = "1.1", default-features = false, features = ["process", "std"] }
 serde = { version = "1.0", features = ["derive"] }
+# Reading only.
+serde-saphyr = { version = "3.1", default-features = false, features = ["deserialize"] }
 serde_json = "1.0"
 snapbox = { version = "1.2", default-features = false, features = ["cmd", "diff"] }
 tempfile = "3.27"
@@ -65,6 +72,7 @@ thiserror = "2.0"
 tokio = { version = "1.54", default-features = false, features = ["macros", "rt-multi-thread"] }
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
+wtctl-config = { path = "crates/wtctl-config" }
 wtctl-exec = { path = "crates/wtctl-exec" }
 wtctl-model = { path = "crates/wtctl-model" }
 wtctl-platform = { path = "crates/wtctl-platform" }

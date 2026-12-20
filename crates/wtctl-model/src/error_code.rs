@@ -24,6 +24,22 @@ pub enum ErrorCode {
     AutoStartFailed,
     /// A newer wtctl has changed the database, and this one cannot read it.
     DatabaseTooNew,
+    /// The current folder is in no git worktree.
+    NotInWorktree,
+    /// Git is missing, or failed in a way the command does not expect.
+    GitFailed,
+    BaseBranchNotFound,
+    ConfigExists,
+    ConfigWriteFailed,
+    ConfigNotFound,
+    /// There is a config, but wtctl cannot use it.
+    ConfigInvalid,
+    /// The worktree is a copy of one that has an environment.
+    WorktreeCopied,
+    /// What wtctl keeps in the worktree cannot be read, written or removed.
+    EnvironmentFileFailed,
+    /// The server is running, but cannot use its database.
+    DatabaseFailed,
 }
 
 impl ErrorCode {
@@ -40,6 +56,16 @@ impl ErrorCode {
             Self::AutoStartUnavailable => "auto_start_unavailable",
             Self::AutoStartFailed => "auto_start_failed",
             Self::DatabaseTooNew => "database_too_new",
+            Self::NotInWorktree => "not_in_worktree",
+            Self::GitFailed => "git_failed",
+            Self::BaseBranchNotFound => "base_branch_not_found",
+            Self::ConfigExists => "config_exists",
+            Self::ConfigWriteFailed => "config_write_failed",
+            Self::ConfigNotFound => "config_not_found",
+            Self::ConfigInvalid => "config_invalid",
+            Self::WorktreeCopied => "worktree_copied",
+            Self::EnvironmentFileFailed => "environment_file_failed",
+            Self::DatabaseFailed => "database_failed",
         }
     }
 
@@ -57,7 +83,17 @@ impl ErrorCode {
             | Self::VersionMismatch
             | Self::AutoStartUnavailable
             | Self::AutoStartFailed
-            | Self::DatabaseTooNew => 1,
+            | Self::DatabaseTooNew
+            | Self::NotInWorktree
+            | Self::GitFailed
+            | Self::BaseBranchNotFound
+            | Self::ConfigExists
+            | Self::ConfigWriteFailed
+            | Self::ConfigNotFound
+            | Self::ConfigInvalid
+            | Self::WorktreeCopied
+            | Self::EnvironmentFileFailed
+            | Self::DatabaseFailed => 1,
         }
     }
 }

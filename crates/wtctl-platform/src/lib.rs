@@ -2,7 +2,8 @@
 //! files, the lock that keeps a second server out, the local endpoint that
 //! only its owner can use, the signals that ask a program to stop, what makes a
 //! program independent of whoever started it, and what it takes to have the
-//! server started at login.
+//! server started at login. It also holds the number that tells a file from its
+//! copy, and the form that a path has outside wtctl.
 //!
 //! It knows nothing about what is said over the endpoint, and it does not
 //! print.
@@ -11,16 +12,20 @@ mod auto_start;
 mod detach;
 mod directories;
 mod endpoint;
+mod file_number;
 mod lock;
 mod log_file;
+mod path;
 mod signals;
 
 pub use auto_start::{Content, ContentError, Harmless, Invocation, Registration};
 pub use detach::detach;
 pub use directories::{Directories, NoDirectories, create_private_file};
 pub use endpoint::{Caller, ConnectError, Listener, Stream, connect};
+pub use file_number::file_number;
 pub use lock::{AutoStartLock, ServerLock};
 pub use log_file::open_log;
+pub use path::path_from_bytes;
 pub use signals::StopSignals;
 
 use std::io;

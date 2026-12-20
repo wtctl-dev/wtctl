@@ -5,7 +5,7 @@ use std::io;
 use serde::Serialize;
 use wtctl_platform::{AutoStartLock, Content, Directories, Harmless, Invocation, Registration};
 
-use super::error::Error;
+use super::error::{Error, program_failure};
 
 /// Waits until no other command turns auto-start on or off, or starts a server.
 /// Two at once could each undo what the other has done.
@@ -166,8 +166,7 @@ async fn run_all(invocations: &[Invocation]) -> Result<(), Error> {
     Ok(())
 }
 
-/// Runs a program of the service manager. A failure is told in that program's
-/// own words.
+/// Runs a program of the service manager.
 async fn run(invocation: &Invocation) -> Result<(), String> {
     let program = invocation.program;
     let ended = wtctl_exec::run(program, &invocation.args)
@@ -182,10 +181,5 @@ async fn run(invocation: &Invocation) -> Result<(), String> {
     if ended.status.success() || harmless {
         return Ok(());
     }
-    let words: Vec<_> = ended.error.split_whitespace().collect();
-    Err(if words.is_empty() {
-        format!("`{program}` failed with {}", ended.status)
-    } else {
-        format!("`{program}` said: {}", words.join(" "))
-    })
+    Err(program_failure(program, ended.status, &ended.error))
 }

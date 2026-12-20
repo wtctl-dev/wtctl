@@ -1,53 +1,44 @@
 use rusqlite::Connection;
+use rusqlite_migration::{M, Migrations, SchemaVersion};
 
-use crate::{Reason, in_transaction};
+use crate::Reason;
 
-/// The SQL that takes the layout from each version to the next. The first step
-/// makes version 1 out of an empty file.
+/// The SQL that takes the layout from each version to the next, one file for each
+/// step. The first one makes version 1 out of an empty database.
+///
+/// SQLite keeps the version in the header of the file, as `user_version`. It is 0
+/// in a new database.
 ///
 /// Steps are only ever added. A step that was released is never edited, because
 /// somebody's database has already run it.
-pub(crate) const STEPS: &[&str] = &[
-    // There is nothing to record yet.
-    "",
-];
-
-/// SQLite keeps this number in the header of the file for the application. It
-/// is 0 in a new database.
-const VERSION: &str = "user_version";
+pub(crate) const STEPS: &[M<'_>] = &[M::up(include_str!(
+    "../migrations/0001_create_environment.sql"
+))];
 
 /// Returns the version of the layout, unless `steps` do not reach that far.
-pub(crate) fn check(connection: &Connection, steps: &[&str]) -> Result<u32, Reason> {
-    let found = connection.pragma_query_value(None, VERSION, |row| row.get(0))?;
-    let newest = numbered(steps).map(|(version, _)| version).last();
-    let newest = newest.unwrap_or_default();
-    if found > newest {
-        return Err(Reason::TooNew { found, newest });
+pub(crate) fn check(connection: &Connection, steps: &[M<'_>]) -> Result<usize, Reason> {
+    match Migrations::from_slice(steps).current_version(connection)? {
+        SchemaVersion::Outside(found) => Err(Reason::TooNew {
+            found: found.get(),
+            newest: steps.len(),
+        }),
+        version => Ok(version.into()),
     }
-    Ok(found)
 }
 
 /// Runs the steps that a database of version `found` is missing, and returns
 /// the version it has then.
 pub(crate) fn update(
     connection: &mut Connection,
-    found: u32,
-    steps: &[&str],
-) -> rusqlite::Result<u32> {
-    let mut reached = found;
-    for (version, step) in numbered(steps).filter(|(version, _)| *version > found) {
-        in_transaction(connection, |transaction| {
-            transaction.execute_batch(step)?;
-            transaction.pragma_update(None, VERSION, version)
-        })?;
-        reached = version;
+    found: usize,
+    steps: &[M<'_>],
+) -> Result<usize, Reason> {
+    let migrations = Migrations::from_slice(steps);
+    // One at a time, because `to_latest` would undo all of them when one fails.
+    for version in found + 1..=steps.len() {
+        migrations.to_version(connection, version)?;
     }
-    Ok(reached)
-}
-
-/// Each step with the version it leads to.
-fn numbered<'a>(steps: &'a [&'a str]) -> impl Iterator<Item = (u32, &'a str)> {
-    (1..).zip(steps.iter().copied())
+    Ok(steps.len())
 }
 
 #[cfg(test)]
@@ -57,8 +48,8 @@ mod tests {
     use super::*;
     use crate::open;
 
-    const CREATE: &str = "CREATE TABLE item (name TEXT)";
-    const FILL: &str = "INSERT INTO item VALUES ('first')";
+    const CREATE: M<'_> = M::up("CREATE TABLE item (name TEXT)");
+    const FILL: M<'_> = M::up("INSERT INTO item VALUES ('first')");
     const RENAME: &str = "UPDATE item SET name = name || ', renamed'";
 
     fn names(connection: &Connection) -> String {
@@ -76,7 +67,7 @@ mod tests {
         assert_eq!((layout, names(&connection).as_str()), (2, "first"));
         drop(connection);
 
-        let (connection, layout) = open(&path, &[CREATE, FILL, RENAME]).unwrap();
+        let (connection, layout) = open(&path, &[CREATE, FILL, M::up(RENAME)]).unwrap();
         assert_eq!((layout, names(&connection).as_str()), (3, "first, renamed"));
     }
 
@@ -86,7 +77,7 @@ mod tests {
         let path = dir.path().join("wtctl.db");
         let fails_late = format!("{RENAME}; INSERT INTO nowhere VALUES (1)");
 
-        let failed = open(&path, &[CREATE, FILL, &fails_late]);
+        let failed = open(&path, &[CREATE, FILL, M::up(&fails_late)]);
         assert!(matches!(failed, Err(Reason::Database(_))));
 
         // It opens as version 2, so the steps before the failure were kept.

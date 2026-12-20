@@ -28,9 +28,10 @@ stack.
   or plain git.
 - **One server for everything on the machine.** A background server keeps a
   registry of every project, worktree, environment and port, so ports and names
-  are unique across projects. It also cleans up after deleted worktrees. The
-  CLI does the work you ask for, in your own shell, and starts the server when
-  needed.
+  are unique across projects. You start it once, or have it start at login; the
+  CLI never starts it for you. The CLI does the work you ask for, in your own
+  shell. The environment of a deleted worktree stays listed until you remove it,
+  because the server cannot tell a deleted worktree from one that was moved.
 - **Built-in adapters.** Each kind of resource has an adapter that can create,
   clone, reset and remove it. Postgres comes first.
 - **One project config.** A committed `wtctl.toml` or `wtctl.yaml` declares
@@ -102,7 +103,8 @@ of reusable worktrees.
 ## Building from source
 
 wtctl is written in Rust and needs a recent stable toolchain. It also needs a C
-compiler, such as GCC or Clang, because SQLite is compiled into it.
+compiler, such as GCC or Clang, because SQLite is compiled into it. The tests,
+and every command that works on a worktree, run `git`.
 
 ```sh
 git clone https://github.com/wtctl-dev/wtctl.git

@@ -19,18 +19,36 @@ pub(crate) use line::Error;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "request", rename_all = "snake_case")]
 pub(crate) enum Request {
     Status,
     Stop,
+    /// The answer holds the ID of the new environment. A request that is sent
+    /// again has the same `attempt`, and gets the same answer.
+    CreateEnvironment {
+        project: String,
+        attempt: String,
+    },
+    /// The answer holds the ID if the server knows it.
+    FindEnvironment {
+        environment: String,
+    },
+    /// The answer holds the IDs of all environments of the project.
+    ListEnvironments {
+        project: String,
+    },
+    /// It succeeds too when there is no such environment.
+    RemoveEnvironment {
+        environment: String,
+    },
 }
 
 #[derive(Serialize)]
-struct RequestMessage {
+struct RequestMessage<'a> {
     version: &'static str,
     #[serde(flatten)]
-    request: Request,
+    request: &'a Request,
 }
 
 /// What can be read of a request from any version.
@@ -66,6 +84,9 @@ pub(crate) enum Answer {
         /// Only the answer to `Request::Status` holds it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         database: Option<Database>,
+        /// The IDs that a request about environments asked for.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        environments: Vec<String>,
     },
     Error {
         kind: ErrorKind,
@@ -76,7 +97,7 @@ pub(crate) enum Answer {
 pub(crate) struct Database {
     pub(crate) path: String,
     /// The version of its layout.
-    pub(crate) layout: u32,
+    pub(crate) layout: usize,
 }
 
 /// There is no text here, because the CLI owns all wording.
@@ -84,11 +105,13 @@ pub(crate) struct Database {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ErrorKind {
     VersionMismatch,
+    /// The server could not use its database. The reason is in its log.
+    DatabaseFailed,
 }
 
 pub(crate) async fn write_request(
     stream: &mut (impl AsyncWrite + Unpin),
-    request: Request,
+    request: &Request,
 ) -> Result<(), Error> {
     let message = RequestMessage {
         version: VERSION,
@@ -137,7 +160,7 @@ mod tests {
     #[tokio::test]
     async fn what_every_release_must_understand_never_changes() {
         let mut request = Vec::new();
-        write_request(&mut request, Request::Stop).await.unwrap();
+        write_request(&mut request, &Request::Stop).await.unwrap();
         assert_eq!(
             String::from_utf8(request).unwrap(),
             format!("{{\"version\":\"{VERSION}\",\"request\":\"stop\"}}\n")

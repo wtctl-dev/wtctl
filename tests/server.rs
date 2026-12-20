@@ -7,66 +7,29 @@
     reason = "snapbox writes every snapshot in this form"
 )]
 
+#[expect(dead_code, reason = "each test file uses only a part of it")]
+mod sandbox;
+
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStderr, Stdio};
 use std::thread;
 use std::time::Duration;
 
 use rusqlite::Connection;
 use rustix::process::{Pid, Signal, kill_process};
-use snapbox::assert::DEFAULT_ACTION_ENV;
-use snapbox::cmd::{Command, OutputAssert, cargo_bin};
-use snapbox::{Assert, Redactions, str};
-use tempfile::TempDir;
+use snapbox::cmd::{Command, cargo_bin};
+use snapbox::str;
 
-/// Directories of a test's own, so that it never meets the server of the
-/// person who runs it.
-struct Sandbox {
-    dir: TempDir,
-    runtime: PathBuf,
-}
+use sandbox::Sandbox;
 
+/// What only these tests need.
 impl Sandbox {
-    fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let runtime = dir.path().join("run");
-        Self { dir, runtime }
-    }
-
-    fn bin(&self) -> PathBuf {
-        self.dir.path().join("bin")
-    }
-
-    fn env(&self) -> [(&'static str, PathBuf); 4] {
-        [
-            // Without the system's programs, no test can reach the service
-            // manager of the person who runs it.
-            ("PATH", self.bin()),
-            ("HOME", self.dir.path().join("home")),
-            ("XDG_STATE_HOME", self.dir.path().join("state")),
-            ("XDG_RUNTIME_DIR", self.runtime.clone()),
-        ]
-    }
-
-    fn socket(&self) -> PathBuf {
-        self.runtime.join("wtctl/server.sock")
-    }
-
-    fn log(&self) -> PathBuf {
-        self.dir.path().join("state/wtctl/server.log")
-    }
-
-    fn database(&self) -> PathBuf {
-        self.dir.path().join("state/wtctl/wtctl.db")
-    }
-
     /// The file that says that auto-start is on.
     fn registration(&self) -> PathBuf {
-        self.dir.path().join(if cfg!(target_os = "macos") {
+        self.path.join(if cfg!(target_os = "macos") {
             "home/Library/LaunchAgents/dev.wtctl.server.plist"
         } else {
             "home/.config/systemd/user/wtctl.service"
@@ -82,12 +45,7 @@ impl Sandbox {
             // If this process wrote the file, a test that starts a program at
             // that moment could keep it open, and it could not be run.
             Command::new("sh")
-                .args([
-                    "-c",
-                    "mkdir -p \"$1\" && cat > \"$2\" && chmod +x \"$2\"",
-                    "sh",
-                ])
-                .arg(self.bin())
+                .args(["-c", "cat > \"$1\" && chmod +x \"$1\"", "sh"])
                 .arg(&program)
                 .stdin(script.as_str())
                 .assert()
@@ -102,7 +60,7 @@ impl Sandbox {
 
     /// Registers a server that uses the directories of this sandbox.
     fn register_own(&self) {
-        let (state, runtime) = (self.dir.path().join("state"), &self.runtime);
+        let (state, runtime) = (self.path.join("state"), &self.runtime);
         let (state, runtime) = (state.display(), runtime.display());
         self.register(&if cfg!(target_os = "macos") {
             format!(
@@ -117,71 +75,6 @@ impl Sandbox {
         });
     }
 
-    /// Runs wtctl to its end. `[SOCKET]` in a snapshot stands for the path of
-    /// the socket, `[LOG]` for that of the log file, `[DATABASE]` for that of
-    /// the database, and `[VERSION]` for the package's version.
-    fn wtctl(&self, args: &[&str]) -> OutputAssert {
-        self.wtctl_with(args, &[])
-    }
-
-    fn wtctl_with(&self, args: &[&str], env: &[(&str, &Path)]) -> OutputAssert {
-        let mut redactions = Redactions::new();
-        redactions.insert("[SOCKET]", self.socket()).unwrap();
-        redactions.insert("[LOG]", self.log()).unwrap();
-        redactions.insert("[DATABASE]", self.database()).unwrap();
-        redactions
-            .insert("[VERSION]", env!("CARGO_PKG_VERSION"))
-            .unwrap();
-
-        Command::new(cargo_bin!("wtctl"))
-            .with_assert(
-                Assert::new()
-                    .action_env(DEFAULT_ACTION_ENV)
-                    .redact_with(redactions),
-            )
-            .envs(self.env())
-            .envs(env.iter().copied())
-            .args(args)
-            .assert()
-    }
-
-    /// Runs a server, and returns once it listens.
-    fn serve(&self, args: &[&str]) -> Server {
-        let mut server = self.spawn(args);
-        let mut line = String::new();
-        server.log.read_line(&mut line).unwrap();
-        assert!(line.contains(" listening on "), "{line}");
-        server
-    }
-
-    /// Runs a server, and does not wait for it.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "snapbox cannot run a program in the background"
-    )]
-    fn spawn(&self, args: &[&str]) -> Server {
-        let mut process = std::process::Command::new(cargo_bin!("wtctl"))
-            .arg("server")
-            .args(args)
-            .envs(self.env())
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let log = BufReader::new(process.stderr.take().unwrap());
-        Server { process, log }
-    }
-
-    /// Sends one line to the server, and returns all it answers.
-    fn exchange(&self, line: &str) -> String {
-        let mut stream = UnixStream::connect(self.socket()).unwrap();
-        stream.write_all(line.as_bytes()).unwrap();
-        let mut answer = String::new();
-        stream.read_to_string(&mut answer).unwrap();
-        answer
-    }
-
     /// Takes the place of the server for one connection, and gives `answer` to
     /// whatever is asked.
     fn answer_once(&self, answer: &'static str) -> thread::JoinHandle<()> {
@@ -193,45 +86,6 @@ impl Sandbox {
             stream.read_line(&mut String::new()).unwrap();
             stream.get_mut().write_all(answer.as_bytes()).unwrap();
         })
-    }
-}
-
-impl Drop for Sandbox {
-    /// Stops a server that `wtctl server start` has left running.
-    fn drop(&mut self) {
-        let _ = Command::new(cargo_bin!("wtctl"))
-            .envs(self.env())
-            .args(["server", "stop"])
-            .output();
-    }
-}
-
-/// A server that does not outlive its test.
-struct Server {
-    process: Child,
-    // The server's log has a reader for as long as the server runs.
-    log: BufReader<ChildStderr>,
-}
-
-impl Server {
-    /// Waits for the server to exit with status 0, and returns what it printed.
-    fn exited(self) -> String {
-        self.exited_with(0)
-    }
-
-    fn exited_with(mut self, status: i32) -> String {
-        let mut printed = String::new();
-        let stdout = self.process.stdout.as_mut().unwrap();
-        stdout.read_to_string(&mut printed).unwrap();
-        assert_eq!(self.process.wait().unwrap().code(), Some(status));
-        printed
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.process.kill();
-        let _ = self.process.wait();
     }
 }
 
@@ -346,7 +200,7 @@ error[server_already_running]: a server is already running for this user
 
     // Each of the two directories is enough to find the first server.
     for variable in ["XDG_RUNTIME_DIR", "XDG_STATE_HOME"] {
-        let other = sandbox.dir.path().join("other");
+        let other = sandbox.path.join("other");
         sandbox
             .wtctl_with(&["server", "--json"], &[(variable, &other)])
             .code(1)
@@ -376,7 +230,7 @@ fn only_the_owner_can_reach_the_socket() {
     let _server = sandbox.serve(&[]);
 
     assert_eq!(mode(&directory), 0o700);
-    assert_eq!(mode(&sandbox.dir.path().join("state/wtctl")), 0o700);
+    assert_eq!(mode(&sandbox.path.join("state/wtctl")), 0o700);
     assert_eq!(mode(&sandbox.socket()), 0o600);
     assert_eq!(mode(&sandbox.database()), 0o600);
 }
@@ -455,7 +309,7 @@ fn a_database_of_a_newer_wtctl_is_refused() {
 #[test]
 fn a_server_that_cannot_create_its_directory() {
     let mut sandbox = Sandbox::new();
-    let file = sandbox.dir.path().join("file");
+    let file = sandbox.path.join("file");
     fs::write(&file, "").unwrap();
     sandbox.runtime = file;
 
@@ -589,7 +443,7 @@ fn a_server_that_is_stopping_still_answers() {
 #[test]
 fn no_server_can_run_where_a_socket_path_is_too_long() {
     let mut sandbox = Sandbox::new();
-    sandbox.runtime = sandbox.dir.path().join("x".repeat(120));
+    sandbox.runtime = sandbox.path.join("x".repeat(120));
 
     let output = sandbox.wtctl(&["server", "--json"]).code(1);
     let printed = String::from_utf8(output.get_output().stdout.clone()).unwrap();
@@ -759,7 +613,7 @@ error[version_mismatch]: this is wtctl [VERSION], but the running server is vers
 #[test]
 fn a_detached_server_that_cannot_start() {
     let mut sandbox = Sandbox::new();
-    let file = sandbox.dir.path().join("file");
+    let file = sandbox.path.join("file");
     fs::write(&file, "").unwrap();
     sandbox.runtime = file;
 
@@ -993,7 +847,7 @@ fn a_registration_of_another_program_is_not_started() {
 #[test]
 fn stop_leaves_the_service_of_other_directories_alone() {
     let sandbox = Sandbox::new();
-    let calls = sandbox.dir.path().join("calls");
+    let calls = sandbox.path.join("calls");
     sandbox.service_manager(&format!("echo \"$*\" >> '{}'", calls.display()));
     sandbox.register_own();
     let stops = || {
@@ -1001,7 +855,7 @@ fn stop_leaves_the_service_of_other_directories_alone() {
         calls.contains("stop") || calls.contains("bootout")
     };
 
-    let other = sandbox.dir.path().join("other");
+    let other = sandbox.path.join("other");
     let others = [
         ("XDG_STATE_HOME", other.as_path()),
         ("XDG_RUNTIME_DIR", &other),
@@ -1034,7 +888,7 @@ fn turning_auto_start_off_from_another_shell_keeps_the_server() {
         sandbox.register_own();
         let server = sandbox.serve(&[]);
 
-        let other = sandbox.dir.path().join("other");
+        let other = sandbox.path.join("other");
         let others: Vec<_> = differing
             .iter()
             .map(|name| (*name, other.as_path()))
@@ -1061,10 +915,7 @@ auto-start is off
 #[test]
 fn start_waits_until_auto_start_is_turned_on_or_has_failed() {
     let sandbox = Sandbox::new();
-    let (entered, go) = (
-        sandbox.dir.path().join("entered"),
-        sandbox.dir.path().join("go"),
-    );
+    let (entered, go) = (sandbox.path.join("entered"), sandbox.path.join("go"));
     sandbox.service_manager(&format!(
         r#"case "$*" in *enable*|*bootstrap*)
             : > '{}'; while [ ! -e '{}' ]; do /bin/sleep 0.05; done; exit 1;; esac"#,
@@ -1079,7 +930,7 @@ fn start_waits_until_auto_start_is_turned_on_or_has_failed() {
             pause(20);
         }
         // Auto-start is one for all shells, whatever directories they use.
-        let other = sandbox.dir.path().join("other");
+        let other = sandbox.path.join("other");
         let sandbox = &sandbox;
         let start = scope.spawn(move || {
             let others = [("XDG_STATE_HOME", other.as_path())];

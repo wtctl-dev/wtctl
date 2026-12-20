@@ -5,7 +5,7 @@
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::Path;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
 
 /// What the standard streams of a program lead to.
 #[derive(Debug)]
@@ -69,6 +69,34 @@ pub async fn run(program: &str, args: &[OsString]) -> io::Result<Ended> {
     })
 }
 
+/// Runs a program in `directory`, and waits for it to end. It gets the
+/// environment of this process, in which each of `variables` is set to its
+/// value, or removed when it has none.
+pub async fn run_in(
+    directory: &Path,
+    program: &str,
+    args: &[&str],
+    variables: &[(&str, Option<&str>)],
+) -> io::Result<Output> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this crate is where programs are started"
+    )]
+    let mut command = tokio::process::Command::new(program);
+    for (name, value) in variables {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
+    }
+    command
+        .args(args)
+        .current_dir(directory)
+        .stdin(Stdio::null())
+        .output()
+        .await
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs::File;
@@ -125,5 +153,22 @@ mod tests {
 
         let missing = run("/nonexistent/program", &[]).await;
         assert_eq!(missing.unwrap_err().kind(), io::ErrorKind::NotFound);
+    }
+
+    #[tokio::test]
+    async fn a_program_is_run_in_a_folder_with_its_variables() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(directory.path().join("here"), "").unwrap();
+
+        // Cargo sets `CARGO_MANIFEST_DIR` for a test.
+        let script = "ls; echo $ADDED ${CARGO_MANIFEST_DIR-removed}; echo wrong >&2; exit 3";
+        let variables = [("ADDED", Some("added")), ("CARGO_MANIFEST_DIR", None)];
+        let output = run_in(directory.path(), "sh", &["-c", script], &variables)
+            .await
+            .unwrap();
+
+        assert_eq!(output.status.code(), Some(3));
+        assert_eq!(output.stdout, b"here\nadded removed\n");
+        assert_eq!(output.stderr, b"wrong\n");
     }
 }

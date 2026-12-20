@@ -4,12 +4,19 @@
 //! what the two share lives in `orchestrator` and `protocol`.
 
 mod args;
+mod attach;
 mod auto_start;
 mod client;
+mod detach;
 mod error;
+mod folder;
+mod git;
+mod init;
 mod output;
 mod server;
 mod service;
+mod state;
+mod status;
 mod version;
 
 use std::ffi::OsString;
@@ -44,6 +51,11 @@ pub(crate) async fn run(args: &[OsString]) -> Outcome {
 
     Outcome::Exit(match command {
         Command::Version => output::success(&version::Version::current(), format),
+        Command::Init { base_branch } => report(init::init(base_branch).await, format),
+        Command::Attach { even_a_copy } => report(attach::attach(even_a_copy).await, format),
+        Command::Detach => report(detach::detach().await, format),
+        Command::Status { all: false } => report(status::current().await, format),
+        Command::Status { all: true } => report(status::all().await, format),
         Command::Server { command: None } => return Outcome::RunServer(format),
         Command::Server {
             command: Some(command),

@@ -79,6 +79,8 @@ fn unknown_command_as_text() {
         .stderr_eq(str![[r#"
 error[usage]: unrecognized subcommand 'atach'
 
+  tip: some similar subcommands exist: 'detach', 'attach'
+
 Usage: wtctl [OPTIONS] [COMMAND]
 
 For more information, try '--help'.

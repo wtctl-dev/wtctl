@@ -8,7 +8,7 @@ use super::config::{self, InForce};
 use super::error::Error;
 use super::folder::{self, Claim};
 use super::{client, git};
-use crate::orchestrator;
+use crate::orchestrator::{self, VariablesError};
 use crate::protocol::Request;
 
 #[derive(Serialize)]
@@ -69,11 +69,14 @@ pub(super) async fn env(namespace: Option<String>) -> Result<Env, Error> {
         }
         config.namespace_of(&folder)
     };
-    let Some((name, found)) = found else {
+    let Some((name, _)) = found else {
         return Err(not_found(namespace.as_deref(), &in_force));
     };
-    let variables = orchestrator::variables(name, found, &generated)
-        .map_err(|error| client::wrong_answer(&error.to_string()))?;
+    let variables = orchestrator::variables(config, name, &environment, generated);
+    let variables = variables.map_err(|error| match error {
+        VariablesError::NoValue(_) => client::wrong_answer(&error.to_string()),
+        VariablesError::TooLong(_) => Error::VariableTooLong(error.to_string()),
+    })?;
     Ok(Env {
         environment,
         namespace: name.clone(),

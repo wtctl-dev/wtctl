@@ -66,9 +66,11 @@ fn find(range: Range<u16>, taken: &HashSet<u16>) -> Result<Option<u16>, getrando
 pub(crate) mod tests {
     use std::net::TcpListener;
 
+    use wtctl_model::VariableName;
+
     use super::*;
     use crate::Registry;
-    use crate::generated_value::store::{Name, Stored};
+    use crate::generated_value::store::Stored;
 
     /// Gives every one of these ports that is free to an environment of its own,
     /// and returns the ID of that.
@@ -82,9 +84,9 @@ pub(crate) mod tests {
                 let store = Store::new(transaction);
                 let taken = taken(&store)?;
                 for port in ports.filter(|port| !taken.contains(port)) {
-                    let name = Name {
+                    let name = VariableName {
                         namespace: "app".to_owned(),
-                        variable: format!("P{port}"),
+                        name: format!("P{port}"),
                     };
                     let stored = Stored {
                         generator: Generator::Port {
@@ -109,9 +111,9 @@ pub(crate) mod tests {
 
     async fn create(registry: &Registry, range: PortRange) -> Result<u16, ChangeError> {
         let created = registry.change(move |transaction| {
-            let name = Name {
+            let name = VariableName {
                 namespace: "app".to_owned(),
-                variable: "PORT".to_owned(),
+                name: "PORT".to_owned(),
             };
             Port { range }.create(&Context {
                 environment: "k7m2x9qd",

@@ -1,0 +1,221 @@
+//! The text of a variable, and the references in it.
+
+use std::mem;
+use std::str::FromStr;
+
+use wtctl_model::VariableName;
+
+use crate::name::{is_kept, is_namespace_name, is_variable_name};
+
+/// A text in which the values of references are still to be put.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Template {
+    parts: Vec<Part>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Part {
+    Text(String),
+    Reference(Reference),
+}
+
+/// What stands between `${` and `}`.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Reference {
+    Variable(RelativeName),
+    EnvironmentId,
+}
+
+/// The name of a variable, as another one gives it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct RelativeName {
+    /// Without one, it is the namespace of the variable that holds the reference.
+    namespace: Option<String>,
+    name: String,
+}
+
+/// Why a text cannot be split into its parts.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum TemplateError {
+    #[error(
+        "it holds `${{{0}}}`, but a reference is `${{NAME}}`, `${{namespace.NAME}}` or \
+         `${{environment.id}}`; for the text `${{`, write `$${{`"
+    )]
+    NotAReference(String),
+    #[error("it holds a `${{` without a `}}`; for the text `${{`, write `$${{`")]
+    NoEnd,
+}
+
+impl Template {
+    #[must_use]
+    pub fn parts(&self) -> &[Part] {
+        &self.parts
+    }
+
+    #[must_use]
+    pub fn has_references(&self) -> bool {
+        self.references().next().is_some()
+    }
+
+    /// The variables that it refers to when it belongs to one of `namespace`.
+    pub(crate) fn variables(&self, namespace: &str) -> impl Iterator<Item = VariableName> {
+        self.references().filter_map(|reference| match reference {
+            Reference::Variable(name) => Some(name.seen_from(namespace)),
+            Reference::EnvironmentId => None,
+        })
+    }
+
+    fn references(&self) -> impl Iterator<Item = &Reference> {
+        self.parts.iter().filter_map(|part| match part {
+            Part::Text(_) => None,
+            Part::Reference(reference) => Some(reference),
+        })
+    }
+}
+
+impl FromStr for Template {
+    type Err = TemplateError;
+
+    fn from_str(written: &str) -> Result<Self, TemplateError> {
+        let mut parts = Vec::new();
+        let mut text = String::new();
+        let mut rest = written;
+        while let Some((before, after)) = rest.split_once("${") {
+            if let Some(before) = before.strip_suffix('$') {
+                text.push_str(before);
+                text.push_str("${");
+                rest = after;
+                continue;
+            }
+            text.push_str(before);
+            let (inside, after) = after.split_once('}').ok_or(TemplateError::NoEnd)?;
+            if !text.is_empty() {
+                parts.push(Part::Text(mem::take(&mut text)));
+            }
+            parts.push(Part::Reference(inside.parse()?));
+            rest = after;
+        }
+        text.push_str(rest);
+        if !text.is_empty() {
+            parts.push(Part::Text(text));
+        }
+        Ok(Self { parts })
+    }
+}
+
+impl FromStr for Reference {
+    type Err = TemplateError;
+
+    fn from_str(inside: &str) -> Result<Self, TemplateError> {
+        if inside == "environment.id" {
+            return Ok(Self::EnvironmentId);
+        }
+        let (namespace, name) = match inside.split_once('.') {
+            Some((namespace, name)) => (Some(namespace), name),
+            None => (None, inside),
+        };
+        let can_exist = is_variable_name(name)
+            && namespace.is_none_or(|name| is_namespace_name(name) && !is_kept(name));
+        if !can_exist {
+            return Err(TemplateError::NotAReference(inside.to_owned()));
+        }
+        Ok(Self::Variable(RelativeName {
+            namespace: namespace.map(ToOwned::to_owned),
+            name: name.to_owned(),
+        }))
+    }
+}
+
+impl RelativeName {
+    /// The variable that is meant by one of `namespace`.
+    #[must_use]
+    pub fn seen_from(&self, namespace: &str) -> VariableName {
+        VariableName {
+            namespace: self.namespace.as_deref().unwrap_or(namespace).to_owned(),
+            name: self.name.clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+impl Template {
+    /// A text without references, whatever is in it.
+    pub(crate) fn of(text: &str) -> Self {
+        let parts = (!text.is_empty()).then(|| Part::Text(text.to_owned()));
+        Self {
+            parts: parts.into_iter().collect(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(text: &str) -> Part {
+        Part::Text(text.to_owned())
+    }
+
+    fn variable(namespace: Option<&str>, name: &str) -> Part {
+        Part::Reference(Reference::Variable(RelativeName {
+            namespace: namespace.map(ToOwned::to_owned),
+            name: name.to_owned(),
+        }))
+    }
+
+    #[test]
+    fn a_text_is_split_at_its_references() {
+        let id = || Part::Reference(Reference::EnvironmentId);
+        for (written, parts) in [
+            ("", vec![]),
+            ("${PORT}", vec![variable(None, "PORT")]),
+            ("${api-2.PORT}", vec![variable(Some("api-2"), "PORT")]),
+            ("shop-${environment.id}", vec![text("shop-"), id()]),
+            (
+                "${A}${A}://${web._b}/}",
+                vec![
+                    variable(None, "A"),
+                    variable(None, "A"),
+                    text("://"),
+                    variable(Some("web"), "_b"),
+                    text("/}"),
+                ],
+            ),
+            ("pa$$word$", vec![text("pa$$word$")]),
+            ("$A {B} $", vec![text("$A {B} $")]),
+            ("$${PORT}", vec![text("${PORT}")]),
+            ("$$${PORT}", vec![text("$${PORT}")]),
+            (
+                "$${${A}$${",
+                vec![text("${"), variable(None, "A"), text("${")],
+            ),
+        ] {
+            assert_eq!(written.parse(), Ok(Template { parts }), "{written}");
+        }
+    }
+
+    #[test]
+    fn anything_else_in_braces_is_refused() {
+        for inside in [
+            "",
+            " PORT",
+            "PORT:-3000",
+            "1ST",
+            "api.",
+            ".PORT",
+            "Api.PORT",
+            "api.PORT.x",
+            "environment.name",
+            "environment.id ",
+            "shell.HOME",
+            "${A",
+        ] {
+            let parsed = format!("a${{{inside}}}").parse::<Template>();
+            let error = TemplateError::NotAReference(inside.to_owned());
+            assert_eq!(parsed, Err(error), "{inside}");
+        }
+        for written in ["http://${HOST", "${", "${A} ${"] {
+            assert_eq!(written.parse::<Template>(), Err(TemplateError::NoEnd));
+        }
+    }
+}

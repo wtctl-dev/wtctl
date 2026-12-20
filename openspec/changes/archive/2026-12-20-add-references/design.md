@@ -83,8 +83,12 @@ api.HOST -> api.BASE_URL -> web.API_URL -> api.HOST
 In the output, this is one line. If circles share a variable, one of them is
 reported, and the next one shows when that is solved.
 
-When a file could not be read to its end, its variables are not known. References
-are then not checked, because most of what would be reported is not wrong.
+What does not exist and circles are looked for only in a config without any other
+problem. Many mistakes keep variables out of what wtctl knows: a file that cannot
+be read to its end, a setting that is there twice, an app without a name, or a
+misspelt `variables`. Each correct reference to such a variable would be reported
+too, often in another file. So these problems may show only once the others are
+solved. A wrong form does not depend on anything else, and is always reported.
 
 ### 4. The order
 

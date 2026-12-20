@@ -3,16 +3,16 @@
 
 mod port;
 
-use wtctl_model::Generator;
+use wtctl_model::{Generator, VariableName};
 
-use super::store::{Name, Store};
+use super::store::Store;
 use crate::ChangeError;
 use port::Port;
 
 /// The value that a handler works on, and what it can use for that.
 pub(super) struct Context<'a> {
     pub(super) environment: &'a str,
-    pub(super) name: &'a Name,
+    pub(super) name: &'a VariableName,
     pub(super) store: &'a Store<'a>,
 }
 

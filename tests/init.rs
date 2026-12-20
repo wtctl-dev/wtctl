@@ -58,10 +58,11 @@ project: [..]
 # The branch that new work starts from.
 base_branch: "main"
 
-# The apps of this project. Each has a name, the folder it is in, and its
-# environment variables, which `wtctl env` prints.
+# The namespaces of this project, one for each app, with its folder and its
+# environment variables. Commands such as `wtctl env` use the one whose `path`
+# is `.`, and another one with `--namespace <name>`.
 namespaces:
-  app:
+  root:
     path: .
     # variables:
     #   LOG_LEVEL: debug

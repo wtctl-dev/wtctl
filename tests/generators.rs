@@ -268,19 +268,61 @@ web.PORT has the port 2[..]
 }
 
 #[test]
-fn rotate_gives_one_worktree_other_ports() {
+fn rotate_works_on_the_root_namespace_in_any_folder() {
     let sandbox = Sandbox::new();
     let _server = sandbox.serve(&[]);
-    let [project, linked] = sandbox.two_worktrees(TWO_PORTS);
+    let project = sandbox.project(
+        "project: w8n3r6ty
+namespaces:
+  root: {path: ., variables: {PORT: {generate: port}, OTHER: {generate: port}}}
+  web: {path: web, variables: {PORT: {generate: port}}}
+",
+    );
     let web_folder = project.join("web");
     fs::create_dir(&web_folder).unwrap();
+    sandbox.wtctl_in(&project, &["attach"]).code(0);
+    let ports = || ["root", "web"].map(|name| sandbox.port(&project, name));
+    let first = ports();
+    let _used = first.map(listen);
+
+    sandbox
+        .wtctl_in(&web_folder, &["rotate"])
+        .code(0)
+        .stdout_eq(str![[r#"
+rotated in environment [..]: root.OTHER, root.PORT
+running programs keep the old values until they are started again
+
+"#]]);
+    let second = ports();
+    assert_ne!(second[0], first[0]);
+    assert_eq!(second[1], first[1]);
+    let _used = listen(second[0]);
+
+    sandbox
+        .wtctl_in(&web_folder, &["rotate", "PORT"])
+        .code(0)
+        .stdout_eq(str![[r#"
+rotated in environment [..]: root.PORT
+running programs keep the old values until they are started again
+
+"#]]);
+    let third = ports();
+    assert_ne!(third[0], second[0]);
+    assert_eq!(third[1], second[1]);
+}
+
+#[test]
+fn rotate_all_gives_one_worktree_other_ports() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    // It needs no root namespace.
+    let [project, linked] = sandbox.two_worktrees(TWO_PORTS);
     let ports = |worktree| ["api", "web"].map(|name| sandbox.port(worktree, name));
     let [before, of_linked] = [ports(&project), ports(&linked)];
     let _used = before.map(listen);
 
-    // It works on every namespace, and not only on the one of the folder.
     sandbox
-        .wtctl_in(&web_folder, &["rotate"])
+        .wtctl_in(&project, &["rotate", "--all"])
         .code(0)
         .stdout_eq(str![[r#"
 rotated in environment [..]: api.PORT, web.PORT
@@ -324,17 +366,22 @@ fn rotate_can_replace_a_part() {
     assert_eq!(third[0], second[0]);
     assert_ne!(third[1], second[1]);
 
-    // The folder does not say whose port is meant.
-    sandbox
-        .wtctl_in(&api_folder, &["rotate", "PORT"])
-        .code(2)
-        .stdout_eq(str![""])
-        .stderr_eq(str![[r#"
-error[usage]: `PORT` needs a namespace; run `wtctl rotate PORT --namespace <name>`
-
-For more information, try 'wtctl rotate --help'.
+    for args in [&["rotate"][..], &["rotate", "PORT"]] {
+        sandbox
+            .wtctl_in(&api_folder, args)
+            .code(1)
+            .stdout_eq(str![""])
+            .stderr_eq(str![[r#"
+error[namespace_not_found]: the project has no root namespace, the one whose folder is `.`; choose one with `--namespace <name>`; [DIR]/app/wtctl.yaml has: api, web
 
 "#]]);
+    }
+    for args in [&["--namespace", "web"][..], &["PORT"]] {
+        let args = [&["rotate", "--all", "--json"], args].concat();
+        let failed = sandbox.wtctl_in(&project, &args).code(2);
+        let failed: Value = serde_json::from_slice(&failed.get_output().stdout).unwrap();
+        assert_eq!(failed["error"]["code"], "usage");
+    }
     for args in [&["--namespace", "wbe"][..], &["PORT", "--namespace", "wbe"]] {
         sandbox
             .wtctl_in(&project, &[&["rotate"], args].concat())
@@ -400,7 +447,7 @@ running programs keep the old values until they are started again
     assert_eq!(left["ports"].as_array().unwrap().len(), 2);
 
     sandbox
-        .wtctl_in(&project, &["rotate", "--json"])
+        .wtctl_in(&project, &["rotate", "--namespace", "web", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
 {"schema_version":1,"data":{"environment":"[..]","rotated":[{"namespace":"web","name":"PORT"}],"removed":[{"namespace":"web","name":"OLD_PORT"}]}}
@@ -409,7 +456,7 @@ running programs keep the old values until they are started again
     // The namespace itself can be gone as well.
     write(&project, &config("A: 1"));
     sandbox
-        .wtctl_in(&project, &["rotate", "--namespace", "app"])
+        .wtctl_in(&project, &["rotate"])
         .code(0)
         .stdout_eq(str![[r#"
 namespace app has no generated value to rotate
@@ -418,8 +465,19 @@ namespace app has no generated value to rotate
     sandbox
         .wtctl_in(&project, &["rotate", "--namespace", "web"])
         .code(0);
+    write(&project, &web("PORT: {generate: port}"));
+    sandbox.wtctl_in(&project, &["attach"]).code(0);
+    write(&project, &config("A: 1"));
     sandbox
-        .wtctl_in(&project, &["rotate"])
+        .wtctl_in(&project, &["rotate", "--all"])
+        .code(0)
+        .stdout_eq(str![[r#"
+removed from environment [..]: web.PORT
+running programs keep the old values until they are started again
+
+"#]]);
+    sandbox
+        .wtctl_in(&project, &["rotate", "--all"])
         .code(0)
         .stdout_eq(str![[r#"
 environment [..] has no generated value to rotate

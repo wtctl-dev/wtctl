@@ -346,8 +346,9 @@ and may change until 1.0.
   `DATABASE_URL`.
 - **NS-3** (phase 1). One namespace can refer to another's values, so one app
   can be given the address of another.
-- **NS-4** (phase 1). Every namespace has a folder, and commands run inside
-  that folder select it. A flag selects a namespace by name.
+- **NS-4** (phase 1). Every namespace has a folder, and the one whose folder is
+  the root of the repository is the root namespace. Commands work on it in any
+  folder. A flag selects another namespace by name.
 - **NS-5** (phase 1). An environment holds every namespace in the config.
 - **NS-6** (phase 2). `wtctl attach` can take only chosen namespaces. The
   variables of the others resolve to the main checkout's environment.
@@ -397,9 +398,9 @@ and may change until 1.0.
   rotated or the environment is removed.
 - **GEN-3** (phase 1). Ports come from fixed ranges that are built into the
   server. The config can name a range as a hint, and cannot change one.
-- **GEN-4** (phase 1). `wtctl rotate` replaces one generated value, those of a
-  namespace, or all of an environment, and removes those that the config no
-  longer asks for.
+- **GEN-4** (phase 1). `wtctl rotate` replaces one generated value or all of a
+  namespace, and with `--all` those of the whole environment. It removes those
+  that the config no longer asks for.
 - **GEN-5** (phase 1). A generator can make random text. A generated value is
   secret only if the config says so. It is then kept in the vault.
 

@@ -62,15 +62,38 @@ read the same value.
   `it's me`
 
 ### Requirement: An app that the base branch does not have
-When `--namespace` names a namespace that the config in force does not have, and
-that config comes from a branch, the message SHALL name that branch and
-`wtctl attach --config`.
+When a command fails because the config in force does not have the namespace that
+`--namespace` names, or has no root namespace, and that config comes from a
+branch, the message SHALL name that branch and `wtctl attach --config`.
 
 #### Scenario: An app added on a feature branch
 - **WHEN** a branch adds the namespace `api`, the base branch does not have it,
   and `wtctl env --namespace api` is run in a worktree of that branch
 - **THEN** the command fails with the error code `namespace_not_found`
 - **AND** the message names the base branch and `wtctl attach --config`
+
+#### Scenario: A root namespace added on a feature branch
+- **WHEN** a branch adds a namespace with the folder `.`, the base branch has
+  none, and `wtctl env` is run in a worktree of that branch
+- **THEN** the command fails with the error code `namespace_not_found`
+- **AND** the message names the base branch and `wtctl attach --config`
+
+### Requirement: The warning about a missing value
+`env`, `exec` and `shell` SHALL warn about each variable of the namespace that
+they do not set. The warning SHALL name the variable with its namespace, and the
+variable that the shell does not have. They SHALL NOT warn about a namespace that
+they do not use.
+
+#### Scenario: A key is missing
+- **WHEN** `STRIPE_KEY` of `web` holds `${shell.MY_STRIPE_KEY}`, the shell has no
+  such variable, and `wtctl exec --namespace web npm test` is run
+- **THEN** `npm test` is run
+- **AND** a line on standard error names `web.STRIPE_KEY` and `MY_STRIPE_KEY`
+
+#### Scenario: Another app
+- **WHEN** only `api` refers to a variable that is missing, and
+  `wtctl exec --namespace web npm test` is run
+- **THEN** there is no warning
 
 ## REMOVED Requirements
 

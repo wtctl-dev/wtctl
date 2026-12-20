@@ -1,5 +1,8 @@
 //! The rules for the names that a config gives.
 
+/// Everybody would take a namespace of this name for the one of the root.
+const ROOT: &str = "root";
+
 /// What a reference can say in the place of a namespace, now or in a later
 /// wtctl. Nobody would write `env` for anything else.
 const KEPT: [&str; 10] = [
@@ -28,6 +31,12 @@ pub(crate) fn is_namespace_name(name: &str) -> bool {
 /// Whether no namespace can have this name, although it has the right form.
 pub(crate) fn is_kept(name: &str) -> bool {
     KEPT.contains(&name)
+}
+
+/// Whether the name is kept for the namespace of the root, and `folder` is
+/// another one.
+pub(crate) fn misuses_root(name: &str, folder: &str) -> bool {
+    name == ROOT && folder != "."
 }
 
 pub(crate) fn is_variable_name(name: &str) -> bool {

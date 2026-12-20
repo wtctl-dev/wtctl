@@ -11,7 +11,7 @@ use super::section::{Section, section, text, unknown};
 use super::variables::{DeclaredVariable, Variables};
 
 const NO_NAMESPACE: &str = "it has no namespace, and needs one for each app; \
-    for a single app, add `namespaces: {app: {path: .}}`";
+    for a single app, add `namespaces: {root: {path: .}}`";
 
 /// The root config. The settings that only one of its two forms has come with
 /// their lines, because which form it is may show only at the end.
@@ -215,6 +215,12 @@ mod tests {
                 Some(4),
                 "namespaces.shell",
                 "`shell` is kept",
+            ),
+            (
+                config("  root: {path: apps/web}"),
+                Some(4),
+                "namespaces.root.path",
+                "folder is `.`",
             ),
             (path(""), Some(4), "namespaces.app", "no `path`"),
             (path("''"), Some(5), "namespaces.app.path", "empty"),

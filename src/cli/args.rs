@@ -3,10 +3,13 @@ use std::path::PathBuf;
 
 use clap::error::ErrorKind;
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
-use wtctl_model::{Scope, VariableName};
 
 use super::error::{Advice, Error};
 use super::output::Format;
+
+/// The help of the flag `--namespace`, which is the same for every command.
+const NAMESPACE: &str = "The namespace. Without it, this is the root namespace, the one whose \
+    folder is `.`";
 
 #[derive(Parser)]
 #[command(name = "wtctl", about, disable_help_subcommand = true)]
@@ -87,9 +90,7 @@ pub(super) enum Command {
 
     /// Print the environment variables of a namespace
     Env {
-        /// The namespace. Without it, this is the one whose folder holds the
-        /// current folder
-        #[arg(long, value_name = "NAME")]
+        #[arg(long, value_name = "NAME", help = NAMESPACE)]
         namespace: Option<String>,
     },
 
@@ -98,9 +99,7 @@ pub(super) enum Command {
     /// The program takes the place of wtctl. What follows its name is passed to
     /// it, also what looks like a flag of wtctl.
     Exec {
-        /// The namespace. Without it, this is the one whose folder holds the
-        /// current folder
-        #[arg(long, value_name = "NAME")]
+        #[arg(long, value_name = "NAME", help = NAMESPACE)]
         namespace: Option<String>,
 
         /// The program, and its arguments
@@ -112,18 +111,15 @@ pub(super) enum Command {
 
     /// Open your shell with the environment variables of a namespace
     Shell {
-        /// The namespace. Without it, this is the one whose folder holds the
-        /// current folder
-        #[arg(long, value_name = "NAME")]
+        #[arg(long, value_name = "NAME", help = NAMESPACE)]
         namespace: Option<String>,
     },
 
-    /// Replace the generated values of the current worktree's environment
+    /// Replace the generated values of a namespace
     ///
-    /// Without a namespace, this replaces the values of all of them, whichever
-    /// folder it is run in. A value that the config no longer asks for is
-    /// removed. Running programs keep the old values until they are started
-    /// again, and may then be unable to read data that was made with an old one.
+    /// A value that the config no longer asks for is removed. Running programs
+    /// keep the old values until they are started again, and may then be unable to
+    /// read data that was made with an old one.
     Rotate(Rotate),
 
     /// Check the project config, and print every problem in it
@@ -138,31 +134,17 @@ pub(super) enum Command {
 
 #[derive(Args)]
 pub(super) struct Rotate {
-    /// The one variable whose value to replace. It needs `--namespace`
-    name: Option<String>,
+    /// The one variable whose value to replace. Without it, every value of the
+    /// namespace is replaced
+    pub(super) name: Option<String>,
 
-    /// The namespace. Without it, the values of every namespace are replaced
-    #[arg(long, value_name = "NAME")]
-    namespace: Option<String>,
-}
+    #[arg(long, value_name = "NAME", help = NAMESPACE)]
+    pub(super) namespace: Option<String>,
 
-impl Rotate {
-    pub(super) fn scope(self) -> Result<Scope, Error> {
-        match (self.name, self.namespace) {
-            (None, None) => Ok(Scope::Environment),
-            (None, Some(namespace)) => Ok(Scope::Namespace(namespace)),
-            (Some(name), Some(namespace)) => Ok(Scope::Variable(VariableName { namespace, name })),
-            // The folder does not decide whose value is thrown away.
-            (Some(name), None) => Err(Error::Usage {
-                message: format!(
-                    "`{name}` needs a namespace; run `wtctl rotate {name} --namespace <name>`"
-                ),
-                advice: Advice::Hint(
-                    "For more information, try 'wtctl rotate --help'.\n".to_owned(),
-                ),
-            }),
-        }
-    }
+    /// Replace the values of every namespace, also of those that the config no
+    /// longer has
+    #[arg(long, conflicts_with_all = ["name", "namespace"])]
+    pub(super) all: bool,
 }
 
 #[derive(Subcommand)]

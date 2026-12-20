@@ -12,6 +12,39 @@ pub(super) struct InForce {
     pub(super) branch: Option<String>,
 }
 
+impl InForce {
+    /// The name of the namespace that a command works on when it is given none.
+    pub(super) fn root_namespace(&self) -> Result<&str, Error> {
+        match self.config.root_namespace() {
+            Some((name, _)) => Ok(name),
+            None => Err(self.not_found(
+                "the project has no root namespace, the one whose folder is `.`; choose one with \
+                 `--namespace <name>`",
+            )),
+        }
+    }
+
+    /// The error for a namespace that a person named and that is not there.
+    pub(super) fn no_such_namespace(&self, name: &str) -> Error {
+        self.not_found(&format!("there is no namespace `{name}`"))
+    }
+
+    fn not_found(&self, message: &str) -> Error {
+        let names: Vec<_> = self.config.namespaces.keys().map(String::as_str).collect();
+        let other_config = self.branch.as_ref().map_or_default(|branch| {
+            format!(
+                "; if only the config of this worktree has it, use that one with `wtctl attach \
+                 --config <file>` until it is on the base branch `{branch}`"
+            )
+        });
+        Error::NamespaceNotFound(format!(
+            "{message}; {} has: {}{other_config}",
+            self.config.file,
+            names.join(", ")
+        ))
+    }
+}
+
 /// Finds the config that is in force for a worktree. `chosen` is the file that
 /// the worktree was attached with, if it was attached with one.
 pub(super) async fn in_force(root: &Path, chosen: Option<&Path>) -> Result<InForce, Error> {

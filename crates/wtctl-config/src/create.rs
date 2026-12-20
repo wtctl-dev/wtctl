@@ -39,10 +39,11 @@ project: {project}
 # The branch that new work starts from.
 base_branch: "{base_branch}"
 
-# The apps of this project. Each has a name, the folder it is in, and its
-# environment variables, which `wtctl env` prints.
+# The namespaces of this project, one for each app, with its folder and its
+# environment variables. Commands such as `wtctl env` use the one whose `path`
+# is `.`, and another one with `--namespace <name>`.
 namespaces:
-  app:
+  root:
     path: .
     # variables:
     #   LOG_LEVEL: debug
@@ -88,7 +89,7 @@ mod tests {
 
         let file = root.path().join(NAME);
         let project = create(&file, r#"fix/"on" #1"#).unwrap();
-        let app = Namespace {
+        let root_namespace = Namespace {
             path: ".".to_owned(),
             variables: BTreeMap::new(),
         };
@@ -96,7 +97,7 @@ mod tests {
             file: file.display().to_string(),
             project,
             base_branch: Some(r#"fix/"on" #1"#.to_owned()),
-            namespaces: BTreeMap::from([("app".to_owned(), app)]),
+            namespaces: BTreeMap::from([("root".to_owned(), root_namespace)]),
             order: Vec::new(),
             included: None,
         };

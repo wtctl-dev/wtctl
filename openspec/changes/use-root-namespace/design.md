@@ -79,7 +79,8 @@ command does, so this check has nothing to protect.
 
 One part of it stays useful. An app that only a branch has is not in the config
 in force, and `--namespace` with its name fails. The message then names the base
-branch and `wtctl attach --config`.
+branch and `wtctl attach --config`. So it does when only a branch has the root
+namespace, and a command without the flag fails.
 
 ### 6. Platforms
 

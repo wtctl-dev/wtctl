@@ -26,7 +26,8 @@ This change belongs to phase 1.
   name still works for it. No other folder can have a namespace called `root`.
 - The check for a config in the current folder that the project does not include
   is gone, because the folder is no longer asked. The advice for an app that only
-  a branch has is now given when `--namespace` names it.
+  a branch has is now given when `--namespace` names it, or when it is the one at
+  the root and there is no flag.
 
 ### Out of scope
 

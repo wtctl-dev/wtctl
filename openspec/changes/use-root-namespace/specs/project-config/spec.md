@@ -38,3 +38,15 @@ any other name.
   `apps/web/wtctl.yaml` holds `namespace: root`
 - **THEN** the config is not valid
 - **AND** the message says that the name is for the folder `.`
+
+### Requirement: A folder behind a symbolic link
+`wtctl validate` SHALL fail with the error code `config_invalid` when the folder
+of a namespace is a symbolic link or lies behind one, because wtctl tells folders
+apart by their names, and such a folder has two. The message SHALL name the real
+folder when that is in the worktree.
+
+#### Scenario: A symbolic link
+- **WHEN** the `path` of a namespace is `web`, which is a symbolic link to
+  `apps/web`, and `wtctl validate` is run
+- **THEN** the command fails with the error code `config_invalid`
+- **AND** the message names `apps/web`

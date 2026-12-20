@@ -34,7 +34,7 @@ pub enum ErrorCode {
     ConfigNotFound,
     /// There is a config, but wtctl cannot use it.
     ConfigInvalid,
-    /// The config has no namespace of that name, or none for the current folder.
+    /// The config has no namespace of that name, or none for the root.
     NamespaceNotFound,
     /// The command needs an environment, and the worktree has none.
     NotAttached,

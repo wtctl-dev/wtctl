@@ -7,7 +7,7 @@ use wtctl_model::{Rotation, Scope, VariableName};
 use super::config::{self, InForce};
 use super::error::Error;
 use super::state::State;
-use super::{args, client, env, git};
+use super::{args, client, git};
 use crate::orchestrator;
 
 #[derive(Serialize)]
@@ -21,7 +21,6 @@ pub(super) struct Rotate {
 }
 
 pub(super) async fn rotate(args: args::Rotate) -> Result<Rotate, Error> {
-    let scope = args.scope()?;
     let root = git::root().await?;
     let (environment, chosen) = match State::of(&root).await? {
         State::Attached {
@@ -34,6 +33,7 @@ pub(super) async fn rotate(args: args::Rotate) -> Result<Rotate, Error> {
         }
     };
     let in_force = config::in_force(&root, chosen.as_deref()).await?;
+    let scope = scope(args, &in_force)?;
     let wanted = orchestrator::wanted_values(&in_force.config);
 
     // The server is not asked to rotate first: when that request is sent twice,
@@ -52,6 +52,26 @@ pub(super) async fn rotate(args: args::Rotate) -> Result<Rotate, Error> {
         // Another command has detached the worktree since.
         None => Err(Error::NotAttached { worktree: root }),
     }
+}
+
+/// What the command line asks to rotate.
+fn scope(args: args::Rotate, in_force: &InForce) -> Result<Scope, Error> {
+    let args::Rotate {
+        name,
+        namespace,
+        all,
+    } = args;
+    if all {
+        return Ok(Scope::Environment);
+    }
+    let namespace = match namespace {
+        Some(namespace) => namespace,
+        None => in_force.root_namespace()?.to_owned(),
+    };
+    Ok(match name {
+        Some(name) => Scope::Variable(VariableName { namespace, name }),
+        None => Scope::Namespace(namespace),
+    })
 }
 
 /// Finds out whether what is to be rotated exists. `generated` are the variables
@@ -74,7 +94,7 @@ fn check(
         .collect();
     let declared = in_force.config.namespaces.get(namespace);
     if declared.is_none() && of_namespace.is_empty() {
-        return Err(env::not_found(Some(namespace), in_force));
+        return Err(in_force.no_such_namespace(namespace));
     }
     let Some(variable) = variable.filter(|variable| !generated.contains(variable)) else {
         return Ok(());

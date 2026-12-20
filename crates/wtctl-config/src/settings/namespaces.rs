@@ -6,7 +6,10 @@ use super::folder::folder;
 use super::report::Report;
 use super::section::{Section, section, text, unknown};
 use super::variables::{DeclaredVariable, Variables};
-use crate::name::{is_kept, is_namespace_name};
+use crate::name::{is_kept, is_namespace_name, misuses_root};
+
+pub(super) const ONLY_FOR_ROOT: &str = "the name `root` is for the namespace whose folder is `.`; \
+    give this one another name";
 
 /// An app as a config declares it.
 #[derive(Default)]
@@ -71,6 +74,9 @@ impl Section for OneNamespace {
                                 let message =
                                     format!("`{path}` is the folder of `{other}` already");
                                 report.broken(line, message);
+                            }
+                            if misuses_root(&self.name, &path) {
+                                report.broken(line, ONLY_FOR_ROOT);
                             }
                             let folder = report.folder(path.clone(), line);
                             report.folders.push((self.name.clone(), folder));

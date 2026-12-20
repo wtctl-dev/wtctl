@@ -89,7 +89,8 @@ fn every_worktree_follows_the_base_branch() {
     write(&changed, &[("wtctl.yaml", &config("3"))]);
     sandbox.commit(&changed);
     sandbox.assert_env(&changed, "A=1");
-    sandbox.assert_env(&changed.join("apps/web"), "A=2");
+    let web = sandbox.data(&changed, &["env", "--namespace", "web"]);
+    assert_eq!(web["variables"], json!([{"name": "A", "value": "2"}]));
 
     // A branch from before the config.
     sandbox.git(&changed, &["switch", "--quiet", "old"]);
@@ -450,13 +451,13 @@ commit the changes on the base branch to put them in force, or try them in this 
         .wtctl_in(&project, &["validate", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"config":"[DIR]/app/wtctl.yaml","namespaces":[{"name":"app","path":"."}],"in_force":"main:wtctl.yaml","in_force_error":{"code":"config_invalid","message":"main:wtctl.yaml: it has no namespace, and needs one for each app; for a single app, add `namespaces: {app: {path: .}}`","problems":[{"file":"main:wtctl.yaml","line":null,"key":null,"message":"it has no namespace, and needs one for each app; for a single app, add `namespaces: {app: {path: .}}`"}]}}}
+{"schema_version":1,"data":{"config":"[DIR]/app/wtctl.yaml","namespaces":[{"name":"app","path":"."}],"in_force":"main:wtctl.yaml","in_force_error":{"code":"config_invalid","message":"main:wtctl.yaml: it has no namespace, and needs one for each app; for a single app, add `namespaces: {root: {path: .}}`","problems":[{"file":"main:wtctl.yaml","line":null,"key":null,"message":"it has no namespace, and needs one for each app; for a single app, add `namespaces: {root: {path: .}}`"}]}}}
 
 "#]]);
     validate().stdout_eq(str![[r#"
 [DIR]/app/wtctl.yaml is valid
 namespace app has the folder .
-main:wtctl.yaml is in force, but cannot be used: main:wtctl.yaml: it has no namespace, and needs one for each app; for a single app, add `namespaces: {app: {path: .}}`
+main:wtctl.yaml is in force, but cannot be used: main:wtctl.yaml: it has no namespace, and needs one for each app; for a single app, add `namespaces: {root: {path: .}}`
 commit a correction on the base branch, or use this file in this worktree with `wtctl attach --config <file>`
 
 "#]]);
@@ -507,7 +508,7 @@ fn an_environment_of_another_project_is_not_unknown() {
 }
 
 #[test]
-fn an_app_that_only_a_branch_has_is_not_passed_over() {
+fn an_app_that_only_a_branch_has() {
     let sandbox = Sandbox::new();
     let _server = sandbox.serve(&[]);
     let root = "project: w8n3r6ty\nnamespace: app\ninclude: []\n";
@@ -519,18 +520,48 @@ fn an_app_that_only_a_branch_has_is_not_passed_over() {
     ];
     write(&branch, &files);
     sandbox.commit(&branch);
-    let api = branch.join("api");
+    let env = ["env", "--namespace", "api"];
 
     sandbox
-        .wtctl_in(&api, &["env"])
+        .wtctl_in(&branch, &env)
         .code(1)
         .stdout_eq(str![""])
         .stderr_eq(str![[r#"
-error[namespace_not_found]: [DIR]/branch/api/wtctl.yaml is not part of the project; add its folder to `include` in main:wtctl.yaml, or, until that is on the base branch `main`, use the config of this worktree with `wtctl attach --config <file>`, or choose a namespace with `--namespace <name>`
+error[namespace_not_found]: there is no namespace `api`; main:wtctl.yaml has: app; if only the config of this worktree has it, use that one with `wtctl attach --config <file>` until it is on the base branch `main`
 
 "#]]);
     sandbox
-        .wtctl_in(&api, &["attach", "--config", "../wtctl.yaml"])
+        .wtctl_in(&branch, &["attach", "--config", "wtctl.yaml"])
         .code(0);
-    sandbox.assert_env(&api, "A=1");
+    sandbox.wtctl_in(&branch, &env).code(0).stdout_eq(str![[r#"
+A=1
+
+"#]]);
+}
+
+#[test]
+fn a_root_namespace_that_only_a_branch_has() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let web = "project: w8n3r6ty\nnamespaces:\n  web: {path: web}\n";
+    let project = sandbox.project(&[("wtctl.yaml", web)]);
+    let branch = sandbox.attached_branch(&project, "branch");
+    let with_root = format!("{web}  root: {{path: ., variables: {{A: 1}}}}\n");
+    write(&branch, &[("wtctl.yaml", &with_root)]);
+    sandbox.commit(&branch);
+
+    for command in ["env", "rotate"] {
+        sandbox
+            .wtctl_in(&branch, &[command])
+            .code(1)
+            .stdout_eq(str![""])
+            .stderr_eq(str![[r#"
+error[namespace_not_found]: the project has no root namespace, the one whose folder is `.`; choose one with `--namespace <name>`; main:wtctl.yaml has: web; if only the config of this worktree has it, use that one with `wtctl attach --config <file>` until it is on the base branch `main`
+
+"#]]);
+    }
+    sandbox
+        .wtctl_in(&branch, &["attach", "--config", "wtctl.yaml"])
+        .code(0);
+    sandbox.assert_env(&branch, "A=1");
 }

@@ -57,6 +57,14 @@ project: [..]
 # The branch that new work starts from.
 base_branch: "main"
 
+# The apps of this project. Each has a name, the folder it is in, and its
+# environment variables, which `wtctl env` prints.
+namespaces:
+  app:
+    path: .
+    # variables:
+    #   LOG_LEVEL: debug
+
 "##]]
     );
     let changes = sandbox.git(&repository, &["status", "--porcelain"]);

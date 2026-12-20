@@ -74,6 +74,17 @@ pub(super) enum Command {
         all: bool,
     },
 
+    /// Print the environment variables of a namespace
+    Env {
+        /// The namespace. Without it, this is the one whose folder holds the
+        /// current folder
+        #[arg(long, value_name = "NAME")]
+        namespace: Option<String>,
+    },
+
+    /// Check the project config, and print every problem in it
+    Validate,
+
     /// Run the server in the foreground until it is stopped
     Server {
         #[command(subcommand)]

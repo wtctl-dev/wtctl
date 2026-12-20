@@ -8,6 +8,7 @@ mod attach;
 mod auto_start;
 mod client;
 mod detach;
+mod env;
 mod error;
 mod folder;
 mod git;
@@ -17,6 +18,7 @@ mod server;
 mod service;
 mod state;
 mod status;
+mod validate;
 mod version;
 
 use std::ffi::OsString;
@@ -56,6 +58,8 @@ pub(crate) async fn run(args: &[OsString]) -> Outcome {
         Command::Detach => report(detach::detach().await, format),
         Command::Status { all: false } => report(status::current().await, format),
         Command::Status { all: true } => report(status::all().await, format),
+        Command::Env { namespace } => report(env::env(namespace).await, format),
+        Command::Validate => report(validate::validate().await, format),
         Command::Server { command: None } => return Outcome::RunServer(format),
         Command::Server {
             command: Some(command),

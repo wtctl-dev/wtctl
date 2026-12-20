@@ -41,7 +41,7 @@ fn a_config_is_created() {
 created [DIR]/project/wtctl.yaml
 its project ID is [..]
 its base branch is main, because git knows no default branch of origin
-commit the file, so that every worktree has it
+commit the file; every worktree follows the version that is committed on main
 
 "#]])
         .stderr_eq(str![""]);
@@ -49,7 +49,8 @@ commit the file, so that every worktree has it
     snapbox::assert_data_eq!(
         fs::read_to_string(repository.join("wtctl.yaml")).unwrap(),
         str![[r##"
-# The config of wtctl, https://wtctl.dev. Commit this file.
+# The config of wtctl, https://wtctl.dev. Commit this file. A change
+# takes effect once it is committed on the base branch.
 
 # Identifies this project to wtctl. Do not change it.
 project: [..]
@@ -111,7 +112,7 @@ fn the_base_branch_can_be_given() {
 created [DIR]/project/wtctl.yaml
 its project ID is [..]
 its base branch is development, as given
-commit the file, so that every worktree has it
+commit the file; every worktree follows the version that is committed on development
 
 "#]]);
     assert_eq!(setting(&repository, "base_branch"), r#""development""#);
@@ -139,7 +140,7 @@ fn the_base_branch_is_the_default_branch_of_origin() {
 created [DIR]/clone/wtctl.yaml
 its project ID is [..]
 its base branch is master, the default branch of origin
-commit the file, so that every worktree has it
+commit the file; every worktree follows the version that is committed on master
 
 "#]]);
     assert_eq!(setting(&clone, "base_branch"), r#""master""#);

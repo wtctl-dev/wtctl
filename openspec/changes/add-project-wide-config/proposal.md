@@ -69,8 +69,8 @@ None.
 ## Impact
 
 - **Code:** `src/cli/` reads files from a branch through git, and
-  `.wtctl/environment.json` gains a field. `wtctl-config` does not change,
-  apart from names for files that are not on the disk.
+  `.wtctl/environment.json` gains a field. `wtctl-config` takes
+  the text of the configs from its caller, and goes on reading files itself.
 - **Dependencies:** none.
 - **Worktrees that are attached:** they stay attached.
 - **Public interface:** two flags of `attach`, a field in the JSON of `attach`

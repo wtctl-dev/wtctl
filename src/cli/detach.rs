@@ -17,9 +17,9 @@ pub(super) struct Detach {
 pub(super) async fn detach() -> Result<Detach, Error> {
     let root = git::root().await?;
     let environment = match State::of(&root).await? {
-        State::Attached(environment) => Some(environment),
+        State::Attached { environment, .. } => Some(environment),
         State::Copied => return Err(Error::WorktreeCopied { worktree: root }),
-        State::NotAttached | State::Unknown => None,
+        State::NotAttached | State::Unknown { .. } => None,
     };
     // The folder goes last. If this is cut short, it is still there to say that
     // there is something left to do.

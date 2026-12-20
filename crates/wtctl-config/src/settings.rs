@@ -11,10 +11,14 @@ use crate::{Namespace, Problem};
 
 /// What the configs of a project say, as far as they keep to the rules. It
 /// starts with the root config, and takes the included ones one by one.
+#[derive(Default)]
 pub(crate) struct Project {
     /// The files, in the order they were read in.
     pub(crate) files: Vec<String>,
     pub(crate) id: Option<Id>,
+    pub(crate) base_branch: Option<String>,
+    /// Without this, nobody knows whether the root config names a base branch.
+    pub(crate) is_base_branch_known: bool,
     pub(crate) namespaces: BTreeMap<String, Namespace>,
     /// The folders whose configs are to be added, if the root config has a list
     /// of them.
@@ -56,6 +60,9 @@ struct Report {
     keys: Vec<String>,
     /// What to say when the next thing is of the wrong kind.
     wrong_kind: &'static str,
+    /// It is here and not in the section, because it is still of use when the
+    /// reading cannot go on to the end.
+    base_branch: Option<String>,
     problems: Vec<Problem>,
     unknown: Vec<Problem>,
     /// The folder of each namespace, with the name of the namespace.
@@ -84,6 +91,11 @@ impl Report {
         self.keys.clear();
     }
 
+    fn has_problem_with_base_branch(&self) -> bool {
+        let mut keys = self.problems.iter().map(|problem| &problem.key);
+        keys.any(|key| key.as_deref() == Some("base_branch"))
+    }
+
     /// Something that is not there has no line.
     fn missing(&mut self, message: &str) {
         let problem = self.at(None, message);
@@ -103,6 +115,8 @@ impl Report {
 impl Project {
     pub(crate) fn from_root(file: &str, text: &str) -> Self {
         let (root, mut report) = parse::<Root>(file, text);
+        let is_base_branch_known = report.base_branch.is_some()
+            || (root.is_some() && !report.has_problem_with_base_branch());
         if let Some(root) = &root {
             root.check(&mut report);
         }
@@ -119,6 +133,8 @@ impl Project {
         Self {
             files: vec![file.to_owned()],
             id: root.id,
+            base_branch: report.base_branch,
+            is_base_branch_known,
             namespaces: root.namespaces,
             include: root.include.map(|(_, i)| i.folders),
             problems: report.problems,
@@ -126,6 +142,18 @@ impl Project {
             folders: report.folders.into_iter().map(|(_, f)| f).collect(),
             declared,
         }
+    }
+
+    /// A project whose root config could not be read at all.
+    pub(crate) fn without_text(problem: Problem) -> Self {
+        let mut project = Self::default();
+        project.add_without_text(problem);
+        project
+    }
+
+    pub(crate) fn add_without_text(&mut self, problem: Problem) {
+        self.files.push(problem.file.clone());
+        self.problems.push(problem);
     }
 
     /// Adds the config of an included folder.
@@ -163,6 +191,7 @@ fn parse<S: Section + Default>(file: &str, text: &str) -> (Option<S>, Report) {
         file: file.to_owned(),
         keys: Vec::new(),
         wrong_kind: "",
+        base_branch: None,
         problems: Vec::new(),
         unknown: Vec::new(),
         folders: Vec::new(),
@@ -179,27 +208,33 @@ fn parse<S: Section + Default>(file: &str, text: &str) -> (Option<S>, Report) {
     // Without this, nothing would tell text that is not YAML from a setting of
     // the wrong kind.
     let checked = serde_saphyr::from_str_with_options::<IgnoredAny>(text, options.clone());
-    if let Err(error) = checked {
-        let message = UserMessageFormatter.format_message(error.without_snippet());
-        let message = format!("this is not valid YAML: {message}");
-        let problem = report.at(line_of(&error), message);
-        report.problems.push(problem);
-        return (None, report);
-    }
-
     let read = serde_saphyr::with_deserializer_from_str_with_options(text, options, |yaml| {
         let section = S::default();
         let report = &mut report;
         Reading { section, report }.deserialize(yaml)
     });
-    match read {
-        Ok(section) => (Some(section), report),
-        Err(error) => {
+    // One of two is still a guess.
+    if report.has_problem_with_base_branch() {
+        report.base_branch = None;
+    }
+    let section = match (checked, read) {
+        (Err(error), _) => {
+            let message = UserMessageFormatter.format_message(error.without_snippet());
+            report.keys.clear();
+            let message = format!("this is not valid YAML: {message}");
+            let problem = report.at(line_of(&error), message);
+            report.unknown.clear();
+            report.problems = vec![problem];
+            None
+        }
+        (Ok(_), Ok(section)) => Some(section),
+        (Ok(_), Err(error)) => {
             let problem = report.at(line_of(&error), report.wrong_kind);
             report.problems.push(problem);
-            (None, report)
+            None
         }
-    }
+    };
+    (section, report)
 }
 
 fn line_of(error: &serde_saphyr::Error) -> Option<u64> {
@@ -304,7 +339,8 @@ impl Section for Root {
                 }
             }
             "base_branch" => {
-                if text(values, report)?.is_none_or(|name| name.is_empty()) {
+                report.base_branch = text(values, report)?.filter(|name| !name.is_empty());
+                if report.base_branch.is_none() {
                     report.broken(line, "it has no value, the name of a branch");
                 }
             }

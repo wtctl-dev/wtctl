@@ -1,0 +1,534 @@
+//! Which config the commands follow.
+
+#![expect(
+    clippy::needless_raw_string_hashes,
+    reason = "snapbox writes every snapshot in this form"
+)]
+
+#[expect(dead_code, reason = "each test file uses only a part of it")]
+mod sandbox;
+
+use std::fs;
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+use snapbox::str;
+
+use sandbox::Sandbox;
+
+/// A config that gives the variable `A` this value.
+fn config(a: &str) -> String {
+    format!(
+        "project: w8n3r6ty\nbase_branch: main\nnamespaces: {{app: {{path: ., variables: {{A: {a}}}}}}}\n"
+    )
+}
+
+fn write(worktree: &Path, files: &[(&str, &str)]) {
+    for (name, text) in files {
+        let file = worktree.join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    }
+}
+
+impl Sandbox {
+    /// Creates a repository whose branch `main` holds these files.
+    fn project(&self, files: &[(&str, &str)]) -> PathBuf {
+        let project = self.repository("app", "main");
+        write(&project, files);
+        self.commit(&project);
+        project
+    }
+
+    /// Adds a worktree on a new branch, and attaches it.
+    fn attached_branch(&self, project: &Path, name: &str) -> PathBuf {
+        let worktree = self.path.join(name);
+        let args = ["worktree", "add", "--quiet", worktree.to_str().unwrap()];
+        self.git(project, &args);
+        self.wtctl_in(&worktree, &["attach"]).code(0);
+        worktree
+    }
+
+    fn data(&self, folder: &Path, args: &[&str]) -> Value {
+        let output = self
+            .wtctl_in(folder, &[args, &["--json"]].concat())
+            .code(0)
+            .get_output()
+            .stdout
+            .clone();
+        let mut answer: Value = serde_json::from_slice(&output).unwrap();
+        answer["data"].take()
+    }
+
+    fn assert_env(&self, folder: &Path, variables: &str) {
+        let output = self.wtctl_in(folder, &["env"]).code(0);
+        let printed = String::from_utf8_lossy(&output.get_output().stdout).into_owned();
+        assert_eq!(printed.trim_end(), variables, "{}", folder.display());
+    }
+}
+
+#[test]
+fn every_worktree_follows_the_base_branch() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project(&[("README.md", "")]);
+    sandbox.git(&project, &["branch", "old"]);
+    let root = "project: w8n3r6ty\ninclude: [apps/web]\nnamespace: app\nvariables: {A: 1}\n";
+    write(
+        &project,
+        &[
+            ("wtctl.yaml", root),
+            ("apps/web/wtctl.yml", "namespace: web\nvariables: {A: 2}\n"),
+        ],
+    );
+    sandbox.commit(&project);
+    sandbox.wtctl_in(&project, &["attach"]).code(0);
+
+    let changed = sandbox.attached_branch(&project, "changed");
+    write(&changed, &[("wtctl.yaml", &config("3"))]);
+    sandbox.commit(&changed);
+    sandbox.assert_env(&changed, "A=1");
+    sandbox.assert_env(&changed.join("apps/web"), "A=2");
+
+    // A branch from before the config.
+    sandbox.git(&changed, &["switch", "--quiet", "old"]);
+    sandbox.assert_env(&changed, "A=1");
+    sandbox.wtctl_in(&changed, &["detach"]).code(0);
+    sandbox.wtctl_in(&changed, &["attach"]).code(0);
+    sandbox.wtctl_in(&changed, &["status", "--all"]).code(0);
+
+    // Not even the worktree of the base branch follows what is not committed.
+    write(&project, &[("wtctl.yaml", &root.replace("A: 1", "A: 4"))]);
+    sandbox.assert_env(&project, "A=1");
+    sandbox.commit(&project);
+    sandbox.assert_env(&project, "A=4");
+    sandbox.assert_env(&changed, "A=4");
+}
+
+#[test]
+fn the_base_branch_is_looked_for_here_and_then_on_origin() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let origin = sandbox.project(&[("wtctl.yaml", &config("origin"))]);
+    sandbox.git(&sandbox.path, &["clone", "--quiet", "app", "clone"]);
+    let clone = sandbox.path.join("clone");
+    let other = config("other").replace("base_branch: main", "base_branch: other");
+    write(&clone, &[("wtctl.yaml", &config("here"))]);
+    sandbox.commit(&clone);
+    sandbox.git(&clone, &["switch", "--quiet", "-c", "other"]);
+    write(&clone, &[("wtctl.yaml", &other)]);
+    sandbox.commit(&clone);
+    sandbox.git(&clone, &["switch", "--quiet", "-c", "work"]);
+    // Nothing is fetched, so nothing depends on the remote.
+    fs::remove_dir_all(origin).unwrap();
+    sandbox.wtctl_in(&clone, &["attach"]).code(0);
+
+    sandbox.assert_env(&clone, "A=other");
+    // This names no base branch. The default branch of `origin` is `main`.
+    write(&clone, &[("wtctl.yaml", "project: 1\n")]);
+    sandbox.assert_env(&clone, "A=here");
+    sandbox.git(&clone, &["branch", "--quiet", "-D", "main"]);
+    sandbox.assert_env(&clone, "A=origin");
+}
+
+/// Another branch could have another config, and nobody would notice.
+#[test]
+fn a_half_edited_config_does_not_lead_to_another_branch() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project(&[("wtctl.yaml", &config("main"))]);
+    let develop = sandbox.attached_branch(&project, "develop");
+    let text = config("develop").replace("base_branch: main", "base_branch: develop");
+    write(&develop, &[("wtctl.yaml", &text)]);
+    sandbox.commit(&develop);
+
+    write(&develop, &[("wtctl.yaml", &text.replace('}', ""))]);
+    sandbox.assert_env(&develop, "A=develop");
+    write(
+        &develop,
+        &[("wtctl.yaml", "<<<<<<< HEAD\nbase_branch: develop\n")],
+    );
+    let output = sandbox.wtctl_in(&develop, &["env"]).code(1);
+    let error = String::from_utf8_lossy(&output.get_output().stderr).into_owned();
+    assert!(error.starts_with("error[config_invalid]"), "{error}");
+    assert!(error.contains("develop/wtctl.yaml"), "{error}");
+}
+
+/// As in a clone that was made with `--filter`.
+#[test]
+fn a_file_that_git_does_not_hold_is_named() {
+    let sandbox = Sandbox::new();
+    let project = sandbox.project(&[("wtctl.yaml", &config("1"))]);
+    let lose = |object: &str| {
+        let id = sandbox.git(&project, &["rev-parse", object]);
+        let (folder, file) = id.trim_end().split_at(2);
+        fs::remove_file(project.join(".git/objects").join(folder).join(file)).unwrap();
+    };
+
+    lose("main:wtctl.yaml");
+    sandbox
+        .wtctl_in(&project, &["attach"])
+        .code(1)
+        .stderr_eq(str![[r#"
+error[git_failed]: cannot read main:wtctl.yaml: `git` said: [..]; if this clone was made with `--filter`, run `git show main:wtctl.yaml` to fetch what is missing
+
+"#]]);
+    // It still checks the file that it was asked about.
+    sandbox
+        .wtctl_in(&project, &["validate"])
+        .code(0)
+        .stdout_eq(str![[r#"
+[DIR]/app/wtctl.yaml is valid
+namespace app has the folder .
+the config on the base branch is in force, but cannot be used: cannot read main:wtctl.yaml: `git` said: [..]; if this clone was made with `--filter`, run `git show main:wtctl.yaml` to fetch what is missing
+
+"#]]);
+    lose("main^{tree}");
+    sandbox
+        .wtctl_in(&project, &["attach"])
+        .code(1)
+        .stderr_eq(str![[r#"
+error[git_failed]: cannot read main: `git` said: [..]; if this clone was made with `--filter`, run `git ls-tree -r main` to fetch what is missing
+
+"#]]);
+}
+
+#[test]
+fn settings_of_git_do_not_matter() {
+    let sandbox = Sandbox::new();
+    let project = sandbox.project(&[("wtctl.yaml", &config("1"))]);
+    for name in [
+        "GIT_GLOB_PATHSPECS",
+        "GIT_NOGLOB_PATHSPECS",
+        "GIT_ICASE_PATHSPECS",
+    ] {
+        let validate = sandbox.command(snapbox::cmd::cargo_bin!("wtctl"));
+        let validate = validate.current_dir(&project).env(name, "1");
+        let output = validate.args(["validate", "--json"]).assert().code(0);
+        let answer: Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
+        assert_eq!(answer["data"]["in_force_error"], Value::Null, "{name}");
+    }
+}
+
+#[test]
+fn there_is_no_config_anywhere() {
+    let sandbox = Sandbox::new();
+    let project = sandbox.project(&[]);
+
+    sandbox
+        .wtctl_in(&project, &["attach"])
+        .code(1)
+        .stderr_eq(str![[r#"
+error[config_not_found]: there is no config in [DIR]/app or on the base branch `main`; run `wtctl init` to create one, or switch to a branch that has it
+
+"#]]);
+}
+
+#[test]
+fn a_problem_on_the_base_branch_names_the_file_as_git_does() {
+    let sandbox = Sandbox::new();
+    let project = sandbox.repository("app", "main");
+    write(
+        &project,
+        &[
+            (
+                "wtctl.yaml",
+                "project: w8n3r6ty\ninclude: [docs, link, both, web]\n",
+            ),
+            ("docs/a", ""),
+            ("link/a", ""),
+            ("both/wtctl.yaml", "namespace: both\n"),
+            ("both/wtctl.yml", "namespace: both\n"),
+            ("web/wtctl.yaml", "namespace: Web\n"),
+        ],
+    );
+    symlink("../web/wtctl.yaml", project.join("link/wtctl.yaml")).unwrap();
+    sandbox.commit(&project);
+    fs::remove_file(project.join("wtctl.yaml")).unwrap();
+
+    sandbox
+        .wtctl_in(&project.join("docs"), &["attach"])
+        .code(1)
+        .stdout_eq(str![""])
+        .stderr_eq(str![[r#"
+error[config_invalid]: the configs main:wtctl.yaml and main:link/wtctl.yaml and main:both/wtctl.yaml and main:web/wtctl.yaml have 4 problems
+main:wtctl.yaml:2: include: there is no config in `docs`
+main:link/wtctl.yaml: it is a symbolic link; commit the file itself
+main:both/wtctl.yaml: there can be only one config, but there is also main:both/wtctl.yml; delete all but one
+main:web/wtctl.yaml:1: namespace: the name of a namespace holds only lower-case letters, digits and hyphens, starts with a letter, and is at most 32 characters long
+
+"#]]);
+    sandbox
+        .wtctl_in(&project, &["attach", "--json"])
+        .code(1)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"error":{"code":"config_invalid","message":"the configs main:wtctl.yaml and main:link/wtctl.yaml and main:both/wtctl.yaml and main:web/wtctl.yaml have 4 problems","problems":[{"file":"main:wtctl.yaml","line":2,"key":"include","message":"there is no config in `docs`"},{"file":"main:link/wtctl.yaml","line":null,"key":null,"message":"it is a symbolic link; commit the file itself"},{"file":"main:both/wtctl.yaml","line":null,"key":null,"message":"there can be only one config, but there is also main:both/wtctl.yml; delete all but one"},{"file":"main:web/wtctl.yaml","line":1,"key":"namespace","message":"the name of a namespace holds only lower-case letters, digits and hyphens, starts with a letter, and is at most 32 characters long"}]}}
+
+"#]]);
+}
+
+#[test]
+fn one_worktree_can_use_another_config() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project(&[("wtctl.yaml", &config("1")), ("docs/a", "")]);
+    sandbox.wtctl_in(&project, &["attach"]).code(0);
+    let trial = sandbox.attached_branch(&project, "trial");
+    let id = sandbox.data(&trial, &["status"])["environment"].clone();
+    write(&trial, &[("wtctl.yaml", &config("2"))]);
+
+    let file = trial.join("wtctl.yaml");
+    let attached = sandbox.data(
+        &trial.join("docs"),
+        &["attach", "--config", "../wtctl.yaml"],
+    );
+    assert_eq!(
+        attached,
+        json!({"worktree": trial, "environment": id, "created": false, "config": file})
+    );
+    sandbox.assert_env(&trial, "A=2");
+    sandbox.assert_env(&project, "A=1");
+
+    sandbox
+        .wtctl_in(&trial, &["attach"])
+        .code(0)
+        .stdout_eq(str![[r#"
+[DIR]/trial is already attached to environment [..]
+it uses the config [DIR]/trial/wtctl.yaml
+
+"#]]);
+    sandbox
+        .wtctl_in(&trial, &["status"])
+        .code(0)
+        .stdout_eq(str![[r#"
+[DIR]/trial (trial) is attached to environment [..]
+it uses the config [DIR]/trial/wtctl.yaml
+
+"#]]);
+    sandbox
+        .wtctl_in(&trial, &["status", "--all"])
+        .code(0)
+        .stdout_eq(str![[r#"
+  WORKTREE[..]  BRANCH  ENVIRONMENT  CONFIG
+  [DIR]/app[..]  main    [..]
+* [DIR]/trial[..]  trial   [..]  [DIR]/trial/wtctl.yaml
+
+"#]]);
+    let all = sandbox.data(&trial, &["status", "--all"]);
+    assert_eq!(all["worktrees"][0]["config"], Value::Null);
+    assert_eq!(all["worktrees"][1]["config"], json!(file));
+    sandbox
+        .wtctl_in(&trial, &["validate"])
+        .code(0)
+        .stdout_eq(str![[r#"
+[DIR]/trial/wtctl.yaml is valid
+namespace app has the folder .
+it is the config in force for this worktree
+
+"#]]);
+
+    let moved = sandbox.path.join("moved");
+    let paths = [&trial, &moved].map(|path| path.to_str().unwrap());
+    sandbox.git(&project, &[&["worktree", "move"], &paths[..]].concat());
+    sandbox.assert_env(&moved, "A=2");
+
+    sandbox
+        .wtctl_in(&moved, &["attach", "--default-config"])
+        .code(0)
+        .stdout_eq(str![[r#"
+[DIR]/moved is already attached to environment [..]
+it uses the config of the project again
+
+"#]]);
+    sandbox.assert_env(&moved, "A=1");
+    assert_eq!(sandbox.data(&moved, &["status"])["environment"], id);
+}
+
+#[test]
+fn a_config_that_cannot_be_used_is_not_recorded() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project(&[("wtctl.yaml", &config("1"))]);
+    write(
+        &project,
+        &[("good.yaml", &config("2")), ("bad.yaml", "project: 1\n")],
+    );
+    let attach = |args: &[&str], code| {
+        let args = [&["attach"], args].concat();
+        sandbox.wtctl_in(&project, &args).code(code)
+    };
+
+    attach(&["--config", "bad.yaml"], 1);
+    assert!(!project.join(".wtctl").exists());
+    attach(&["--config", "good.yaml"], 0);
+    attach(&["--config", "bad.yaml"], 1);
+    attach(&["--config", "gone.yaml"], 1).stderr_eq(str![[r#"
+error[config_not_found]: there is no file gone.yaml
+
+"#]]);
+    attach(&["--config", "good.yaml", "--default-config"], 2);
+    sandbox.assert_env(&project, "A=2");
+
+    fs::remove_file(project.join("good.yaml")).unwrap();
+    sandbox
+        .wtctl_in(&project, &["env"])
+        .code(1)
+        .stderr_eq(str![[r#"
+error[config_not_found]: there is no file [DIR]/app/good.yaml, the config that this worktree was attached with; run `wtctl attach --default-config` to go back to the config of the project
+
+"#]]);
+}
+
+/// The choice belongs to the worktree it was made for, as long as that is
+/// attached.
+#[test]
+fn how_long_another_config_is_used() {
+    let sandbox = Sandbox::new();
+    let server = sandbox.serve(&[]);
+    let project = sandbox.project(&[("wtctl.yaml", &config("1"))]);
+    write(&project, &[("trial.yaml", &config("2"))]);
+    sandbox
+        .wtctl_in(&project, &["attach", "--config", "trial.yaml"])
+        .code(0);
+
+    let copy = sandbox.path.join("copy");
+    sandbox
+        .command("/bin/cp")
+        .arg("-a")
+        .args([&project, &copy])
+        .assert()
+        .success();
+    sandbox.wtctl_in(&copy, &["attach", "--override"]).code(0);
+    sandbox.assert_env(&copy, "A=1");
+
+    // The server has lost its records, and nobody asked for another config.
+    drop(server);
+    fs::remove_file(sandbox.database()).unwrap();
+    let _server = sandbox.serve(&[]);
+    sandbox.wtctl_in(&project, &["attach"]).code(0);
+    sandbox.assert_env(&project, "A=2");
+
+    sandbox.wtctl_in(&project, &["detach"]).code(0);
+    sandbox.wtctl_in(&project, &["attach"]).code(0);
+    sandbox.assert_env(&project, "A=1");
+}
+
+#[test]
+fn validate_checks_the_file_and_names_the_config_in_force() {
+    let sandbox = Sandbox::new();
+    let project = sandbox.project(&[("wtctl.yaml", &config("1"))]);
+    let validate = || sandbox.wtctl_in(&project, &["validate"]).code(0);
+
+    write(
+        &project,
+        &[("wtctl.yaml", &format!("# new\n{}", config("1")))],
+    );
+    validate().stdout_eq(str![[r#"
+[DIR]/app/wtctl.yaml is valid
+namespace app has the folder .
+main:wtctl.yaml is in force, and says the same
+
+"#]]);
+    write(&project, &[("wtctl.yaml", &config("2"))]);
+    validate().stdout_eq(str![[r#"
+[DIR]/app/wtctl.yaml is valid
+namespace app has the folder .
+main:wtctl.yaml is in force, and differs from this file
+commit the changes on the base branch to put them in force, or try them in this worktree with `wtctl attach --config <file>`
+
+"#]]);
+    assert_eq!(
+        sandbox.data(&project, &["validate"])["in_force"],
+        "main:wtctl.yaml"
+    );
+
+    write(&project, &[("wtctl.yaml", "project: w8n3r6ty\n")]);
+    sandbox.commit(&project);
+    write(&project, &[("wtctl.yaml", &config("1"))]);
+    sandbox
+        .wtctl_in(&project, &["validate", "--json"])
+        .code(0)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"data":{"config":"[DIR]/app/wtctl.yaml","namespaces":[{"name":"app","path":"."}],"in_force":"main:wtctl.yaml","in_force_error":{"code":"config_invalid","message":"main:wtctl.yaml: it has no namespace, and needs one for each app; for a single app, add `namespaces: {app: {path: .}}`","problems":[{"file":"main:wtctl.yaml","line":null,"key":null,"message":"it has no namespace, and needs one for each app; for a single app, add `namespaces: {app: {path: .}}`"}]}}}
+
+"#]]);
+    validate().stdout_eq(str![[r#"
+[DIR]/app/wtctl.yaml is valid
+namespace app has the folder .
+main:wtctl.yaml is in force, but cannot be used: main:wtctl.yaml: it has no namespace, and needs one for each app; for a single app, add `namespaces: {app: {path: .}}`
+commit a correction on the base branch, or use this file in this worktree with `wtctl attach --config <file>`
+
+"#]]);
+}
+
+/// Git holds only the path that a link leads to.
+#[test]
+fn validate_refuses_a_config_that_is_a_link() {
+    let sandbox = Sandbox::new();
+    let project = sandbox.repository("app", "main");
+    let root = "project: w8n3r6ty\ninclude: [web]\n";
+    write(&project, &[("root", root), ("web/app", "namespace: web\n")]);
+    symlink("root", project.join("wtctl.yaml")).unwrap();
+    symlink("app", project.join("web/wtctl.yaml")).unwrap();
+
+    sandbox
+        .wtctl_in(&project, &["validate"])
+        .code(1)
+        .stderr_eq(str![[r#"
+error[config_invalid]: the configs [DIR]/app/wtctl.yaml and [DIR]/app/web/wtctl.yaml have 2 problems
+[DIR]/app/wtctl.yaml: it is a symbolic link, and could not be read from the base branch; put the file itself here
+[DIR]/app/web/wtctl.yaml: it is a symbolic link, and could not be read from the base branch; put the file itself here
+
+"#]]);
+}
+
+/// `status --all` lists the environments of one project.
+#[test]
+fn an_environment_of_another_project_is_not_unknown() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project(&[("wtctl.yaml", &config("1"))]);
+    sandbox.wtctl_in(&project, &["attach"]).code(0);
+    let other = config("1").replace("w8n3r6ty", "abcd2345");
+    write(&project, &[("other.yaml", &other)]);
+    sandbox
+        .wtctl_in(&project, &["attach", "--config", "other.yaml"])
+        .code(0);
+
+    let all = sandbox.data(&project, &["status", "--all"]);
+    assert_eq!(
+        all["worktrees"],
+        json!([sandbox.data(&project, &["status"])])
+    );
+    assert_eq!(all["worktrees"][0]["state"], "attached");
+}
+
+#[test]
+fn an_app_that_only_a_branch_has_is_not_passed_over() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let root = "project: w8n3r6ty\nnamespace: app\ninclude: []\n";
+    let project = sandbox.project(&[("wtctl.yaml", root)]);
+    let branch = sandbox.attached_branch(&project, "branch");
+    let files = [
+        ("wtctl.yaml", &*root.replace("[]", "[api]")),
+        ("api/wtctl.yaml", "namespace: api\nvariables: {A: 1}\n"),
+    ];
+    write(&branch, &files);
+    sandbox.commit(&branch);
+    let api = branch.join("api");
+
+    sandbox
+        .wtctl_in(&api, &["env"])
+        .code(1)
+        .stdout_eq(str![""])
+        .stderr_eq(str![[r#"
+error[namespace_not_found]: [DIR]/branch/api/wtctl.yaml is not part of the project; add its folder to `include` in main:wtctl.yaml, or, until that is on the base branch `main`, use the config of this worktree with `wtctl attach --config <file>`, or choose a namespace with `--namespace <name>`
+
+"#]]);
+    sandbox
+        .wtctl_in(&api, &["attach", "--config", "../wtctl.yaml"])
+        .code(0);
+    sandbox.assert_env(&api, "A=1");
+}

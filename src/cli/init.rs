@@ -36,7 +36,7 @@ pub(super) async fn init(base_branch: Option<String>) -> Result<Init, Error> {
         (name, "the default branch of origin")
     } else {
         let reason = "because git knows no default branch of origin";
-        ("main".to_owned(), reason)
+        (git::USUAL_BRANCH.to_owned(), reason)
     };
     if !git::branch_exists(&name).await? {
         return Err(Error::BaseBranchNotFound { name });
@@ -93,7 +93,7 @@ impl fmt::Display for Init {
             "created {}\n\
              its project ID is {project}\n\
              its base branch is {base_branch}, {reason}\n\
-             commit the file, so that every worktree has it",
+             commit the file; every worktree follows the version that is committed on {base_branch}",
             self.config
         )
     }

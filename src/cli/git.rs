@@ -1,12 +1,23 @@
+use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
 use super::error::{Error, program_failure};
 
-const VARIABLES: [(&str, Option<&str>); 4] = [
+/// The base branch of a repository that says nothing about it.
+pub(super) const USUAL_BRANCH: &str = "main";
+
+const VARIABLES: [(&str, Option<&str>); 8] = [
     // Git tells some failures apart only in words.
     ("LC_ALL", Some("C")),
+    // In a clone that does not hold every file, git would get a missing one from
+    // the remote.
+    ("GIT_NO_LAZY_FETCH", Some("1")),
+    // They do not go together with `--literal-pathspecs`.
+    ("GIT_GLOB_PATHSPECS", None),
+    ("GIT_NOGLOB_PATHSPECS", None),
+    ("GIT_ICASE_PATHSPECS", None),
     // Git sets these for its hooks, and they would take the place of the
     // current folder.
     ("GIT_DIR", None),
@@ -91,28 +102,106 @@ pub(super) async fn default_branch() -> Result<Option<String>, Error> {
     Ok(reference.and_then(|r| r.strip_prefix("refs/remotes/origin/").map(str::to_owned)))
 }
 
+pub(super) struct Branch {
+    /// As git calls it, with `origin/` before the name of a branch there.
+    pub(super) name: String,
+    commit: String,
+}
+
+/// The branch called `name`, in the repository or else on `origin`.
+pub(super) async fn find_branch(name: &str) -> Result<Option<Branch>, Error> {
+    Ok(branch_among(&references().await?, name))
+}
+
 /// Whether there is a branch called `name`, in the repository or on `origin`.
 /// In a repository without commits, its current branch counts.
 pub(super) async fn branch_exists(name: &str) -> Result<bool, Error> {
-    // `refs/remotes/origin/HEAD` exists, but only points at a branch.
-    if name == "HEAD" {
-        return Ok(false);
-    }
-    // Asked about one name, git would look for a file, and find `main` for
-    // `Main` where the file system ignores case.
-    let output = git(&["for-each-ref", "--format=%(refname)"]).await?;
-    if !output.status.success() {
-        return Err(failure(&output));
-    }
-    let references = output.stdout;
-    if references.is_empty() {
+    let references = references().await?;
+    if references.is_empty() && name != "HEAD" {
         let current = answer(&["symbolic-ref", "--quiet", "--short", "HEAD"]).await?;
         return Ok(current.as_deref() == Some(name));
     }
-    let wanted = ["refs/heads/", "refs/remotes/origin/"].map(|prefix| format!("{prefix}{name}"));
-    Ok(references
-        .split(|byte| *byte == b'\n')
-        .any(|reference| wanted.iter().any(|w| w.as_bytes() == reference)))
+    Ok(branch_among(&references, name).is_some())
+}
+
+/// Every reference after the object it leads to, one on each line.
+async fn references() -> Result<Vec<u8>, Error> {
+    // Asked about one name, git would look for a file, and find `main` for
+    // `Main` where the file system ignores case.
+    let output = git(&["for-each-ref", "--format=%(objectname) %(refname)"]).await?;
+    if output.status.success() {
+        Ok(output.stdout)
+    } else {
+        Err(failure(&output))
+    }
+}
+
+fn branch_among(references: &[u8], name: &str) -> Option<Branch> {
+    // `refs/remotes/origin/HEAD` exists, but only points at a branch.
+    if name == "HEAD" {
+        return None;
+    }
+    ["", "origin/"].into_iter().find_map(|place| {
+        let folder = if place.is_empty() { "heads" } else { "remotes" };
+        let wanted = format!("refs/{folder}/{place}{name}");
+        let commit = references.split(|byte| *byte == b'\n').find_map(|line| {
+            let commit = line.strip_suffix(wanted.as_bytes())?.strip_suffix(b" ")?;
+            String::from_utf8(commit.to_vec()).ok()
+        })?;
+        Some(Branch {
+            name: format!("{place}{name}"),
+            commit,
+        })
+    })
+}
+
+/// The text of some files by their paths, or why one cannot be read.
+pub(super) type Texts = HashMap<String, Result<String, String>>;
+
+/// Reads files as they are on a branch. Their paths start at the root of the
+/// repository. A file that is not there is left out.
+pub(super) async fn files(branch: &Branch, paths: &[String]) -> Result<Texts, Error> {
+    // No path holds a NUL, and no program can be given one.
+    let paths: Vec<_> = paths
+        .iter()
+        .map(String::as_str)
+        .filter(|path| !path.contains('\0'))
+        .collect();
+    let mut texts = Texts::new();
+    // Without a path, git would list everything.
+    if paths.is_empty() {
+        return Ok(texts);
+    }
+    let list = ["--literal-pathspecs", "ls-tree", "-z", "--full-tree", "--"];
+    let Branch { name, commit } = branch;
+    let output = git(&[&list[..], &[commit], &paths].concat()).await?;
+    if !output.status.success() {
+        let fetch = format!("git ls-tree -r {name}");
+        return Err(unreadable(name, &output, &fetch));
+    }
+    // Each entry is `<mode> <type> <object>`, a tab and the path.
+    for entry in String::from_utf8_lossy(&output.stdout).split('\0') {
+        let Some((about, path)) = entry.split_once('\t') else {
+            continue;
+        };
+        let about: Vec<_> = about.split(' ').collect();
+        let text = match about[..] {
+            // Git has the path that the link leads to, and not what is there.
+            ["120000", ..] => Err("it is a symbolic link; commit the file itself".to_owned()),
+            [_, "blob", object] => {
+                let output = git(&["cat-file", "blob", object]).await?;
+                if !output.status.success() {
+                    let file = format!("{name}:{path}");
+                    return Err(unreadable(&file, &output, &format!("git show {file}")));
+                }
+                String::from_utf8(output.stdout)
+                    .map_err(|_| "cannot read it: it is not valid UTF-8".to_owned())
+            }
+            _ => Err("it is not a file".to_owned()),
+        };
+        texts.insert(path.to_owned(), text);
+    }
+    Ok(texts)
 }
 
 /// Asks git something that it answers with status 1 when there is no such
@@ -136,6 +225,16 @@ async fn git(args: &[&str]) -> Result<Output, Error> {
                 format!("cannot run `git`: {e}")
             })
         })
+}
+
+/// `what` could not be read. Most likely, the clone does not hold it, and
+/// `fetch` is the command that gets it.
+fn unreadable(what: &str, output: &Output, fetch: &str) -> Error {
+    Error::GitFailed(format!(
+        "cannot read {what}: {}; if this clone was made with `--filter`, run `{fetch}` to fetch \
+         what is missing",
+        failure(output)
+    ))
 }
 
 fn line(output: Output) -> Result<String, Error> {

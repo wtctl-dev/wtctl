@@ -65,6 +65,11 @@ branch. The way out is the config in the worktree, of which only `base_branch`
 is used. If the worktree has no config, the name is the one `wtctl init` would
 choose: the default branch of `origin`, or `main`.
 
+The worktree's config may be half edited. If wtctl fell back to the default
+then, a command would quietly use the config of another branch. So a name that
+was read before the error counts, and without one the command stops. The price
+is that a file with a conflict in it can stop the commands in that worktree.
+
 The `base_branch` in the config that is found there plays no part. The search
 ends after one step.
 
@@ -85,8 +90,13 @@ folders, and one `cat-file` for each config. The objects that `ls-tree` names
 are used, so that a commit in between does not mix two versions: the reference
 is turned into a commit once, at the start.
 
+In a clone that was made with `--filter`, git would fetch a missing file from
+the remote. `GIT_NO_LAZY_FETCH` keeps it from that, and the error says how to
+get the file. Git before 2.44 does not know this variable.
+
 An entry that is a symbolic link is refused as a problem of the config. Git
-would give the path it leads to in place of the content.
+would give the path it leads to in place of the content. `validate` refuses
+such a file in the worktree too, so that this shows before it is committed.
 
 Both commands were tried from a folder below the root. `cat-file` and `ls-tree`
 belong to git's stable plumbing.
@@ -108,7 +118,9 @@ the new file.
 or left behind without the environment it belongs to.
 
 A copy of a worktree that is attached with `--override` starts without a
-choice, because its `environment.json` is written anew.
+choice, because its `environment.json` is written anew. When the server no
+longer knows the environment, the choice is kept, also by the next `attach`:
+nobody asked for another config.
 
 The flag is on `attach` only. If `env` and `exec` had it too, it would have to
 be repeated for every command, and one that was forgotten would silently run
@@ -120,12 +132,18 @@ With `--config`, the file is read and checked before anything is written or
 the server is asked. In a worktree that is attached and without a flag,
 `attach` reads no config, as before.
 
-### 6. Platforms
+### 6. When `validate` says that two configs differ
+
+It compares what they mean to wtctl, and not their text. So a comment that was
+edited is no difference, and neither is another kind of line break. A config on
+the base branch that breaks a rule always differs.
+
+### 7. Platforms
 
 Nothing here depends on the operating system. Git gives paths with `/`
 everywhere.
 
-### 7. Tests
+### 8. Tests
 
 Through the binary, in repositories with several worktrees: the scenarios of
 the specs. `origin` is a second repository in the sandbox.

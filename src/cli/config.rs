@@ -1,0 +1,139 @@
+use std::path::{Path, PathBuf};
+
+use wtctl_config::{Config, Parts, ReadError, Source};
+
+use super::error::Error;
+use super::git::{self, Branch};
+
+/// The config that a command has to follow.
+pub(super) struct InForce {
+    pub(super) config: Config,
+    /// The base branch, if the config was read from it.
+    pub(super) branch: Option<String>,
+}
+
+/// Finds the config that is in force for a worktree. `chosen` is the file that
+/// the worktree was attached with, if it was attached with one.
+pub(super) async fn in_force(root: &Path, chosen: Option<&Path>) -> Result<InForce, Error> {
+    let from_disk = |config| InForce {
+        config,
+        branch: None,
+    };
+    if chosen.is_some() {
+        return wtctl_config::read(root, chosen)
+            .map(from_disk)
+            .map_err(|error| not_on_disk(error, chosen));
+    }
+    let branch = base_branch(root).await?;
+    if let Some(branch) = &branch
+        && let Some(parts) = on_branch(branch).await?
+    {
+        return match parts.finish() {
+            Ok(config) => Ok(InForce {
+                config,
+                branch: Some(branch.name.clone()),
+            }),
+            Err(error) => Err(not_on_disk(error, None)),
+        };
+    }
+    // A new project works before its config is merged.
+    wtctl_config::read(root, None)
+        .map(from_disk)
+        .map_err(|error| match (&error, &branch) {
+            (ReadError::NotFound(_), Some(Branch { name, .. })) => Error::ConfigNotFound(format!(
+                "there is no config in {} or on the base branch `{name}`; {CREATE_ONE}",
+                root.display()
+            )),
+            _ => not_on_disk(error, None),
+        })
+}
+
+/// The root config on the base branch, with what it includes. There is nothing
+/// when that branch has none.
+pub(super) async fn on_base_branch(root: &Path) -> Result<Option<Parts>, Error> {
+    match base_branch(root).await? {
+        Some(branch) => on_branch(&branch).await,
+        None => Ok(None),
+    }
+}
+
+const CREATE_ONE: &str = "run `wtctl init` to create one, or switch to a branch that has it";
+
+/// `chosen` is the file that was read in place of the worktree's own config.
+pub(super) fn not_on_disk(error: ReadError, chosen: Option<&Path>) -> Error {
+    match error {
+        ReadError::Invalid(problems) => Error::ConfigInvalid(problems),
+        ReadError::NotFound(path) => Error::ConfigNotFound(if chosen.is_some() {
+            format!(
+                "there is no file {}, the config that this worktree was attached with; run \
+                 `wtctl attach --default-config` to go back to the config of the project",
+                path.display()
+            )
+        } else {
+            format!("there is no config in {}; {CREATE_ONE}", path.display())
+        }),
+    }
+}
+
+/// The name of the base branch is in the config, which is on the base branch.
+/// So the worktree's own config is asked for the name, and for nothing else.
+async fn base_branch(root: &Path) -> Result<Option<Branch>, Error> {
+    let name = wtctl_config::base_branch(root).map_err(|error| not_on_disk(error, None))?;
+    let name = match name {
+        Some(name) => name,
+        None => git::default_branch()
+            .await?
+            .unwrap_or_else(|| git::USUAL_BRANCH.to_owned()),
+    };
+    git::find_branch(&name).await
+}
+
+async fn on_branch(branch: &Branch) -> Result<Option<Parts>, Error> {
+    let root = wtctl_config::paths_in(".");
+    let mut texts = git::files(branch, &root).await?;
+    let found_in = |folder: &str, texts: &mut git::Texts| {
+        let paths = wtctl_config::paths_in(folder).into_iter();
+        paths
+            .filter_map(|path| {
+                let text = texts.remove(&path)?;
+                let file = format!("{}:{path}", branch.name);
+                Some(Source { file, text })
+            })
+            .collect::<Vec<_>>()
+    };
+    let Some(mut parts) = Parts::new(found_in(".", &mut texts)) else {
+        return Ok(None);
+    };
+    let paths: Vec<_> = parts
+        .folders()
+        .iter()
+        .flat_map(|folder| wtctl_config::paths_in(folder))
+        .collect();
+    let mut texts = git::files(branch, &paths).await?;
+    parts.include(|folder| Ok(found_in(folder, &mut texts)));
+    Ok(Some(parts))
+}
+
+/// Checks a file that a person named as the config of a worktree, and returns
+/// its path. In the worktree, that starts with `root` whatever links the person
+/// went through.
+pub(super) fn choose(root: &Path, file: &Path) -> Result<PathBuf, Error> {
+    let missing = || Error::ConfigNotFound(format!("there is no file {}", file.display()));
+    let (Some(folder), Some(name)) = (file.parent(), file.file_name()) else {
+        return Err(missing());
+    };
+    let folder = Path::new(".").join(folder);
+    let path = folder.canonicalize().map_err(|_| missing())?.join(name);
+    if !path.is_file() {
+        return Err(missing());
+    }
+    let path = match root.canonicalize().map(|root| path.strip_prefix(root)) {
+        Ok(Ok(inside)) => root.join(inside),
+        _ => path,
+    };
+    match wtctl_config::read(root, Some(&path)) {
+        Ok(_) => Ok(path),
+        Err(ReadError::Invalid(problems)) => Err(Error::ConfigInvalid(problems)),
+        Err(ReadError::NotFound(_)) => Err(missing()),
+    }
+}

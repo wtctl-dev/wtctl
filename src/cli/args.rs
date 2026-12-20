@@ -1,4 +1,5 @@
 use std::ffi::OsString;
+use std::path::PathBuf;
 
 use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
@@ -61,6 +62,15 @@ pub(super) enum Command {
         /// own
         #[arg(long = "override")]
         even_a_copy: bool,
+
+        /// Make this worktree use a config of its own, such as one with changes
+        /// to try out, in place of the one on the base branch
+        #[arg(long, value_name = "FILE")]
+        config: Option<PathBuf>,
+
+        /// Make this worktree use the config on the base branch again
+        #[arg(long, conflicts_with = "config")]
+        default_config: bool,
     },
 
     /// Remove the environment of the current worktree

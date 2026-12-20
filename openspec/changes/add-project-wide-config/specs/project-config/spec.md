@@ -72,6 +72,23 @@ branch. When there is neither, the base branch counts as having no config.
   different configs
 - **THEN** the config of the branch in the repository is in force
 
+### Requirement: A base branch that cannot be told
+When the root config in the worktree cannot be read far enough to tell which
+base branch it names, the command SHALL fail with the error code
+`config_invalid` and SHALL NOT use another branch in its place. Any other
+problem of that config SHALL NOT matter here.
+
+#### Scenario: A config that is being edited
+- **WHEN** the config in the worktree is not valid YAML, `base_branch: develop`
+  can still be read in it, and `wtctl env` is run
+- **THEN** it prints the value that is committed on `develop`
+
+#### Scenario: Nobody can tell the base branch
+- **WHEN** the config in the worktree cannot be read up to its `base_branch` and
+  `wtctl env` is run
+- **THEN** the command fails with the error code `config_invalid`
+- **AND** the message names the file in the worktree
+
 ### Requirement: No contact with a remote
 wtctl SHALL NOT fetch in order to read the config.
 
@@ -115,9 +132,34 @@ worktree. Other worktrees SHALL NOT be affected.
 ### Requirement: What validate checks
 `wtctl validate` SHALL check files on the disk: the one chosen with `--config`,
 or else the root config of the current worktree, and those it includes. It
-SHALL NOT fail because of the config on the base branch.
+SHALL NOT fail because of the config on the base branch, also when git cannot
+read that one.
 
 #### Scenario: The base branch has a broken config
 - **WHEN** the config on the base branch breaks a rule, the worktree has a
   corrected one, and `wtctl validate` is run
 - **THEN** the command succeeds
+
+### Requirement: A config in force that cannot be used
+When the config in force cannot be used, `wtctl validate` SHALL say why. In
+JSON, `in_force_error` SHALL hold the same fields as the `error` of a command
+that fails because of it, and SHALL be `null` otherwise. `in_force` SHALL be
+`null` when the file cannot be told.
+
+#### Scenario: The reason is shown
+- **WHEN** the config on `main` breaks a rule, the worktree has a corrected one,
+  and `wtctl validate --json` is run
+- **THEN** `data.in_force` is `main:wtctl.yaml`
+- **AND** `data.in_force_error.problems` holds the problem
+
+### Requirement: A config that is a symbolic link
+`wtctl validate` SHALL fail with the error code `config_invalid` when the root
+config of the worktree or an included one is a symbolic link, because it could
+not be read from the base branch. This SHALL NOT hold for a file that was chosen
+with `--config`.
+
+#### Scenario: A linked config
+- **WHEN** `wtctl.yaml` is a symbolic link to a valid config and
+  `wtctl validate` is run
+- **THEN** the command fails with the error code `config_invalid`
+- **AND** the message names `wtctl.yaml`

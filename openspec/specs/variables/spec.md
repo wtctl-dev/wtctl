@@ -1,0 +1,120 @@
+# variables Specification
+
+## Purpose
+
+The environment variables wtctl gives to an app: which namespace a command
+works on, which variables that namespace has, and how they are handed over.
+How variables are declared belongs to the project config.
+
+## Requirements
+
+### Requirement: The namespace of a folder
+A command that works on a namespace SHALL take the one whose folder contains
+the current folder. When there are several, it SHALL take the one whose folder
+is the deepest.
+
+#### Scenario: A folder inside an app
+- **WHEN** `app` has the folder `.` and `web` has `apps/web`, and `wtctl env`
+  is run in `apps/web/src`
+- **THEN** it prints the variables of `web`
+
+#### Scenario: Any other folder
+- **WHEN** `app` has the folder `.` and `web` has `apps/web`, and `wtctl env`
+  is run in `docs`
+- **THEN** it prints the variables of `app`
+
+#### Scenario: A folder whose name starts the same
+- **WHEN** `app` has the folder `.` and `web` has `apps/web`, and `wtctl env`
+  is run in `apps/web-admin`
+- **THEN** it prints the variables of `app`
+
+### Requirement: Naming a namespace
+Such a command SHALL accept `--namespace <name>`, which takes the place of the
+current folder.
+
+#### Scenario: The flag is given
+- **WHEN** `wtctl env --namespace web` is run at the root of the worktree
+- **THEN** it prints the variables of `web`
+
+### Requirement: No such namespace
+When the current folder is in no namespace, and when `--namespace` names one
+that the config does not have, the command SHALL fail with the error code
+`namespace_not_found`. The message SHALL list the namespaces.
+
+#### Scenario: Nothing is declared for the root
+- **WHEN** the only namespace is `web` with the folder `apps/web`, and
+  `wtctl env` is run at the root of the worktree
+- **THEN** the command fails with the error code `namespace_not_found`
+- **AND** the message names `web`
+
+#### Scenario: A name that does not exist
+- **WHEN** `wtctl env --namespace wbe` is run
+- **THEN** the command fails with the error code `namespace_not_found`
+
+### Requirement: The env command
+`wtctl env` SHALL print the variables of one namespace, and no variable of
+another. It SHALL change nothing.
+
+#### Scenario: Two namespaces
+- **WHEN** `app` declares `LOG_LEVEL: debug` and `web` declares
+  `LOG_LEVEL: info`, and `wtctl env --namespace web` is run
+- **THEN** the only value of `LOG_LEVEL` in the output is `info`
+
+### Requirement: An attached worktree is needed
+`env` SHALL work only in an attached worktree. When the worktree is not
+attached, or the server does not know its environment, the command SHALL fail
+with the error code `not_attached`, and the message SHALL name `wtctl attach`.
+In a copy, it SHALL fail with `worktree_copied`. Without a server, it SHALL
+fail with `server_not_running` when the worktree names an environment.
+
+#### Scenario: A worktree that is not attached
+- **WHEN** `wtctl env` is run in a worktree that is not attached
+- **THEN** the command fails with the error code `not_attached`
+- **AND** the message names `wtctl attach`
+
+#### Scenario: A copy
+- **WHEN** `wtctl env` is run in a copy of an attached worktree
+- **THEN** the command fails with the error code `worktree_copied`
+
+### Requirement: The output of env
+In JSON, `data` SHALL hold the strings `environment` and `namespace`, and
+`variables`, a list of objects with the strings `name` and `value`, sorted by
+name. In human form, each variable SHALL be printed as `NAME=value`, sorted by
+name, with the value quoted for a POSIX shell when it needs to be. zsh SHALL
+read the same value.
+
+#### Scenario: JSON
+- **WHEN** `web` declares `PORT: 3000` and `wtctl env --json` is run in its
+  folder
+- **THEN** `data.namespace` is `web`
+- **AND** `data.variables` is `[{"name":"PORT","value":"3000"}]`
+
+#### Scenario: A value with a space
+- **WHEN** a namespace declares `GREETING: it's me` and `wtctl env` is run
+- **THEN** a POSIX shell that evaluates the output has `GREETING` set to
+  `it's me`
+
+### Requirement: A config that is not included
+When the current folder, or one between it and the folder of the namespace it
+would belong to, holds a config that is not part of the project's config, the
+command SHALL fail with the error code `namespace_not_found`. The message SHALL
+name that file and `include`. When the root config uses `namespaces`, it SHALL
+NOT advise to add the folder to `include`, because the two do not go together.
+With `--namespace`, this SHALL NOT be checked.
+
+#### Scenario: A new app was not added to the list
+- **WHEN** the root config has the namespace `app` with the folder `.`,
+  `apps/api/wtctl.yaml` is not included, and `wtctl env` is run in `apps/api`
+- **THEN** the command fails with the error code `namespace_not_found`
+- **AND** the message names `apps/api/wtctl.yaml` and `include`
+
+#### Scenario: A second config in the other form
+- **WHEN** the root config declares `web` under `namespaces` with the folder
+  `apps/web`, `apps/web/wtctl.yaml` exists, and `wtctl env` is run in
+  `apps/web`
+- **THEN** the command fails with the error code `namespace_not_found`
+- **AND** the message says to put the settings into `namespaces`
+
+#### Scenario: The namespace is named
+- **WHEN** `wtctl env --namespace app` is run in the same folder
+- **THEN** it prints the variables of `app`

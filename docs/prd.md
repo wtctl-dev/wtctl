@@ -146,7 +146,7 @@ sessions.
 | Pool | The set of worktrees that are kept and reused, so dependencies and build caches stay warm. |
 | Lease | A pooled worktree's assignment to a session, recorded until the worktree is returned. |
 | Hook | A script the project supplies, which wtctl runs at a lifecycle point. |
-| Project config | The committed file that declares namespaces, resources, variables and hooks. |
+| Project config | The committed file, or files, that declare namespaces, resources, variables and hooks. |
 | Server | wtctl running in the background. It keeps the registry and the vault, and does unattended work. |
 | Registry | The server's record of every project, worktree, environment, resource, port and lease. |
 | Vault | The server's store of secret values: the credentials wtctl generates, and the values a developer supplies. |
@@ -303,19 +303,23 @@ and may change until 1.0.
 
 ### Project config
 
-- **CFG-1** (phase 1). One committed file declares a project's namespaces,
-  resources, variables, hooks, files to copy and cache directories. It can be
-  TOML (`wtctl.toml`) or YAML (`wtctl.yaml` or `wtctl.yml`), with one schema
-  for both.
-- **CFG-2** (phase 1). wtctl reads the config from the worktree root by
-  default. A flag can point it at another file. wtctl records that choice at
-  attach, so later commands in the worktree need no flag.
-- **CFG-3** (phase 1). The root file can pull in other files, so each app in
-  a monorepo can keep its own.
+- **CFG-1** (phase 1). The committed config declares a project's namespaces,
+  resources, variables, hooks, files to copy and cache directories. It is one
+  file at the root, or is split as CFG-3 says. A file can be TOML
+  (`wtctl.toml`) or YAML (`wtctl.yaml` or `wtctl.yml`), with one schema for
+  both.
+- **CFG-2** (phase 1). A flag of `attach` can point a worktree at another
+  config file, such as the one it has checked out. wtctl records that choice,
+  so later commands in the worktree need no flag.
+- **CFG-3** (phase 1). The developer chooses between two forms, which are not
+  mixed. The root file declares every namespace, or it lists the folders whose
+  own config files declare one namespace each.
 - **CFG-4** (phase 1). If more than one config file exists in a folder, wtctl
   stops with an error.
-- **CFG-5** (phase 1). One config is in force for the whole project. It does
-  not change with the branch that a worktree has checked out.
+- **CFG-5** (phase 1). One config is in force for the whole project: the one
+  committed on the base branch. It does not change with the branch that a
+  worktree has checked out. Until the base branch has a config, a worktree
+  uses its own.
 - **CFG-6** (phase 1). The committed config holds no secrets. Secret values
   live in the vault.
 - **CFG-7** (phase 1). `wtctl validate` reports errors with file, line and
@@ -331,15 +335,13 @@ and may change until 1.0.
 ### Namespaces
 
 - **NS-1** (phase 1). A namespace is a named group of resources and
-  variables. Every variable declared in a namespace is scoped to it, so two
-  namespaces can each have a `DATABASE_URL`.
-- **NS-2** (phase 1). Variables declared outside any namespace are visible in
-  all of them.
+  variables. Every variable belongs to a namespace, also in a project with a
+  single app, and is scoped to it, so two namespaces can each have a
+  `DATABASE_URL`.
 - **NS-3** (phase 1). One namespace can refer to another's values, so one app
   can be given the address of another.
-- **NS-4** (phase 1). Commands select a namespace by name. A namespace may
-  name a folder, and commands run inside that folder select it without the
-  flag.
+- **NS-4** (phase 1). Every namespace has a folder, and commands run inside
+  that folder select it. A flag selects a namespace by name.
 - **NS-5** (phase 1). An environment holds every namespace in the config.
 - **NS-6** (phase 2). `wtctl attach` can take only chosen namespaces. The
   variables of the others resolve to the main checkout's environment.
@@ -715,7 +717,6 @@ Each is settled in the OpenSpec change named, not before.
 | --- | --- |
 | Where does wtctl create worktrees when the project config does not say? | Phase 1 |
 | Where does a destroy hook run when its worktree no longer exists? | Phase 1 |
-| How does one project config stay in force while its worktrees are on different branches? | Phase 1 |
 | Must two commands in the same worktree be kept from changing its environment at the same time? | Phase 1 |
 | What moves an environment out of "Provisioning" when the command that was setting it up was killed? | Phase 1 |
 | Which sandbox settings do Claude Code and Codex need? | Phase 1 |

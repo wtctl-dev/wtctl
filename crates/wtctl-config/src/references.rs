@@ -37,7 +37,11 @@ pub(crate) fn order(
                 found.push(index);
             } else {
                 let has_namespace = namespaces.contains_key(&target.namespace);
-                problems.push(variable.place.problem(missing(&target, has_namespace)));
+                let problem = variable.place.problem(missing(&target, has_namespace));
+                problems.push(Problem {
+                    missing_variable: has_namespace.then_some(target.name),
+                    ..problem
+                });
             }
         }
         refers_to.push(found);
@@ -232,6 +236,13 @@ variables:
         };
         assert_eq!(needed("api"), ["web.D", "api.B", "api.C", "api.A", "api.E"]);
         assert_eq!(needed("web"), ["web.D", "api.E", "web.F"]);
+    }
+
+    /// As in a shell, this is how a variable that the caller has is added to.
+    #[test]
+    fn a_variable_can_refer_to_one_of_the_shell_with_its_own_name() {
+        let api = "namespace: api\nvariables: {NODE_OPTIONS: '${shell.NODE_OPTIONS} --inspect'}";
+        assert!(read(api, "namespace: web").is_ok());
     }
 
     /// Each of these mistakes keeps a variable out of the project that is written

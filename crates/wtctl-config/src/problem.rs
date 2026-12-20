@@ -12,6 +12,10 @@ pub struct Problem {
     /// The setting after those it is in, with dots between them.
     pub key: Option<String>,
     pub message: String,
+    /// The variable that a reference names and its namespace does not have. The
+    /// shell may have one of that name, which this crate cannot tell.
+    #[serde(skip)]
+    pub missing_variable: Option<String>,
 }
 
 impl fmt::Display for Problem {

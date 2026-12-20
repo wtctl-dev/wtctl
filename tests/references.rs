@@ -1,4 +1,4 @@
-//! Variables that refer to others.
+//! Variables that refer to others, and to those of the shell.
 
 #![expect(
     clippy::needless_raw_string_hashes,
@@ -12,6 +12,7 @@ use std::fmt::Write;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use snapbox::cmd::{Command, cargo_bin};
 use snapbox::str;
 
 use sandbox::Sandbox;
@@ -28,6 +29,15 @@ impl Sandbox {
             write(&project, name, variables);
         }
         project
+    }
+
+    /// wtctl in the folder of `web`, in a shell with these variables.
+    fn in_web(&self, project: &Path, args: &[&str], shell: &[(&str, &str)]) -> Command {
+        self.command(cargo_bin!("wtctl"))
+            .current_dir(project.join("web"))
+            .args(args)
+            .env_remove("DEV_DB")
+            .envs(shell.iter().copied())
     }
 }
 
@@ -102,4 +112,107 @@ error[variable_too_long]: the variable web.V23 is too long: with the values of i
 
 "#]]);
     assert_eq!(runs(), "started\n");
+}
+
+const WEB_WITH_SHELL: &str = "  DATABASE_URL: ${shell.DEV_DB}
+  DATA_DIR: ${shell.HOME}/${shell.REGION}
+  LOG_LEVEL: debug
+";
+
+#[test]
+fn a_missing_variable_of_the_shell_is_a_warning() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    // Nobody is told about `api`, because only `web` is used.
+    let project = sandbox.project("  KEY: ${shell.API_KEY}\n", WEB_WITH_SHELL);
+    sandbox.wtctl_in(&project, &["attach"]).code(0);
+
+    sandbox
+        .in_web(&project, &["env"], &[("REGION", "eu")])
+        .assert()
+        .code(0)
+        .stdout_eq(str![[r#"
+DATA_DIR=[DIR]/home/eu
+LOG_LEVEL=debug
+
+"#]])
+        .stderr_eq(str![[r#"
+warning: web.DATABASE_URL is not set, because the shell has no variable DEV_DB
+
+"#]]);
+    sandbox
+        .in_web(&project, &["env", "--json"], &[("REGION", "us")])
+        .assert()
+        .code(0)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"data":{"environment":"[..]","namespace":"web","variables":[{"name":"DATA_DIR","value":"[DIR]/home/us"},{"name":"LOG_LEVEL","value":"debug"}],"warnings":[{"name":"DATABASE_URL","message":"web.DATABASE_URL is not set, because the shell has no variable DEV_DB"}]}}
+
+"#]])
+        .stderr_eq(str![""]);
+    sandbox
+        .in_web(&project, &["env"], &[("REGION", "eu"), ("DEV_DB", "")])
+        .assert()
+        .code(0)
+        .stdout_eq(str![[r#"
+DATABASE_URL=
+DATA_DIR=[DIR]/home/eu
+LOG_LEVEL=debug
+
+"#]])
+        .stderr_eq(str![""]);
+}
+
+/// What the caller has could be the production database.
+#[test]
+fn a_program_does_not_get_the_value_of_the_caller_in_place_of_a_missing_one() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project("  PORT: 1\n", WEB_WITH_SHELL);
+    sandbox.wtctl_in(&project, &["attach"]).code(0);
+
+    let caller = [
+        ("REGION", "eu"),
+        ("DATABASE_URL", "production"),
+        ("SHELL", "/bin/sh"),
+    ];
+    let script = "echo ${DATABASE_URL-none} $LOG_LEVEL; echo started >&2";
+    let exec = ["--json", "exec", "/bin/sh", "-c", script];
+    for command in [
+        sandbox.in_web(&project, &exec, &caller),
+        sandbox.in_web(&project, &["shell"], &caller).stdin(script),
+    ] {
+        command
+            .assert()
+            .code(0)
+            .stdout_eq(str![[r#"
+none debug
+
+"#]])
+            .stderr_eq(str![[r#"
+warning: web.DATABASE_URL is not set, because the shell has no variable DEV_DB
+started
+
+"#]]);
+    }
+}
+
+#[test]
+fn whoever_forgot_the_prefix_of_the_shell_is_told_so() {
+    let sandbox = Sandbox::new();
+    let project = sandbox.project("  PORT: 1\n", "  DATA_DIR: ${HOME}/data\n");
+    sandbox
+        .in_web(&project, &["validate"], &[])
+        .assert()
+        .code(1)
+        .stderr_eq(str![[r#"
+error[config_invalid]: [DIR]/app/web/wtctl.yaml:3: variables.DATA_DIR: it refers to `web.HOME`, but `web` has no such variable; for the text `${`, write `$${`; for the variable of the shell, write `${shell.HOME}`
+
+"#]]);
+
+    write(&project, "web", "  DATA_DIR: ${shell.NO_SUCH_VARIABLE}\n");
+    sandbox
+        .in_web(&project, &["validate"], &[])
+        .assert()
+        .code(0)
+        .stderr_eq(str![""]);
 }

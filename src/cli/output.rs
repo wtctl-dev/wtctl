@@ -71,6 +71,25 @@ pub(super) fn nothing(format: Format) -> ExitCode {
     }
 }
 
+/// Prints warnings where they do not mix with the result. A command whose JSON
+/// document holds them does not print them too.
+pub(super) fn warnings(warnings: &[impl Display]) {
+    let mut lines = String::new();
+    for warning in warnings {
+        lines.push_str("warning: ");
+        for c in warning.to_string().chars() {
+            if c.is_control() {
+                lines.extend(c.escape_default());
+            } else {
+                lines.push(c);
+            }
+        }
+        lines.push('\n');
+    }
+    // A command does not fail because nobody can read its warnings.
+    let _ = io::stderr().write_all(lines.as_bytes());
+}
+
 pub(super) fn failure(error: &Error, format: Format) -> ExitCode {
     let code = error.code();
     let status = ExitCode::from(code.exit_status());

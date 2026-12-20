@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use wtctl_config::{Config, Parts, ReadError, Source};
+use wtctl_config::{Config, Parts, Problem, ReadError, Source};
 
 use super::error::Error;
 use super::git::{self, Branch};
@@ -74,7 +74,7 @@ const CREATE_ONE: &str = "run `wtctl init` to create one, or switch to a branch 
 /// `chosen` is the file that was read in place of the worktree's own config.
 pub(super) fn not_on_disk(error: ReadError, chosen: Option<&Path>) -> Error {
     match error {
-        ReadError::Invalid(problems) => Error::ConfigInvalid(problems),
+        ReadError::Invalid(problems) => invalid(problems),
         ReadError::NotFound(path) => Error::ConfigNotFound(if chosen.is_some() {
             format!(
                 "there is no file {}, the config that this worktree was attached with; run \
@@ -85,6 +85,19 @@ pub(super) fn not_on_disk(error: ReadError, chosen: Option<&Path>) -> Error {
             format!("there is no config in {}; {CREATE_ONE}", path.display())
         }),
     }
+}
+
+/// Whoever forgot the prefix `shell.` is told so.
+fn invalid(mut problems: Vec<Problem>) -> Error {
+    for problem in &mut problems {
+        if let Some(name) = &problem.missing_variable
+            && std::env::var_os(name).is_some()
+        {
+            let advice = format!("; for the variable of the shell, write `${{shell.{name}}}`");
+            problem.message.push_str(&advice);
+        }
+    }
+    Error::ConfigInvalid(problems)
 }
 
 /// The name of the base branch is in the config, which is on the base branch.
@@ -145,7 +158,7 @@ pub(super) fn choose(root: &Path, file: &Path) -> Result<PathBuf, Error> {
     };
     match wtctl_config::read(root, Some(&path)) {
         Ok(_) => Ok(path),
-        Err(ReadError::Invalid(problems)) => Err(Error::ConfigInvalid(problems)),
+        Err(ReadError::Invalid(problems)) => Err(invalid(problems)),
         Err(ReadError::NotFound(_)) => Err(missing()),
     }
 }

@@ -136,6 +136,7 @@ fn only_one(found: Vec<Source>) -> Option<Result<(String, String), Problem>> {
             line: None,
             key: None,
             message,
+            missing_variable: None,
         }),
     })
 }

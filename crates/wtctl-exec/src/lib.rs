@@ -70,8 +70,7 @@ pub async fn run(program: &str, args: &[OsString]) -> io::Result<Ended> {
 }
 
 /// Runs a program in `directory`, and waits for it to end. It gets the
-/// environment of this process, in which each of `variables` is set to its
-/// value, or removed when it has none.
+/// environment of this process, changed as `variables` says.
 pub async fn run_in(
     directory: &Path,
     program: &str,
@@ -83,12 +82,7 @@ pub async fn run_in(
         reason = "this crate is where programs are started"
     )]
     let mut command = tokio::process::Command::new(program);
-    for (name, value) in variables {
-        match value {
-            Some(value) => command.env(name, value),
-            None => command.env_remove(name),
-        };
-    }
+    change_environment(command.as_std_mut(), variables.iter().copied());
     command
         .args(args)
         .current_dir(directory)
@@ -98,21 +92,35 @@ pub async fn run_in(
 }
 
 /// Runs a program in the place of this process. It gets the environment of this
-/// process with `variables` set, and is looked for on the `PATH` in there.
+/// process, changed as `variables` says, and is looked for on the `PATH` in there.
 /// Returns only when the program cannot be run.
 #[must_use]
 pub fn replace_with<'a>(
     program: &OsStr,
     args: &[OsString],
-    variables: impl IntoIterator<Item = (&'a str, &'a str)>,
+    variables: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
 ) -> io::Error {
     #[expect(
         clippy::disallowed_methods,
         reason = "this crate is where programs are started"
     )]
     let mut command = Command::new(program);
-    command.args(args).envs(variables);
+    command.args(args);
+    change_environment(&mut command, variables);
     wtctl_platform::replace(&mut command)
+}
+
+/// Sets each variable to its value, or removes it when it has none.
+fn change_environment<'a>(
+    command: &mut Command,
+    variables: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
+) {
+    for (name, value) in variables {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
+    }
 }
 
 #[cfg(test)]

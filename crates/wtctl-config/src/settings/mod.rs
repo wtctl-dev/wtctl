@@ -1,3 +1,6 @@
+mod generator;
+mod shape;
+
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
@@ -7,7 +10,9 @@ use serde_saphyr::{
 };
 use wtctl_model::Id;
 
-use crate::{Namespace, Problem};
+use crate::{Namespace, Problem, Value};
+use generator::generator;
+use shape::Shape;
 
 /// What the configs of a project say, as far as they keep to the rules. It
 /// starts with the root config, and takes the included ones one by one.
@@ -25,7 +30,7 @@ pub(crate) struct Project {
     pub(crate) include: Option<Vec<Folder>>,
     /// The rules that are broken.
     pub(crate) problems: Vec<Problem>,
-    /// The settings that wtctl does not know.
+    /// The settings and the names of ranges that wtctl does not know.
     pub(crate) unknown: Vec<Problem>,
     /// The folders of the namespaces in the root config.
     pub(crate) folders: Vec<Folder>,
@@ -60,6 +65,8 @@ struct Report {
     keys: Vec<String>,
     /// What to say when the next thing is of the wrong kind.
     wrong_kind: &'static str,
+    /// The shape of what is about to be read.
+    shape: Shape,
     /// It is here and not in the section, because it is still of use when the
     /// reading cannot go on to the end.
     base_branch: Option<String>,
@@ -191,6 +198,7 @@ fn parse<S: Section + Default>(file: &str, text: &str) -> (Option<S>, Report) {
         file: file.to_owned(),
         keys: Vec::new(),
         wrong_kind: "",
+        shape: Shape::default(),
         base_branch: None,
         problems: Vec::new(),
         unknown: Vec::new(),
@@ -206,8 +214,11 @@ fn parse<S: Section + Default>(file: &str, text: &str) -> (Option<S>, Report) {
     };
 
     // Without this, nothing would tell text that is not YAML from a setting of
-    // the wrong kind.
-    let checked = serde_saphyr::from_str_with_options::<IgnoredAny>(text, options.clone());
+    // the wrong kind. It also finds out which settings hold settings. The parser
+    // has to be asked for a text or for settings, and when it is asked for
+    // whatever is there, `1.10` becomes a number.
+    let checked = serde_saphyr::from_str_with_options::<Shape>(text, options.clone())
+        .map(|shape| report.shape = shape);
     let read = serde_saphyr::with_deserializer_from_str_with_options(text, options, |yaml| {
         let section = S::default();
         let report = &mut report;
@@ -227,8 +238,8 @@ fn parse<S: Section + Default>(file: &str, text: &str) -> (Option<S>, Report) {
             report.problems = vec![problem];
             None
         }
-        (Ok(_), Ok(section)) => Some(section),
-        (Ok(_), Err(error)) => {
+        (Ok(()), Ok(section)) => Some(section),
+        (Ok(()), Err(error)) => {
             let problem = report.at(line_of(&error), report.wrong_kind);
             report.problems.push(problem);
             None
@@ -266,7 +277,7 @@ struct Root {
     namespaces: BTreeMap<String, Namespace>,
     include: Option<(u64, Include)>,
     namespace: Option<(u64, Option<String>)>,
-    variables: Option<(u64, BTreeMap<String, String>)>,
+    variables: Option<(u64, BTreeMap<String, Value>)>,
 }
 
 #[derive(Default)]
@@ -367,7 +378,7 @@ impl Section for Root {
 #[derive(Default)]
 struct Included {
     namespace: Option<(u64, Option<String>)>,
-    variables: BTreeMap<String, String>,
+    variables: BTreeMap<String, Value>,
 }
 
 impl Section for Included {
@@ -536,7 +547,7 @@ impl Section for OneNamespace {
 
 #[derive(Default)]
 struct Variables {
-    by_name: BTreeMap<String, String>,
+    by_name: BTreeMap<String, Value>,
 }
 
 impl Section for Variables {
@@ -556,14 +567,23 @@ impl Section for Variables {
         } else if key.starts_with("WTCTL_") {
             report.broken(line, "names that start with `WTCTL_` are kept for wtctl");
         }
-        if let Some(value) = text(values, report)? {
+        if report.shape.0.is_some() {
+            if let Some(generator) = generator(line, values, report)? {
+                let value = Value::Generated(generator);
+                self.by_name.insert(key.to_owned(), value);
+            }
+            return Ok(());
+        }
+        report.wrong_kind = "it must be a single text, number or boolean, or a generator, such as \
+            `{generate: port}`";
+        if let Some(value) = values.next_value::<Option<String>>()? {
             if value.contains('\0') {
                 report.broken(
                     line,
                     "it holds a NUL character, which no environment variable can",
                 );
             }
-            self.by_name.insert(key.to_owned(), value);
+            self.by_name.insert(key.to_owned(), Value::Text(value));
         } else {
             report.broken(line, "it has no value; write `\"\"` for an empty one");
         }
@@ -686,12 +706,14 @@ impl<'de, S: Section> Visitor<'de> for Reading<'_, S> {
             report,
         } = self;
         let mut lines = HashMap::new();
+        let mut shapes = std::mem::take(&mut report.shape).0.into_iter().flatten();
         loop {
             report.wrong_kind = "the name of a setting must be a text";
             let Some(key) = values.next_key::<Spanned<String>>()? else {
                 return Ok(section);
             };
             let line = key.referenced.line();
+            report.shape = shapes.next().unwrap_or_default();
             let key = key.value;
             report.keys.push(key.clone());
             if let Some(first) = lines.get(&key) {

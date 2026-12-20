@@ -12,6 +12,7 @@ publish = false
 getrandom.workspace = true
 rusqlite.workspace = true
 rusqlite_migration.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
 wtctl-model.workspace = true

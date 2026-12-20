@@ -231,3 +231,29 @@ error[not_attached]: [DIR]/app is not attached; run `wtctl attach` to give it an
 
 "#]]);
 }
+
+/// What is wrong with the environment is told first, as it has to be solved
+/// first.
+#[test]
+fn a_config_that_cannot_be_used_does_not_hide_a_missing_environment() {
+    let sandbox = Sandbox::new();
+    let server = sandbox.serve(&[]);
+    let project = sandbox.attached(TWO_APPS);
+    let config = project.join("wtctl.yaml");
+    let assert_error = |code: &str| {
+        let output = sandbox.wtctl_in(&project, &["env"]).code(1);
+        let error = String::from_utf8_lossy(&output.get_output().stderr).into_owned();
+        assert!(error.starts_with(&format!("error[{code}]")), "{error}");
+    };
+
+    fs::write(&config, "project: 1\n").unwrap();
+    assert_error("config_invalid");
+    drop(server);
+    assert_error("server_not_running");
+
+    fs::remove_file(sandbox.database()).unwrap();
+    let _server = sandbox.serve(&[]);
+    assert_error("not_attached");
+    fs::remove_file(&config).unwrap();
+    assert_error("not_attached");
+}

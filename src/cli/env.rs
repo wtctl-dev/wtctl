@@ -6,8 +6,10 @@ use wtctl_config::Config;
 
 use super::config::{self, InForce};
 use super::error::Error;
-use super::git;
-use super::state::State;
+use super::folder::{self, Claim};
+use super::{client, git};
+use crate::orchestrator;
+use crate::protocol::Request;
 
 #[derive(Serialize)]
 pub(super) struct Env {
@@ -33,16 +35,31 @@ impl Env {
 /// The variables of a namespace, for every command that gives them to somebody.
 pub(super) async fn env(namespace: Option<String>) -> Result<Env, Error> {
     let root = git::root().await?;
-    let state = State::of(&root).await?;
-    let environment = match &state {
-        State::Attached { environment, .. } => environment.clone(),
-        State::Copied => return Err(Error::WorktreeCopied { worktree: root }),
-        State::NotAttached | State::Unknown { .. } => {
-            return Err(Error::NotAttached { worktree: root });
+    let (environment, chosen) = match folder::read(&root)? {
+        Claim::Environment { id, config } => (id, config),
+        Claim::Copied => return Err(Error::WorktreeCopied { worktree: root }),
+        Claim::NoEnvironment => return Err(Error::NotAttached { worktree: root }),
+    };
+    let in_force = match config::in_force(&root, chosen.as_deref()).await {
+        Ok(in_force) => in_force,
+        Err(error) => {
+            // Without an environment, the config does not matter.
+            let request = Request::FindEnvironment { environment };
+            let is_known = !client::environments(request).await?.is_empty();
+            return Err(if is_known {
+                error
+            } else {
+                Error::NotAttached { worktree: root }
+            });
         }
     };
-    let in_force = config::in_force(&root, state.config()).await?;
     let config = &in_force.config;
+    // This also finds out whether the server knows the environment. Without one,
+    // it does not matter which namespace was meant, so this comes first.
+    let wanted = orchestrator::wanted_values(config);
+    let Some(generated) = client::make_values(environment.clone(), wanted).await? else {
+        return Err(Error::NotAttached { worktree: root });
+    };
     let found = if let Some(name) = &namespace {
         config.namespaces.get_key_value(name)
     } else {
@@ -55,14 +72,15 @@ pub(super) async fn env(namespace: Option<String>) -> Result<Env, Error> {
     let Some((name, found)) = found else {
         return Err(not_found(namespace.as_deref(), &in_force));
     };
-    let variables = found.variables.iter().map(|(name, value)| Variable {
-        name: name.clone(),
-        value: value.clone(),
-    });
+    let variables = orchestrator::variables(name, found, &generated)
+        .map_err(|error| client::wrong_answer(&error.to_string()))?;
     Ok(Env {
         environment,
         namespace: name.clone(),
-        variables: variables.collect(),
+        variables: variables
+            .into_iter()
+            .map(|(name, value)| Variable { name, value })
+            .collect(),
     })
 }
 

@@ -14,6 +14,7 @@ use std::ops::Not;
 
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite};
+use wtctl_model::{GeneratedValue, WantedValue};
 
 pub(crate) use line::Error;
 
@@ -40,6 +41,17 @@ pub(crate) enum Request {
     },
     /// It succeeds too when there is no such environment.
     RemoveEnvironment {
+        environment: String,
+    },
+    /// Makes the values that are missing or that another generator has made.
+    /// The answer holds all that are wanted, and the ID if the server knows the
+    /// environment. Sent again, it finds the values that were made before.
+    MakeValues {
+        environment: String,
+        wanted: Vec<WantedValue>,
+    },
+    /// The answer holds every value that the environment has.
+    ListValues {
         environment: String,
     },
 }
@@ -87,6 +99,9 @@ pub(crate) enum Answer {
         /// The IDs that a request about environments asked for.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         environments: Vec<String>,
+        /// The values that a request about them asked for.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        values: Vec<GeneratedValue>,
     },
     Error {
         kind: ErrorKind,
@@ -107,6 +122,7 @@ pub(crate) enum ErrorKind {
     VersionMismatch,
     /// The server could not use its database. The reason is in its log.
     DatabaseFailed,
+    NoFreePort,
 }
 
 pub(crate) async fn write_request(

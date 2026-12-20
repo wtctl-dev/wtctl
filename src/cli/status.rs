@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
+use wtctl_model::Generator;
 
 use super::error::Error;
 use super::folder::Claim;
@@ -20,14 +21,57 @@ pub(super) struct Worktree {
     is_current: bool,
 }
 
-pub(super) async fn current() -> Result<Worktree, Error> {
+#[derive(Serialize)]
+pub(super) struct Current {
+    #[serde(flatten)]
+    worktree: Worktree,
+    /// Those that the environment has, also when the config no longer asks for
+    /// them.
+    ports: Vec<Port>,
+}
+
+#[derive(Serialize)]
+struct Port {
+    namespace: String,
+    /// The name of the variable.
+    name: String,
+    #[serde(rename = "port")]
+    number: u16,
+}
+
+pub(super) async fn current() -> Result<Current, Error> {
     let path = git::root().await?;
-    Ok(Worktree {
+    let worktree = Worktree {
         state: Ok(State::of(&path).await?),
         branch: git::branch().await?,
         path,
         is_current: true,
-    })
+    };
+    let ports = match worktree.environment() {
+        Some(environment) => ports(environment.to_owned()).await?,
+        None => Vec::new(),
+    };
+    Ok(Current { worktree, ports })
+}
+
+async fn ports(environment: String) -> Result<Vec<Port>, Error> {
+    let mut ports = Vec::new();
+    for made in client::values(environment).await? {
+        match made.generator {
+            Generator::Port { .. } => {
+                let Ok(number) = made.value.parse() else {
+                    let reason = format!("it says that {:?} is a port", made.value);
+                    return Err(client::wrong_answer(&reason));
+                };
+                ports.push(Port {
+                    namespace: made.namespace,
+                    name: made.variable,
+                    number,
+                });
+            }
+        }
+    }
+    Ok(ports)
 }
 
 #[derive(Serialize)]
@@ -156,6 +200,21 @@ impl fmt::Display for Worktree {
             Some(config) => write!(f, "\nit uses the config {config}"),
             None => Ok(()),
         }
+    }
+}
+
+impl fmt::Display for Current {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.worktree)?;
+        for Port {
+            namespace,
+            name,
+            number,
+        } in &self.ports
+        {
+            write!(f, "\n{namespace}.{name} has the port {number}")?;
+        }
+        Ok(())
     }
 }
 

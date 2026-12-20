@@ -497,10 +497,10 @@ fn an_environment_of_another_project_is_not_unknown() {
         .code(0);
 
     let all = sandbox.data(&project, &["status", "--all"]);
-    assert_eq!(
-        all["worktrees"],
-        json!([sandbox.data(&project, &["status"])])
-    );
+    let mut current = sandbox.data(&project, &["status"]);
+    // Only the status of one worktree has them.
+    current.as_object_mut().unwrap().remove("ports");
+    assert_eq!(all["worktrees"], json!([current]));
     assert_eq!(all["worktrees"][0]["state"], "attached");
 }
 

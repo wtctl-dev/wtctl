@@ -44,6 +44,8 @@ pub enum ErrorCode {
     EnvironmentFileFailed,
     /// The server is running, but cannot use its database.
     DatabaseFailed,
+    /// Every port that wtctl can give is taken or in use.
+    NoFreePort,
     /// The program that the command was given cannot be started.
     ExecFailed,
 }
@@ -74,6 +76,7 @@ impl ErrorCode {
             Self::WorktreeCopied => "worktree_copied",
             Self::EnvironmentFileFailed => "environment_file_failed",
             Self::DatabaseFailed => "database_failed",
+            Self::NoFreePort => "no_free_port",
             Self::ExecFailed => "exec_failed",
         }
     }
@@ -105,6 +108,7 @@ impl ErrorCode {
             | Self::WorktreeCopied
             | Self::EnvironmentFileFailed
             | Self::DatabaseFailed
+            | Self::NoFreePort
             | Self::ExecFailed => 1,
         }
     }

@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use tracing::warn;
+use wtctl_model::GeneratedValue;
 use wtctl_platform::Stream;
 use wtctl_registry::{ChangeError, Registry};
 
@@ -21,12 +22,21 @@ pub(super) async fn handle(
                 path: registry.path().display().to_string(),
                 layout: registry.layout(),
             });
-            let answer = match environments(request, &registry).await {
-                Ok(environments) => Answer::Ok {
+            let answer = match carry_out(request, &registry).await {
+                Ok(Found {
+                    environments,
+                    values,
+                }) => Answer::Ok {
                     stopping,
                     database,
                     environments,
+                    values,
                 },
+                Err(ChangeError::NoFreePort) => {
+                    warn!("there is no free port left to give");
+                    let kind = ErrorKind::NoFreePort;
+                    Answer::Error { kind }
+                }
                 Err(error) => {
                     warn!("could not use the database: {error}");
                     let kind = ErrorKind::DatabaseFailed;
@@ -52,22 +62,45 @@ pub(super) async fn handle(
     wait.then_some(stream)
 }
 
-/// Does what a request about environments asks for, and returns the IDs that
-/// its answer holds.
-async fn environments(request: Request, registry: &Registry) -> Result<Vec<String>, ChangeError> {
-    Ok(match request {
-        Request::Status | Request::Stop => Vec::new(),
+/// What the answer to a request holds.
+#[derive(Default)]
+struct Found {
+    environments: Vec<String>,
+    values: Vec<GeneratedValue>,
+}
+
+/// Does what a request asks of the registry.
+async fn carry_out(request: Request, registry: &Registry) -> Result<Found, ChangeError> {
+    let mut found = Found::default();
+    match request {
+        Request::Status | Request::Stop => {}
         Request::CreateEnvironment { project, attempt } => {
-            vec![registry.create_environment(&project, &attempt).await?]
+            let created = registry.create_environment(&project, &attempt).await?;
+            found.environments = vec![created];
         }
         Request::FindEnvironment { environment } => {
-            let is_known = registry.has_environment(environment.clone()).await?;
-            is_known.then_some(environment).into_iter().collect()
+            if registry.has_environment(environment.clone()).await? {
+                found.environments = vec![environment];
+            }
         }
-        Request::ListEnvironments { project } => registry.environments(project).await?,
+        Request::ListEnvironments { project } => {
+            found.environments = registry.environments(project).await?;
+        }
         Request::RemoveEnvironment { environment } => {
             registry.remove_environment(environment).await?;
-            Vec::new()
         }
-    })
+        Request::MakeValues {
+            environment,
+            wanted,
+        } => {
+            if let Some(values) = registry.make_values(environment.clone(), wanted).await? {
+                found.environments = vec![environment];
+                found.values = values;
+            }
+        }
+        Request::ListValues { environment } => {
+            found.values = registry.values(environment).await?;
+        }
+    }
+    Ok(found)
 }

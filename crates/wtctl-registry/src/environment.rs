@@ -1,7 +1,7 @@
-use rusqlite::OptionalExtension;
+use rusqlite::{OptionalExtension, Transaction};
 use wtctl_model::Id;
 
-use crate::{ChangeError, Registry};
+use crate::{ChangeError, Registry, generated_value};
 
 /// The environments of every project.
 impl Registry {
@@ -42,12 +42,8 @@ impl Registry {
     }
 
     pub async fn has_environment(&self, id: String) -> Result<bool, ChangeError> {
-        self.change(move |transaction| {
-            transaction
-                .prepare("SELECT 1 FROM environment WHERE id = ?1")?
-                .exists([id])
-        })
-        .await
+        self.change(move |transaction| exists(transaction, &id))
+            .await
     }
 
     /// The IDs of the environments of `project`.
@@ -61,14 +57,21 @@ impl Registry {
         .await
     }
 
-    /// Removes the environment, if it is there.
+    /// Removes the environment and all that it has, if it is there.
     pub async fn remove_environment(&self, id: String) -> Result<(), ChangeError> {
         self.change(move |transaction| {
-            transaction.execute("DELETE FROM environment WHERE id = ?1", [id])
+            generated_value::destroy_all(transaction, &id)?;
+            transaction.execute("DELETE FROM environment WHERE id = ?1", [id])?;
+            Ok::<_, ChangeError>(())
         })
-        .await?;
-        Ok(())
+        .await
     }
+}
+
+pub(crate) fn exists(transaction: &Transaction<'_>, id: &str) -> rusqlite::Result<bool> {
+    transaction
+        .prepare("SELECT 1 FROM environment WHERE id = ?1")?
+        .exists([id])
 }
 
 #[cfg(test)]

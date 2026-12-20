@@ -15,6 +15,7 @@
 - [x] 3.1 Let `validate` check the chosen file or the worktree's own, and say which config is in force. Verify with snapshot tests for a config that is the same, one that differs, and a broken one on the base branch.
 - [x] 3.2 Name the base branch and `attach --config` in the message for a config that is not included. Verify with an integration test for an app that was added on a branch.
 - [x] 3.3 Change the comment at the top of the config and the last line of `wtctl init` to say that a change takes effect on the base branch. Verify that the snapshots show it.
+- [x] 3.4 Let `wtctl init` leave it at the config that the base branch has, or the branch that `--base-branch` names. Verify with an integration test on a branch from before the config.
 
 ## 4. Checks
 

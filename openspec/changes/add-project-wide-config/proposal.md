@@ -17,6 +17,7 @@ This change belongs to phase 1.
 - As long as the base branch has no config, a worktree uses its own files. So a
   new project works before its config is merged.
 - A worktree on a branch from before the config can be attached.
+- `wtctl init` creates no second config when the base branch has one.
 - `wtctl attach --config <file>` makes one worktree use another file, such as
   the one it has checked out, to try a change. The choice is kept in the
   worktree. `wtctl attach --default-config` ends it.
@@ -58,8 +59,8 @@ None.
 
 ### Modified Capabilities
 
-- `project-config`: where the config in force comes from, and how a worktree
-  uses another one.
+- `project-config`: where the config in force comes from, how a worktree uses
+  another one, and when `init` creates none.
 - `environments`: `attach` gains two flags, and `attach` and `status` show a
   config that was chosen.
 - `variables`: the message for a config that is not included says that the

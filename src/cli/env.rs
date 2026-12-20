@@ -22,6 +22,15 @@ struct Variable {
     value: String,
 }
 
+impl Env {
+    pub(super) fn variables(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.variables
+            .iter()
+            .map(|Variable { name, value }| (name.as_str(), value.as_str()))
+    }
+}
+
+/// The variables of a namespace, for every command that gives them to somebody.
 pub(super) async fn env(namespace: Option<String>) -> Result<Env, Error> {
     let root = git::root().await?;
     let state = State::of(&root).await?;

@@ -138,12 +138,21 @@ It compares what they mean to wtctl, and not their text. So a comment that was
 edited is no difference, and neither is another kind of line break. A config on
 the base branch that breaks a rule always differs.
 
-### 7. Platforms
+### 7. `init` when the base branch has a config
+
+On a branch from before the config, the worktree has none, but the project
+does. A new one would have a second project ID, and would be in conflict with
+the first when the branch is merged. So `init` also looks on the base branch
+that the other commands would ask, and on the one that `--base-branch` names.
+Whether the config there is valid does not matter: it has to be mended, not
+joined by another.
+
+### 8. Platforms
 
 Nothing here depends on the operating system. Git gives paths with `/`
 everywhere.
 
-### 8. Tests
+### 9. Tests
 
 Through the binary, in repositories with several worktrees: the scenarios of
 the specs. `origin` is a second repository in the sandbox.

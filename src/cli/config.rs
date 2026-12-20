@@ -57,6 +57,18 @@ pub(super) async fn on_base_branch(root: &Path) -> Result<Option<Parts>, Error> 
     }
 }
 
+/// The root config on the branch called `name`, as git calls the file. Whether
+/// wtctl can use it does not matter.
+pub(super) async fn file_on_branch(name: &str) -> Result<Option<String>, Error> {
+    let Some(branch) = git::find_branch(name).await? else {
+        return Ok(None);
+    };
+    let paths = wtctl_config::paths_in(".");
+    let texts = git::files(&branch, &paths).await?;
+    let found = paths.iter().find(|path| texts.contains_key(*path));
+    Ok(found.map(|path| format!("{}:{path}", branch.name)))
+}
+
 const CREATE_ONE: &str = "run `wtctl init` to create one, or switch to a branch that has it";
 
 /// `chosen` is the file that was read in place of the worktree's own config.

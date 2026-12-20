@@ -55,6 +55,23 @@ that was checked differs from the one in force.
 
 ## ADDED Requirements
 
+### Requirement: No second config for a project
+When the worktree has no config, but the base branch that wtctl asks or the
+branch that `--base-branch` names has one, `init` SHALL do what it does when
+the worktree has one, whether or not wtctl can use that config. It SHALL name
+the file as git does, such as `main:wtctl.yaml`.
+
+#### Scenario: A branch from before the config, and init
+- **WHEN** `main` has a config, and `wtctl init` is run in a worktree on a
+  branch that has none
+- **THEN** the command succeeds and names `main:wtctl.yaml`
+- **AND** no config was created
+
+#### Scenario: Another base branch is given
+- **WHEN** `wtctl init --base-branch development` is run in the same worktree
+- **THEN** the command fails with the error code `config_exists`
+- **AND** no config was created
+
 ### Requirement: The base branch that is asked
 The base branch SHALL be the one that the root config in the current worktree
 names. When the worktree has no config, or it names none, it SHALL be the one

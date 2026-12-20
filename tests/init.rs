@@ -237,6 +237,50 @@ error[config_exists]: there is a config already: [DIR]/project/wtctl.yaml; edit 
 }
 
 #[test]
+fn a_config_on_the_base_branch_is_not_joined_by_another() {
+    let sandbox = Sandbox::new();
+    let repository = sandbox.repository("project", "main");
+    sandbox.commit(&repository);
+    for branch in ["old", "development"] {
+        sandbox.git(&repository, &["branch", branch]);
+    }
+    // That wtctl cannot use it makes no difference.
+    fs::write(repository.join("wtctl.yml"), "mine").unwrap();
+    sandbox.commit(&repository);
+    sandbox.git(&repository, &["switch", "--quiet", "old"]);
+
+    sandbox
+        .wtctl_in(&repository, &["init"])
+        .code(0)
+        .stdout_eq(str![[r#"
+there is a config already: main:wtctl.yml
+
+"#]]);
+    sandbox
+        .wtctl_in(&repository, &["init", "--json"])
+        .code(0)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"data":{"config":"main:wtctl.yml","created":false}}
+
+"#]]);
+    sandbox
+        .wtctl_in(&repository, &["init", "--base-branch", "development"])
+        .code(1)
+        .stderr_eq(str![[r#"
+error[config_exists]: there is a config already: main:wtctl.yml; edit `base_branch` in it to change the base branch
+
+"#]]);
+
+    // The branch that is given can have a config when the default one has none.
+    sandbox.git(&repository, &["branch", "--move", "main", "trunk"]);
+    sandbox.git(&repository, &["branch", "main", "old"]);
+    sandbox
+        .wtctl_in(&repository, &["init", "--base-branch", "trunk"])
+        .code(1);
+    assert_eq!(sandbox.git(&repository, &["status", "--porcelain"]), "");
+}
+
+#[test]
 fn a_config_that_cannot_be_written() {
     let sandbox = Sandbox::new();
     let repository = sandbox.repository("project", "main");

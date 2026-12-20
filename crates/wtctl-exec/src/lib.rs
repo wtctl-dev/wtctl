@@ -97,6 +97,24 @@ pub async fn run_in(
         .await
 }
 
+/// Runs a program in the place of this process. It gets the environment of this
+/// process with `variables` set, and is looked for on the `PATH` in there.
+/// Returns only when the program cannot be run.
+#[must_use]
+pub fn replace_with<'a>(
+    program: &OsStr,
+    args: &[OsString],
+    variables: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> io::Error {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this crate is where programs are started"
+    )]
+    let mut command = Command::new(program);
+    command.args(args).envs(variables);
+    wtctl_platform::replace(&mut command)
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs::File;

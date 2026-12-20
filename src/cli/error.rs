@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
 use std::process::ExitStatus;
@@ -98,6 +99,12 @@ pub(super) enum Error {
     )]
     DatabaseFailed { log: PathBuf },
 
+    #[error("cannot run `{}`: {source}", program.display())]
+    ExecFailed {
+        program: OsString,
+        source: io::Error,
+    },
+
     /// The server that this process ran has failed.
     #[error("{message}")]
     Server { code: ErrorCode, message: String },
@@ -147,6 +154,7 @@ impl Error {
             Self::WorktreeCopied { .. } => ErrorCode::WorktreeCopied,
             Self::EnvironmentFileFailed { .. } => ErrorCode::EnvironmentFileFailed,
             Self::DatabaseFailed { .. } => ErrorCode::DatabaseFailed,
+            Self::ExecFailed { .. } => ErrorCode::ExecFailed,
             Self::Server { code, .. } => *code,
         }
     }

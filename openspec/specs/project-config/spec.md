@@ -11,7 +11,7 @@ a setting is put to use belongs to the capability that uses it.
 ### Requirement: The init command
 `wtctl init` SHALL create the project config `wtctl.yaml` at the root of the
 worktree, with a project ID, a base branch and one namespace, and a comment
-that explains each. The namespace SHALL be called `app`, SHALL have the root of
+that explains each. The namespace SHALL be called `root`, SHALL have the root of
 the repository as its folder, and SHALL have no variables. `init` SHALL work
 without a server, and SHALL change nothing else in the repository.
 
@@ -230,10 +230,18 @@ namespace of the project.
 ### Requirement: The name of a namespace
 The name of a namespace SHALL consist of lower-case letters, digits and
 hyphens, SHALL start with a letter, and SHALL be at most 32 characters long.
+Only the namespace whose folder is `.` SHALL be called `root`, and it MAY have
+any other name.
 
 #### Scenario: A name with a capital
 - **WHEN** a namespace is called `Web`
 - **THEN** the config is not valid
+
+#### Scenario: Another folder is called root
+- **WHEN** the namespace `root` has the `path` `apps/web`, or the included config
+  `apps/web/wtctl.yaml` holds `namespace: root`
+- **THEN** the config is not valid
+- **AND** the message says that the name is for the folder `.`
 
 ### Requirement: The folder of a namespace
 `path` SHALL be the folder of the namespace, relative to the root of the
@@ -329,9 +337,9 @@ neither a server nor an environment.
 
 ### Requirement: A folder behind a symbolic link
 `wtctl validate` SHALL fail with the error code `config_invalid` when the folder
-of a namespace is a symbolic link or lies behind one, because a command that is
-run in it would not find its namespace. The message SHALL name the real folder
-when that is in the worktree.
+of a namespace is a symbolic link or lies behind one, because wtctl tells folders
+apart by their names, and such a folder has two. The message SHALL name the real
+folder when that is in the worktree.
 
 #### Scenario: A symbolic link
 - **WHEN** the `path` of a namespace is `web`, which is a symbolic link to

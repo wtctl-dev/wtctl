@@ -81,8 +81,10 @@ longest match wins. `./apps/web/` is brought into the form `apps/web` when the
 config is read.
 
 A namespace whose `path` is a symbolic link inside the repository is not
-found from inside the folder, because git gives the real path.
-`--namespace` works there.
+found from inside the folder, because git gives the real path. With a namespace
+around it, such as one at the root, a command would even use that one without a
+word. So `validate` refuses such a `path` and names the real folder. The other
+commands do not check it, as they do not check that the folder exists.
 
 ### 4. Problems
 

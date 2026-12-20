@@ -83,7 +83,15 @@ for a config in each folder from the current one up to that of the namespace,
 and stops if it finds one that is not part of the project.
 
 This check also holds in the first form, where a config below the root has no
-meaning.
+meaning. There the message says to put its settings into `namespaces`, because
+following the advice to add it to `include` would mix the forms.
+
+A folder in a repository of its own, such as a submodule, cannot be included.
+Git gives that repository as the root, so a command in it would read the app's
+config as a root config. `validate` refuses it. Such an app can be declared
+with `namespaces`, where `--namespace` reaches it from the outer repository.
+`wtctl-config` does not know about git, so the caller tells it which folders
+are repositories.
 
 *Alternative:* a pattern such as `apps/*`, as package managers have. It can be
 added to `include` later, when somebody asks for it.
@@ -105,8 +113,8 @@ text is apart from them. `add-project-wide-config` needs that, because it gets
 the same files from git and not from the folder, and `wtctl-config` must not
 know about git.
 
-The names of the files that were read stay with the `Config`, so that the check
-in 2 can tell an included config from another one.
+The folders that were included stay with the `Config`, so that the check in 2
+can tell an included config from another one.
 
 A rule that concerns two files, such as a namespace that is declared twice, is
 one problem in the second file whose message names the first.

@@ -150,11 +150,18 @@ impl From<ReadError> for Error {
 
 /// Many readers look at the first line only, so a single problem is in it.
 fn summary(problems: &[Problem]) -> String {
-    match problems {
-        [problem] => problem.to_string(),
-        [first, ..] => format!("the config {} has {} problems", first.file, problems.len()),
-        [] => "the config cannot be used".to_owned(),
+    if let [problem] = problems {
+        return problem.to_string();
     }
+    let mut files: Vec<_> = problems.iter().map(|p| p.file.as_str()).collect();
+    files.dedup();
+    let (configs, have) = if files.len() == 1 {
+        ("config", "has")
+    } else {
+        ("configs", "have")
+    };
+    let files = files.join(" and ");
+    format!("the {configs} {files} {have} {} problems", problems.len())
 }
 
 /// Tells the failure of another program in that program's own words, which are

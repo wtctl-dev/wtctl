@@ -9,43 +9,57 @@ use wtctl_model::Id;
 
 use crate::{Namespace, Problem};
 
-/// What the text of a config says, as far as it keeps to the rules.
-#[derive(Default)]
-pub(crate) struct Settings {
-    pub(crate) project: Option<Id>,
+/// What the configs of a project say, as far as they keep to the rules. It
+/// starts with the root config, and takes the included ones one by one.
+pub(crate) struct Project {
+    /// The files, in the order they were read in.
+    pub(crate) files: Vec<String>,
+    pub(crate) id: Option<Id>,
     pub(crate) namespaces: BTreeMap<String, Namespace>,
+    /// The folders whose configs are to be added, if the root config has a list
+    /// of them.
+    pub(crate) include: Option<Vec<Folder>>,
+    /// The rules that are broken.
+    pub(crate) problems: Vec<Problem>,
+    /// The settings that wtctl does not know.
+    pub(crate) unknown: Vec<Problem>,
+    /// The folders of the namespaces in the root config.
+    pub(crate) folders: Vec<Folder>,
+    /// The file that declares each namespace.
+    declared: HashMap<String, String>,
 }
 
-/// What is to be said about the text of a config.
-pub(crate) struct Report {
+/// A folder, and where a config names it.
+#[derive(Clone)]
+pub(crate) struct Folder {
+    pub(crate) path: String,
+    file: String,
+    line: u64,
+    key: String,
+}
+
+impl Folder {
+    pub(crate) fn problem(&self, message: String) -> Problem {
+        Problem {
+            file: self.file.clone(),
+            line: Some(self.line),
+            key: Some(self.key.clone()),
+            message,
+        }
+    }
+}
+
+/// What is to be said about one file.
+struct Report {
     file: String,
     /// The setting that is being read, after those it is in.
     keys: Vec<String>,
     /// What to say when the next thing is of the wrong kind.
     wrong_kind: &'static str,
-    /// The rules that are broken.
-    pub(crate) problems: Vec<Problem>,
-    /// The settings that wtctl does not know.
-    pub(crate) unknown: Vec<Problem>,
-    pub(crate) folders: Vec<Folder>,
-}
-
-/// The folder of a namespace, and where the config names it.
-pub(crate) struct Folder {
-    namespace: String,
-    pub(crate) path: String,
-    line: u64,
-}
-
-impl Folder {
-    pub(crate) fn problem(&self, file: &str, message: String) -> Problem {
-        Problem {
-            file: file.to_owned(),
-            line: Some(self.line),
-            key: Some(format!("namespaces.{}.path", self.namespace)),
-            message,
-        }
-    }
+    problems: Vec<Problem>,
+    unknown: Vec<Problem>,
+    /// The folder of each namespace, with the name of the namespace.
+    folders: Vec<(String, Folder)>,
 }
 
 impl Report {
@@ -62,9 +76,89 @@ impl Report {
         let problem = self.at(Some(line), message);
         self.problems.push(problem);
     }
+
+    /// A problem of a setting at the top level that was read before.
+    fn broken_at(&mut self, key: &str, line: u64, message: &str) {
+        self.keys = vec![key.to_owned()];
+        self.broken(line, message);
+        self.keys.clear();
+    }
+
+    /// Something that is not there has no line.
+    fn missing(&mut self, message: &str) {
+        let problem = self.at(None, message);
+        self.problems.push(problem);
+    }
+
+    fn folder(&self, path: String, line: u64) -> Folder {
+        Folder {
+            path,
+            file: self.file.clone(),
+            line,
+            key: self.keys.join("."),
+        }
+    }
 }
 
-pub(crate) fn read(file: &str, text: &str) -> (Settings, Report) {
+impl Project {
+    pub(crate) fn from_root(file: &str, text: &str) -> Self {
+        let (root, mut report) = parse::<Root>(file, text);
+        if let Some(root) = &root {
+            root.check(&mut report);
+        }
+        let mut root = root.unwrap_or_default();
+        let mut declared = HashMap::new();
+        if let Some((_, Some(name))) = root.namespace {
+            declared.insert(name.clone(), file.to_owned());
+            let namespace = Namespace {
+                path: ".".to_owned(),
+                variables: root.variables.map_or_default(|(_, v)| v),
+            };
+            root.namespaces.insert(name, namespace);
+        }
+        Self {
+            files: vec![file.to_owned()],
+            id: root.id,
+            namespaces: root.namespaces,
+            include: root.include.map(|(_, i)| i.folders),
+            problems: report.problems,
+            unknown: report.unknown,
+            folders: report.folders.into_iter().map(|(_, f)| f).collect(),
+            declared,
+        }
+    }
+
+    /// Adds the config of an included folder.
+    pub(crate) fn add(&mut self, folder: &Folder, file: &str, text: &str) {
+        let (included, mut report) = parse::<Included>(file, text);
+        if let Some(included) = included {
+            match included.namespace {
+                None => report.missing("it has no `namespace`, the name of the app"),
+                Some((_, None)) => {}
+                Some((line, Some(name))) => {
+                    if let Some(other) = self.declared.get(&name) {
+                        let message = format!("`{name}` is declared in {other} already");
+                        report.broken_at("namespace", line, &message);
+                    } else {
+                        self.declared.insert(name.clone(), file.to_owned());
+                        let namespace = Namespace {
+                            path: folder.path.clone(),
+                            variables: included.variables,
+                        };
+                        self.namespaces.insert(name, namespace);
+                    }
+                }
+            }
+        }
+        self.files.push(file.to_owned());
+        self.problems.append(&mut report.problems);
+        self.unknown.append(&mut report.unknown);
+    }
+}
+
+/// Reads one file. Nothing is returned when the reading could not go on to the
+/// end.
+fn parse<S: Section + Default>(file: &str, text: &str) -> (Option<S>, Report) {
     let mut report = Report {
         file: file.to_owned(),
         keys: Vec::new(),
@@ -87,35 +181,23 @@ pub(crate) fn read(file: &str, text: &str) -> (Settings, Report) {
     let checked = serde_saphyr::from_str_with_options::<IgnoredAny>(text, options.clone());
     if let Err(error) = checked {
         let message = UserMessageFormatter.format_message(error.without_snippet());
-        let problem = report.at(
-            line_of(&error),
-            format!("this is not valid YAML: {message}"),
-        );
+        let message = format!("this is not valid YAML: {message}");
+        let problem = report.at(line_of(&error), message);
         report.problems.push(problem);
-        return (Settings::default(), report);
+        return (None, report);
     }
 
     let read = serde_saphyr::with_deserializer_from_str_with_options(text, options, |yaml| {
-        let section = Root::default();
+        let section = S::default();
         let report = &mut report;
         Reading { section, report }.deserialize(yaml)
     });
     match read {
-        Ok(root) => {
-            if !root.has_project {
-                let problem = report.at(None, "it has no `project`, the ID of the project");
-                report.problems.push(problem);
-            }
-            if !root.has_namespaces {
-                let problem = report.at(None, NO_NAMESPACE);
-                report.problems.push(problem);
-            }
-            (root.settings, report)
-        }
+        Ok(section) => (Some(section), report),
         Err(error) => {
             let problem = report.at(line_of(&error), report.wrong_kind);
             report.problems.push(problem);
-            (Settings::default(), report)
+            (None, report)
         }
     }
 }
@@ -139,11 +221,62 @@ trait Section {
     ) -> Result<(), A::Error>;
 }
 
+/// The root config. The settings that only one of its two forms has come with
+/// their lines, because which form it is may show only at the end.
 #[derive(Default)]
 struct Root {
-    settings: Settings,
     has_project: bool,
-    has_namespaces: bool,
+    id: Option<Id>,
+    namespaces_at: Option<u64>,
+    namespaces: BTreeMap<String, Namespace>,
+    include: Option<(u64, Include)>,
+    namespace: Option<(u64, Option<String>)>,
+    variables: Option<(u64, BTreeMap<String, String>)>,
+}
+
+#[derive(Default)]
+struct Include {
+    is_empty: bool,
+    folders: Vec<Folder>,
+}
+
+impl Root {
+    /// Checks the rules that concern several settings.
+    fn check(&self, report: &mut Report) {
+        if !self.has_project {
+            report.missing("it has no `project`, the ID of the project");
+        }
+        let namespace = self.namespace.as_ref().map(|(line, _)| *line);
+        let variables = self.variables.as_ref().map(|(line, _)| *line);
+
+        let Some((line, include)) = &self.include else {
+            if self.namespaces_at.is_none() {
+                report.missing(NO_NAMESPACE);
+            }
+            for (key, line) in [("namespace", namespace), ("variables", variables)] {
+                if let Some(line) = line {
+                    let message = "it does not belong at the top level of a config without \
+                        `include`; put it into `namespaces`";
+                    report.broken_at(key, line, message);
+                }
+            }
+            return;
+        };
+        if let Some(line) = self.namespaces_at {
+            let message = "it does not go together with `include`; move each namespace into a \
+                config in its folder, or remove `include`";
+            report.broken_at("namespaces", line, message);
+        } else if include.is_empty && namespace.is_none() {
+            let message = "it holds no folder, and the config has no `namespace` either, but a \
+                project needs at least one";
+            report.broken_at("include", *line, message);
+        }
+        if let (Some(line), None) = (variables, namespace) {
+            let message = "they belong to no namespace; add `namespace`, the name of the app at \
+                the root, or move them into the config of an app";
+            report.broken_at("variables", line, message);
+        }
+    }
 }
 
 impl Section for Root {
@@ -158,8 +291,8 @@ impl Section for Root {
             "project" => {
                 if let Some(project) = text(values, report)? {
                     self.has_project = true;
-                    self.settings.project = Id::parse(&project);
-                    if self.settings.project.is_none() {
+                    self.id = Id::parse(&project);
+                    if self.id.is_none() {
                         report.broken(
                             line,
                             format!(
@@ -176,16 +309,118 @@ impl Section for Root {
                 }
             }
             "namespaces" => {
-                self.has_namespaces = true;
-                let namespaces = section(Namespaces::default(), values, report)?;
-                if namespaces.by_name.is_empty() {
+                self.namespaces_at = Some(line);
+                self.namespaces = section(Namespaces::default(), values, report)?.by_name;
+                if self.namespaces.is_empty() {
                     report.broken(line, NO_NAMESPACE);
                 }
-                self.settings.namespaces = namespaces.by_name;
+            }
+            "include" => self.include = Some((line, include(values, report)?)),
+            "namespace" => self.namespace = Some((line, namespace_name(line, values, report)?)),
+            "variables" => {
+                let variables = section(Variables::default(), values, report)?;
+                self.variables = Some((line, variables.by_name));
             }
             _ => unknown(line, values, report)?,
         }
         Ok(())
+    }
+}
+
+/// The config of an app, in the folder of the app.
+#[derive(Default)]
+struct Included {
+    namespace: Option<(u64, Option<String>)>,
+    variables: BTreeMap<String, String>,
+}
+
+impl Section for Included {
+    fn set<'de, A: MapAccess<'de>>(
+        &mut self,
+        key: &str,
+        line: u64,
+        values: &mut A,
+        report: &mut Report,
+    ) -> Result<(), A::Error> {
+        match key {
+            "namespace" => self.namespace = Some((line, namespace_name(line, values, report)?)),
+            "variables" => {
+                self.variables = section(Variables::default(), values, report)?.by_name;
+            }
+            "project" | "base_branch" | "include" => {
+                report.broken(line, "it belongs in the root config only");
+                ignore(values)?;
+            }
+            "namespaces" => {
+                let message = "a config that is included describes one namespace; \
+                    give its name as `namespace`";
+                report.broken(line, message);
+                ignore(values)?;
+            }
+            "path" => {
+                let message = "the folder of the namespace is the one this file is in; remove it";
+                report.broken(line, message);
+                ignore(values)?;
+            }
+            _ => unknown(line, values, report)?,
+        }
+        Ok(())
+    }
+}
+
+fn include<'de, A: MapAccess<'de>>(
+    values: &mut A,
+    report: &mut Report,
+) -> Result<Include, A::Error> {
+    report.wrong_kind = "it must be a list of folders";
+    let written: Option<Vec<Spanned<Option<String>>>> = values.next_value()?;
+    let written = written.unwrap_or_default();
+    let mut folders: Vec<Folder> = Vec::new();
+    for entry in &written {
+        let line = entry.referenced.line();
+        match folder(entry.value.as_deref().unwrap_or_default()) {
+            Ok(path) if path == "." => report.broken(
+                line,
+                "the config of the root is this one; describe an app at the root with `namespace`",
+            ),
+            Ok(path) => {
+                if let Some(other) = folders.iter().find(|f| f.path == path) {
+                    let message = format!("`{path}` is there twice, first on line {}", other.line);
+                    report.broken(line, message);
+                } else {
+                    folders.push(report.folder(path, line));
+                }
+            }
+            Err(reason) => report.broken(line, reason),
+        }
+    }
+    Ok(Include {
+        is_empty: written.is_empty(),
+        folders,
+    })
+}
+
+/// Takes the name of a namespace that is the value of a setting.
+fn namespace_name<'de, A: MapAccess<'de>>(
+    line: u64,
+    values: &mut A,
+    report: &mut Report,
+) -> Result<Option<String>, A::Error> {
+    let name = text(values, report)?;
+    match &name {
+        Some(name) => check_namespace_name(name, line, report),
+        None => report.broken(line, "it has no value, the name of the app"),
+    }
+    Ok(name)
+}
+
+fn check_namespace_name(name: &str, line: u64, report: &mut Report) {
+    if !is_namespace_name(name) {
+        report.broken(
+            line,
+            "the name of a namespace holds only lower-case letters, digits and hyphens, \
+             starts with a letter, and is at most 32 characters long",
+        );
     }
 }
 
@@ -202,13 +437,7 @@ impl Section for Namespaces {
         values: &mut A,
         report: &mut Report,
     ) -> Result<(), A::Error> {
-        if !is_namespace_name(key) {
-            report.broken(
-                line,
-                "the name of a namespace holds only lower-case letters, digits and hyphens, \
-                 starts with a letter, and is at most 32 characters long",
-            );
-        }
+        check_namespace_name(key, line, report);
         let start = OneNamespace {
             name: key.to_owned(),
             has_path: false,
@@ -246,18 +475,14 @@ impl Section for OneNamespace {
                     self.has_path = true;
                     match folder(&written) {
                         Ok(path) => {
-                            let same = report.folders.iter().find(|f| f.path == path);
-                            if let Some(other) = same {
-                                let other = &other.namespace;
+                            let mut others = report.folders.iter();
+                            if let Some((other, _)) = others.find(|(_, f)| f.path == path) {
                                 let message =
                                     format!("`{path}` is the folder of `{other}` already");
                                 report.broken(line, message);
                             }
-                            report.folders.push(Folder {
-                                namespace: self.name.clone(),
-                                path: path.clone(),
-                                line,
-                            });
+                            let folder = report.folder(path.clone(), line);
+                            report.folders.push((self.name.clone(), folder));
                             self.content.path = path;
                         }
                         Err(reason) => report.broken(line, reason),

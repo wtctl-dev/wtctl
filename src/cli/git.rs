@@ -31,6 +31,12 @@ pub(super) async fn root() -> Result<PathBuf, Error> {
     }
 }
 
+/// Whether `folder` is the root of a repository, of a submodule or of a
+/// worktree. In the last two, `.git` is a file.
+pub(super) fn is_repository(folder: &Path) -> bool {
+    folder.join(".git").exists()
+}
+
 /// The current folder, relative to the root of its worktree.
 pub(super) async fn folder() -> Result<PathBuf, Error> {
     let output = git(&["rev-parse", "--show-prefix"]).await?;

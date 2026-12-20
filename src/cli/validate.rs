@@ -18,7 +18,7 @@ struct Namespace {
 }
 
 pub(super) async fn validate() -> Result<Valid, Error> {
-    let config = wtctl_config::validate(&git::root().await?)?;
+    let config = wtctl_config::validate(&git::root().await?, git::is_repository)?;
     Ok(Valid {
         config: config.file.display().to_string(),
         namespaces: config

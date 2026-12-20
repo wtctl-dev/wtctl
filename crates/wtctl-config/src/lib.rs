@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use wtctl_model::Id;
 
-use settings::{Report, Settings};
+use settings::Project;
 
 /// The name `create` gives the config.
 pub const NAME: &str = "wtctl.yaml";
@@ -25,10 +25,13 @@ const NAMES: [&str; 3] = [NAME, "wtctl.yml", "wtctl.toml"];
 /// What the config of a project says.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Config {
-    /// The file it was read from.
+    /// The root config.
     pub file: PathBuf,
     pub project: Id,
     pub namespaces: BTreeMap<String, Namespace>,
+    /// The folders whose own configs are part of this one. Without `include`,
+    /// there is no list.
+    included: Option<Vec<String>>,
 }
 
 /// One app of the project.
@@ -103,50 +106,143 @@ impl Config {
             .filter(|(_, n)| n.path == "." || folder.starts_with(&n.path))
             .max_by_key(|(_, n)| depth(&n.path))
     }
+
+    /// Whether each namespace has a config of its own.
+    #[must_use]
+    pub fn has_include(&self) -> bool {
+        self.included.is_some()
+    }
+
+    /// A config that is in `folder`, or between it and the folder of its
+    /// namespace, and is not part of this one. Whoever put it there would not
+    /// expect the variables of that namespace.
+    #[must_use]
+    pub fn not_included(&self, root: &Path, folder: &Path) -> Option<PathBuf> {
+        let end = match self.namespace_of(folder) {
+            Some((_, namespace)) if namespace.path != "." => Path::new(&namespace.path),
+            _ => Path::new(""),
+        };
+        folder
+            .ancestors()
+            .take_while(|f| !f.as_os_str().is_empty() && f.starts_with(end))
+            .filter(|f| {
+                !self
+                    .included
+                    .iter()
+                    .flatten()
+                    .any(|included| *f == Path::new(included))
+            })
+            .find_map(|f| find(&root.join(f)))
+    }
 }
 
-/// Finds the config at the root of a worktree.
+/// Finds the config in a folder.
 #[must_use]
-pub fn find(root: &Path) -> Option<PathBuf> {
-    find_all(root).next()
+pub fn find(folder: &Path) -> Option<PathBuf> {
+    find_all(folder).next()
 }
 
-fn find_all(root: &Path) -> impl Iterator<Item = PathBuf> {
+fn find_all(folder: &Path) -> impl Iterator<Item = PathBuf> {
     NAMES
         .iter()
-        .map(|name| root.join(name))
+        .map(|name| folder.join(name))
         // Unlike `exists`, this also finds a link that leads nowhere.
         .filter(|path| path.symlink_metadata().is_ok())
 }
 
-/// Reads the one config at the root of a worktree. Settings it does not know
-/// are ignored, because a branch can hold a config for another version of wtctl.
+/// Reads the config of the project whose worktree has this root, with the
+/// configs it includes. Settings it does not know are ignored, because a branch
+/// can hold a config for another version of wtctl.
 pub fn read(root: &Path) -> Result<Config, ReadError> {
-    let file = the_one_file(root)?;
-    let (settings, report) = read_file(&file)?;
-    finish(file, settings, report.problems)
+    let (file, project) = read_files(root)?;
+    finish(file, project)
 }
 
 /// Reads the config like `read`, and also refuses settings it does not know and
-/// folders that are not there.
-pub fn validate(root: &Path) -> Result<Config, ReadError> {
-    let file = the_one_file(root)?;
-    let (settings, report) = read_file(&file)?;
-    let name = file.display().to_string();
-    let missing = report
-        .folders
-        .iter()
-        .filter_map(|folder| Some(folder.problem(&name, missing_folder(root, &folder.path)?)));
-    let mut problems: Vec<_> = missing.collect();
-    problems.extend(report.problems);
-    problems.extend(report.unknown);
-    finish(file, settings, problems)
+/// folders in which a command would not find its namespace. `is_repository`
+/// says whether a folder is the root of a repository.
+pub fn validate(root: &Path, is_repository: impl Fn(&Path) -> bool) -> Result<Config, ReadError> {
+    let (file, mut project) = read_files(root)?;
+    for folder in &project.folders {
+        if let Some(message) = wrong_folder(root, &folder.path) {
+            project.problems.push(folder.problem(message));
+        }
+    }
+    for folder in project.include.iter().flatten() {
+        // Without a config in it, the folder is a problem already.
+        if find(&root.join(&folder.path)).is_some()
+            && let Some(message) = wrong_folder(root, &folder.path)
+                .or_else(|| other_repository(root, &folder.path, &is_repository))
+        {
+            project.problems.push(folder.problem(message));
+        }
+    }
+    project.problems.append(&mut project.unknown);
+    finish(file, project)
 }
 
-/// Says what is wrong when `path` does not name a folder below `root`. A file
-/// system that ignores case also finds a folder whose name is written in another
-/// way, but a command that is run in it would not find its namespace.
-fn missing_folder(root: &Path, path: &str) -> Option<String> {
+/// Gets the text of every file. What the text has to be is not known here.
+fn read_files(root: &Path) -> Result<(PathBuf, Project), ReadError> {
+    let Some(found) = text_in(root) else {
+        return Err(ReadError::NotFound(root.to_owned()));
+    };
+    let (file, text) = found.map_err(|problem| ReadError::Invalid(vec![problem]))?;
+    let mut project = Project::from_root(&file.display().to_string(), &text);
+    for folder in project.include.clone().unwrap_or_default() {
+        match text_in(&root.join(&folder.path)) {
+            Some(Ok((file, text))) => project.add(&folder, &file.display().to_string(), &text),
+            Some(Err(problem)) => {
+                project.files.push(problem.file.clone());
+                project.problems.push(problem);
+            }
+            None => {
+                let message = wrong_folder(root, &folder.path)
+                    .unwrap_or_else(|| format!("there is no config in `{}`", folder.path));
+                project.problems.push(folder.problem(message));
+            }
+        }
+    }
+    Ok((file, project))
+}
+
+/// The one config in a folder and its text, if there is a config.
+fn text_in(folder: &Path) -> Option<Result<(PathBuf, String), Problem>> {
+    let mut found = find_all(folder);
+    let file = found.next()?;
+    let others: Vec<_> = found.map(|path| path.display().to_string()).collect();
+    Some(
+        text_of(&file, &others)
+            .map_err(|message| Problem {
+                file: file.display().to_string(),
+                line: None,
+                key: None,
+                message,
+            })
+            .map(|text| (file, text)),
+    )
+}
+
+fn text_of(file: &Path, others: &[String]) -> Result<String, String> {
+    if !others.is_empty() {
+        return Err(format!(
+            "there can be only one config, but there is also {}; delete all but one",
+            others.join(" and ")
+        ));
+    }
+    if file
+        .extension()
+        .is_some_and(|extension| extension == "toml")
+    {
+        return Err("TOML is not supported yet; write it in YAML, as `wtctl.yaml`".to_owned());
+    }
+    fs::read_to_string(file).map_err(|e| format!("cannot read it: {e}"))
+}
+
+/// Says what is wrong when `path` is not the real name of a folder below `root`.
+/// A folder is also found through a symbolic link, or in another case where the
+/// file system ignores that. But a command that is run in it gets the real name,
+/// and would not find its namespace, or would take that of a folder around it.
+fn wrong_folder(root: &Path, path: &str) -> Option<String> {
     let mut folder = root.to_owned();
     let mut names = Vec::new();
     for part in path.split('/').filter(|part| *part != ".") {
@@ -154,17 +250,43 @@ fn missing_folder(root: &Path, path: &str) -> Option<String> {
         folder.push(&name);
         names.push(name);
     }
-    let is_there = folder.is_dir();
-    let real = names.join("/");
-    if is_there && (path == "." || real == path) {
-        None
-    } else if is_there {
-        Some(format!(
-            "there is no folder `{path}`, but there is `{real}`"
-        ))
-    } else {
-        Some(format!("there is no folder `{path}`"))
+    if !folder.is_dir() {
+        return Some(format!("there is no folder `{path}`"));
     }
+    let name = names.join("/");
+    if let (Ok(root), Ok(real)) = (root.canonicalize(), folder.canonicalize())
+        && real != root.join(&name)
+    {
+        return Some(match real.strip_prefix(&root) {
+            Ok(real) if real.as_os_str().is_empty() => {
+                format!("`{path}` is a symbolic link to the root; write `.`")
+            }
+            Ok(real) => {
+                let real = real.display();
+                format!("`{path}` leads through a symbolic link; write `{real}`")
+            }
+            Err(_) => format!("`{path}` leads out of the worktree, through a symbolic link"),
+        });
+    }
+    (path != "." && name != path)
+        .then(|| format!("there is no folder `{path}`, but there is `{name}`"))
+}
+
+/// Says so when the folder belongs to another repository than `root`. A command
+/// that is run in it would take its config for a root config.
+fn other_repository(
+    root: &Path,
+    path: &str,
+    is_repository: impl Fn(&Path) -> bool,
+) -> Option<String> {
+    let repository = Path::new(path)
+        .ancestors()
+        .find(|f| !f.as_os_str().is_empty() && is_repository(&root.join(f)))?;
+    Some(format!(
+        "`{}` is a repository of its own, in which this project is not found; a project with an \
+         app in it has to use `namespaces` in place of `include`",
+        repository.display()
+    ))
 }
 
 /// The name of an entry of `folder` that is `name`, or differs from it only in
@@ -180,60 +302,24 @@ fn name_on_disk(folder: &Path, name: &str) -> Option<String> {
         .cloned()
 }
 
-fn the_one_file(root: &Path) -> Result<PathBuf, ReadError> {
-    let mut found = find_all(root);
-    let Some(file) = found.next() else {
-        return Err(ReadError::NotFound(root.to_owned()));
-    };
-    let others: Vec<_> = found.map(|path| path.display().to_string()).collect();
-    if others.is_empty() {
-        return Ok(file);
-    }
-    Err(unusable(
-        &file,
-        format!(
-            "there can be only one config, but there is also {}; delete all but one",
-            others.join(" and ")
-        ),
-    ))
-}
-
-fn read_file(file: &Path) -> Result<(Settings, Report), ReadError> {
-    if file
-        .extension()
-        .is_some_and(|extension| extension == "toml")
-    {
-        let message = "TOML is not supported yet; write it in YAML, as `wtctl.yaml`";
-        return Err(unusable(file, message.to_owned()));
-    }
-    let text =
-        fs::read_to_string(file).map_err(|e| unusable(file, format!("cannot read it: {e}")))?;
-    Ok(settings::read(&file.display().to_string(), &text))
-}
-
-/// The error for a file that is wrong as a whole.
-fn unusable(file: &Path, message: String) -> ReadError {
-    ReadError::Invalid(vec![Problem {
-        file: file.display().to_string(),
-        line: None,
-        key: None,
-        message,
-    }])
-}
-
-fn finish(
-    file: PathBuf,
-    settings: Settings,
-    mut problems: Vec<Problem>,
-) -> Result<Config, ReadError> {
-    match settings.project {
-        Some(project) if problems.is_empty() => Ok(Config {
+fn finish(file: PathBuf, project: Project) -> Result<Config, ReadError> {
+    let mut problems = project.problems;
+    match project.id {
+        Some(id) if problems.is_empty() => Ok(Config {
             file,
-            project,
-            namespaces: settings.namespaces,
+            project: id,
+            namespaces: project.namespaces,
+            included: project
+                .include
+                .map(|folders| folders.into_iter().map(|f| f.path).collect()),
         }),
         _ => {
-            problems.sort_by_key(|problem| (problem.line.is_none(), problem.line));
+            // File by file, and each from its top.
+            let files = project.files;
+            problems.sort_by_key(|problem| {
+                let file = files.iter().position(|file| *file == problem.file);
+                (file, problem.line.is_none(), problem.line)
+            });
             Err(ReadError::Invalid(problems))
         }
     }
@@ -309,13 +395,19 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "mine");
     }
 
-    /// The problems of a config that consists of `files`.
-    fn problems(files: &[(&str, &str)]) -> Vec<Problem> {
+    fn worktree(files: &[(&str, &str)]) -> tempfile::TempDir {
         let root = tempfile::tempdir().unwrap();
         for (name, text) in files {
-            fs::write(root.path().join(name), text).unwrap();
+            let file = root.path().join(name);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, text).unwrap();
         }
-        match read(root.path()) {
+        root
+    }
+
+    /// The problems of a config that consists of `files`.
+    fn problems(files: &[(&str, &str)]) -> Vec<Problem> {
+        match read(worktree(files).path()) {
             Err(ReadError::Invalid(problems)) => problems,
             other => panic!("{other:?}"),
         }
@@ -327,9 +419,7 @@ mod tests {
     }
 
     fn read_text(text: &str) -> Config {
-        let root = tempfile::tempdir().unwrap();
-        fs::write(root.path().join(NAME), text).unwrap();
-        read(root.path()).unwrap()
+        read(worktree(&[(NAME, text)]).path()).unwrap()
     }
 
     #[test]
@@ -347,8 +437,22 @@ mod tests {
             file,
             project,
             namespaces: BTreeMap::from([("app".to_owned(), app)]),
+            included: None,
         };
-        assert_eq!(validate(root.path()).unwrap(), expected);
+        assert_eq!(validate(root.path(), |_| false).unwrap(), expected);
+    }
+
+    /// Checks the line, the key and some words of the one problem that there is.
+    fn assert_problem(files: &[(&str, &str)], line: Option<u64>, key: &str, words: &str) {
+        let found = problems(files);
+        let [problem] = found.as_slice() else {
+            panic!("{files:?}\n{found:?}");
+        };
+        let place = (problem.line, problem.key.as_deref().unwrap_or_default());
+        assert_eq!(place, (line, key), "{files:?}\n{problem}");
+        let text = problem.to_string();
+        assert!(text.contains(words), "{files:?}\n{text}");
+        assert!(!text.contains(char::is_control), "{text}");
     }
 
     /// The text of a config, then the line, the key and some words of its one
@@ -357,15 +461,7 @@ mod tests {
 
     fn assert_problems(cases: &[Case]) {
         for (text, line, key, words) in cases {
-            let found = problems(&[(NAME, text)]);
-            let [problem] = found.as_slice() else {
-                panic!("{text}\n{found:?}");
-            };
-            assert_eq!(problem.line, *line, "{text}\n{problem}");
-            let found = problem.key.as_deref().unwrap_or_default();
-            assert_eq!(found, *key, "{text}\n{problem}");
-            assert!(problem.message.contains(words), "{text}\n{problem}");
-            assert!(!problem.to_string().contains(char::is_control), "{problem}");
+            assert_problem(&[(NAME, text)], *line, key, words);
         }
     }
 
@@ -499,6 +595,123 @@ mod tests {
     }
 
     #[test]
+    fn every_broken_rule_for_the_form_with_include_is_a_problem() {
+        let root = |rest: &str| format!("project: w8n3r6ty\n{rest}");
+        let cases = [
+            (
+                "namespace: app\nnamespaces: {a: {path: .}}",
+                2,
+                "namespace",
+                "`include`",
+            ),
+            (
+                "variables: {}\nnamespaces: {a: {path: .}}",
+                2,
+                "variables",
+                "`include`",
+            ),
+            (
+                "include: [web]\nnamespaces: {a: {path: .}}",
+                3,
+                "namespaces",
+                "`include`",
+            ),
+            (
+                "include: [web]\nvariables: {A: a}",
+                3,
+                "variables",
+                "`namespace`",
+            ),
+            (
+                "include: [web]\nnamespace: App",
+                3,
+                "namespace",
+                "lower-case",
+            ),
+            ("include: [web]\nnamespace:", 3, "namespace", "no value"),
+            ("include:", 2, "include", "no folder"),
+            ("include: web", 2, "include", "a list"),
+            ("include:\n- web\n- ..", 4, "include", "`..`"),
+            ("include:\n- web\n- ./", 4, "include", "the root"),
+            ("include:\n- web\n-", 4, "include", "empty"),
+            ("include:\n- web\n- web/", 4, "include", "first on line 3"),
+            ("include:\n- web\n- api", 4, "include", "no folder `api`"),
+            (
+                "include:\n- web\n- docs",
+                4,
+                "include",
+                "no config in `docs`",
+            ),
+        ];
+        for (text, line, key, words) in cases {
+            let web = ("web/wtctl.yml", "namespace: web");
+            let files = [(NAME, &*root(text)), web, ("docs/a", "")];
+            assert_problem(&files, Some(line), key, words);
+        }
+    }
+
+    #[test]
+    fn every_broken_rule_for_an_included_config_is_a_problem() {
+        let root = "project: w8n3r6ty\ninclude: [web]\nnamespace: app\n";
+        let cases = [
+            ("", None, "", "no `namespace`"),
+            ("namespace: [web]", Some(1), "namespace", "single text"),
+            ("namespace: app", Some(1), "namespace", "wtctl.yaml already"),
+            (
+                "namespace: web\nproject: w8n3r6ty",
+                Some(2),
+                "project",
+                "root",
+            ),
+            (
+                "namespace: web\nbase_branch: a",
+                Some(2),
+                "base_branch",
+                "root",
+            ),
+            ("namespace: web\ninclude: [a]", Some(2), "include", "root"),
+            (
+                "namespace: web\nnamespaces: {}",
+                Some(2),
+                "namespaces",
+                "one",
+            ),
+            ("namespace: web\npath: .", Some(2), "path", "remove"),
+            (
+                "namespace: web\nvariables: {A: }",
+                Some(2),
+                "variables.A",
+                "no value",
+            ),
+        ];
+        for (text, line, key, words) in cases {
+            assert_problem(&[(NAME, root), ("web/wtctl.yaml", text)], line, key, words);
+        }
+    }
+
+    #[test]
+    fn both_forms_give_the_same_namespaces() {
+        let one_file = config(
+            "  app: {path: ., variables: {A: 1}}\n  web: {path: apps/web, variables: {A: 2}}\n",
+        );
+        let root = "project: w8n3r6ty\ninclude: [./apps/web/]\nnamespace: app\nvariables: {A: 1}";
+        let web = "namespace: web\nvariables: {A: 2}";
+        let split = worktree(&[(NAME, root), ("apps/web/wtctl.yaml", web)]);
+
+        let split = validate(split.path(), |_| false).unwrap();
+        assert_eq!(split.namespaces, read_text(&one_file).namespaces);
+        assert_eq!(split.included.unwrap(), ["apps/web"]);
+    }
+
+    #[test]
+    fn a_project_does_not_need_an_app_at_the_root() {
+        let root = "project: w8n3r6ty\ninclude: [web]";
+        let files = worktree(&[(NAME, root), ("web/wtctl.yaml", "namespace: web")]);
+        let config = read(files.path()).unwrap();
+        assert_eq!(config.namespaces.keys().collect::<Vec<_>>(), ["web"]);
+    }
+
+    #[test]
     fn every_problem_is_found_in_the_order_of_the_file() {
         let text = config("  Web:\n    variables:\n      1ST: a\n  web:\n    path: /srv\n");
         let found = problems(&[(NAME, &text["project: w8n3r6ty\n".len()..])]);
@@ -561,7 +774,7 @@ mod tests {
             ("Apps/api", Some("there is no folder `Apps/api`")),
             ("file", Some("there is no folder `file`")),
         ] {
-            assert_eq!(missing_folder(root.path(), path).as_deref(), message);
+            assert_eq!(wrong_folder(root.path(), path).as_deref(), message);
         }
     }
 

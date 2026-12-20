@@ -175,6 +175,18 @@ neither a server nor an environment.
 - **THEN** the command fails with the error code `config_invalid`
 - **AND** the message names `apps/web`
 
+### Requirement: A folder behind a symbolic link
+`wtctl validate` SHALL fail with the error code `config_invalid` when the folder
+of a namespace is a symbolic link or lies behind one, because a command that is
+run in it would not find its namespace. The message SHALL name the real folder
+when that is in the worktree.
+
+#### Scenario: A symbolic link
+- **WHEN** the `path` of a namespace is `web`, which is a symbolic link to
+  `apps/web`, and `wtctl validate` is run
+- **THEN** the command fails with the error code `config_invalid`
+- **AND** the message names `apps/web`
+
 ### Requirement: Every problem at once
 `validate` SHALL report every problem it finds. When a file is not YAML, when a
 name is there twice or when a setting is of the wrong kind, such as a text in

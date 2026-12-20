@@ -1,4 +1,5 @@
 use std::fmt;
+use std::path::Path;
 
 use serde::Serialize;
 use wtctl_config::Config;
@@ -31,7 +32,11 @@ pub(super) async fn env(namespace: Option<String>) -> Result<Env, Error> {
     let found = if let Some(name) = &namespace {
         config.namespaces.get_key_value(name)
     } else {
-        config.namespace_of(&git::folder().await?)
+        let folder = git::folder().await?;
+        if let Some(file) = config.not_included(&root, &folder) {
+            return Err(not_included(&file, &config));
+        }
+        config.namespace_of(&folder)
     };
     let Some((name, found)) = found else {
         return Err(not_found(namespace.as_deref(), &config));
@@ -45,6 +50,24 @@ pub(super) async fn env(namespace: Option<String>) -> Result<Env, Error> {
         namespace: name.clone(),
         variables: variables.collect(),
     })
+}
+
+fn not_included(file: &Path, config: &Config) -> Error {
+    let root = config.file.display();
+    // The two forms do not go together, so the advice has to keep to the one
+    // that the project has.
+    let advice = if config.has_include() {
+        format!("add its folder to `include` in {root}")
+    } else {
+        format!(
+            "delete it and put its settings into `namespaces` in {root}, which does not use \
+             `include`"
+        )
+    };
+    Error::NamespaceNotFound(format!(
+        "{} is not part of the project; {advice}, or choose a namespace with `--namespace <name>`",
+        file.display()
+    ))
 }
 
 fn not_found(name: Option<&str>, config: &Config) -> Error {

@@ -101,3 +101,21 @@ understood.
 - **WHEN** two included configs each break a rule and `wtctl validate --json`
   is run
 - **THEN** `error.problems` holds a problem for each, with its own `file`
+
+### Requirement: Validating the included folders
+`wtctl validate` SHALL check the folders in `include` as it checks the `path` of
+a namespace. It SHALL also fail when one of them is, or lies in, a git
+repository of its own, such as a submodule, because a command that is run there
+would not find the project. The message SHALL name that repository and
+`namespaces`.
+
+#### Scenario: An included submodule
+- **WHEN** the root config includes `vendor/web`, `vendor` is a submodule, and
+  `wtctl validate` is run
+- **THEN** the command fails with the error code `config_invalid`
+- **AND** the message names `vendor` and `namespaces`
+
+#### Scenario: A submodule in the other form
+- **WHEN** the root config holds a namespace under `namespaces` whose `path` is
+  a submodule, and `wtctl validate` is run
+- **THEN** the command succeeds

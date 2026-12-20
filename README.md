@@ -36,7 +36,8 @@ stack.
   clone, reset and remove it. Postgres comes first.
 - **One project config.** A committed `wtctl.toml` or `wtctl.yaml` declares
   resources, variables and hooks. In a monorepo, each app is a namespace with
-  its own resources and variables.
+  its own resources and variables, and can keep them in a config in its own
+  folder.
 - **Managed variables.** wtctl owns every environment variable the app reads,
   so nothing is hard-coded. `wtctl exec` and `wtctl shell` supply them.
 - **Hooks.** Your own scripts run before and after each lifecycle point:

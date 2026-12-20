@@ -141,6 +141,7 @@ sessions.
 | Resource | Anything in an environment that must differ between worktrees: a database, a port, a container, a cache directory. |
 | Adapter | A built-in module that creates, clones, resets and removes one kind of resource. |
 | Namespace | A named group of resources and variables inside an environment, usually one per app in the repository. |
+| Generator | What makes up the value of a variable for an environment, such as a port. The server keeps the value. |
 | Start state | How a resource begins in a new environment: empty, or cloned from a golden copy. |
 | Golden copy | A saved copy of one resource's data, taken from an existing environment by a command. |
 | Pool | The set of worktrees that are kept and reused, so dependencies and build caches stay warm. |
@@ -192,7 +193,7 @@ them by hand: the same `PATH`, the same toolchain versions.
 - It keeps the registry and the vault, and is the only process that writes
   them.
 - It allocates what must be unique across the machine, such as ports and
-  environment IDs.
+  environment IDs, and makes and keeps the other generated values.
 - It holds nothing between requests. Each request from the CLI is one atomic
   change or one read, and is safe to repeat.
 - It records no path of a worktree, because folders are moved, copied and
@@ -324,8 +325,13 @@ and may change until 1.0.
   live in the vault.
 - **CFG-7** (phase 1). `wtctl validate` reports errors with file, line and
   key, before anything is created.
-- **CFG-8** (phase 1). wtctl publishes a JSON Schema for the config, so
-  editors can validate and autocomplete both formats.
+- **CFG-8** (phase 1). wtctl has a JSON Schema for the structure of the config,
+  in both formats and both forms. It describes every setting, with an example, so
+  that an agent can write a config from it. `wtctl schema` prints the one that
+  belongs to the installed version, and it is published for editors, which can
+  validate and autocomplete with it. What a schema cannot express, such as a
+  folder that does not exist or references in a circle, stays with
+  `wtctl validate`. The two never disagree about the structure.
 - **CFG-9** (phase 1). `wtctl init` writes a commented starter config, with a
   new project ID and the base branch.
 - **CFG-10** (phase 4). Settings that belong to the machine, such as the
@@ -353,7 +359,8 @@ and may change until 1.0.
 
 - **VAR-1** (phase 1). Environment variables are the one channel between
   wtctl and the app. wtctl resolves the whole set for each environment from
-  allocated ports, adapter outputs, vault values and templates in the config.
+  generated values such as ports, adapter outputs, vault values, variables of
+  the caller's shell, and templates in the config.
 - **VAR-2** (phase 1). `wtctl exec` runs a command with the variables,
   `wtctl shell` opens a shell that has them, and `wtctl env` prints them.
 - **VAR-3** (phase 1). wtctl writes an env file only where the config asks
@@ -372,11 +379,34 @@ and may change until 1.0.
   declared once: in the config if it is not secret, in the vault if it is.
 - **VAR-9** (phase 2). `wtctl check` flags two environments that resolve to
   the same value, such as a hard-coded port.
+- **VAR-10** (phase 1). A variable in the config can refer to other variables,
+  also in another namespace, to the ID of the environment and to variables of
+  the caller's shell. References can be as deep as the developer likes. A
+  circle is an error. A variable of the shell that is missing causes a warning,
+  and what depends on it is not set.
+
+### Generators
+
+- **GEN-1** (phase 1). The value of a variable can come from a generator. The
+  server makes it once for each environment, and keeps it until it is rotated,
+  its generator is changed in the config, or the environment is removed.
+- **GEN-2** (phase 1). The CLI tells the server which values the config asks
+  for, and the server makes those that are missing and replaces those whose
+  generator was changed. So after a change to the config, it is enough to start
+  a program again. A value the config no longer asks for is kept until it is
+  rotated or the environment is removed.
+- **GEN-3** (phase 1). Ports come from fixed ranges that are built into the
+  server. The config can name a range as a hint, and cannot change one.
+- **GEN-4** (phase 1). `wtctl rotate` replaces one generated value, or all of an
+  environment, and removes those that the config no longer asks for.
+- **GEN-5** (phase 1). A generator can make random text. A generated value is
+  secret only if the config says so. It is then kept in the vault.
 
 ### Vault
 
-- **VLT-1** (phase 1). The vault holds the credentials wtctl generates, such
-  as each environment's database password.
+- **VLT-1** (phase 1). The vault holds the credentials wtctl generates for
+  resources, such as each environment's database password, and the generated
+  values that the config marks as secret.
 - **VLT-2** (phase 1). A developer stores a value of their own in the vault
   with a command, once per project. Every environment of that project
   receives it as a variable.
@@ -552,7 +582,8 @@ it must achieve.
   sessions and failed removals left behind. It removes only what a person
   names.
 - **CLI-5** (phase 1). Agents use a small set of commands: `status`,
-  `attach`, `detach`, `env`, `exec`, `reset` and `validate`.
+  `attach`, `detach`, `env`, `exec`, `reset`, `rotate`, `schema` and
+  `validate`.
 - **CLI-6** (phase 4). `lease` and `return` join the agent commands.
 
 ### Agents
@@ -563,7 +594,8 @@ it must achieve.
 - **AGT-2** (phase 1). The skill tells the agent to check that its worktree
   has an environment, to attach one before running anything, to run commands
   through wtctl, and to give the environment back when the user says the task
-  is finished.
+  is finished. To change the config, it tells the agent to read `wtctl schema`
+  and to run `wtctl validate` afterwards.
 - **AGT-3** (phase 1). The skill states the oldest wtctl version it works
   with. With an older binary, wtctl is not used and the user is asked to
   upgrade.

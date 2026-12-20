@@ -31,6 +31,40 @@ pub(super) async fn root() -> Result<PathBuf, Error> {
     }
 }
 
+/// The branch that is checked out, if one is.
+pub(super) async fn branch() -> Result<Option<String>, Error> {
+    // Without `--short`, for the reason given in `default_branch`.
+    let reference = answer(&["symbolic-ref", "--quiet", "HEAD"]).await?;
+    Ok(reference.as_deref().and_then(branch_name))
+}
+
+/// The worktrees of the repository as git knows them, each with its branch. The
+/// folder of a bare repository is not one of them.
+pub(super) async fn worktrees() -> Result<Vec<(PathBuf, Option<String>)>, Error> {
+    let output = git(&["worktree", "list", "--porcelain"]).await?;
+    if !output.status.success() {
+        return Err(failure(&output));
+    }
+    // Not as text, because one odd path would then hide all the others.
+    let mut worktrees = Vec::new();
+    for line in output.stdout.split(|byte| *byte == b'\n') {
+        if let Some(path) = line.strip_prefix(b"worktree ") {
+            worktrees.push((wtctl_platform::path_from_bytes(path), None));
+        } else if line == b"bare" {
+            worktrees.pop();
+        } else if let Some(reference) = line.strip_prefix(b"branch ")
+            && let Some((_, branch)) = worktrees.last_mut()
+        {
+            *branch = branch_name(&String::from_utf8_lossy(reference));
+        }
+    }
+    Ok(worktrees)
+}
+
+fn branch_name(reference: &str) -> Option<String> {
+    reference.strip_prefix("refs/heads/").map(str::to_owned)
+}
+
 /// The default branch of `origin`, if git knows it.
 pub(super) async fn default_branch() -> Result<Option<String>, Error> {
     // Without `--short`, which gives a longer name when a branch of the

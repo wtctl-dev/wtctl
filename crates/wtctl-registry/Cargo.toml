@@ -9,9 +9,12 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+getrandom.workspace = true
 rusqlite.workspace = true
+rusqlite_migration.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["rt"] }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+wtctl-model.workspace = true
 wtctl-platform.workspace = true
 
 [dev-dependencies]

@@ -4,21 +4,33 @@
 //! Only the server uses this crate. The CLI asks the server instead, so that no
 //! second process ever has the database open.
 
+mod environment;
 mod layout;
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
+use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
+use rusqlite_migration::M;
+use tokio::sync::Mutex;
 use tokio::task::{JoinError, spawn_blocking};
+use tokio::time::timeout;
+
+/// How long a change waits for those before it, and then for another program that
+/// has the database locked, which it can do once to begin and once to commit.
+/// Together, they are shorter than the 5 seconds a caller waits for its answer. A
+/// change made later would be one that nobody knows of.
+const TURN_LIMIT: Duration = Duration::from_secs(2);
+const LOCK_LIMIT: Duration = Duration::from_secs(1);
 
 /// The open database.
 #[derive(Debug)]
 pub struct Registry {
     connection: Arc<Mutex<Connection>>,
     path: PathBuf,
-    layout: u32,
+    layout: usize,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -35,13 +47,25 @@ pub enum Reason {
     File(#[from] io::Error),
     #[error(transparent)]
     Database(#[from] rusqlite::Error),
+    #[error("its layout cannot be brought up to date: {0}")]
+    Layout(rusqlite_migration::Error),
     #[error(
         "a newer wtctl has changed its layout to version {found}, \
          and this one knows no version above {newest}"
     )]
-    TooNew { found: u32, newest: u32 },
+    TooNew { found: usize, newest: usize },
     #[error("opening it was cut short: {0}")]
     CutShort(#[from] JoinError),
+}
+
+impl From<rusqlite_migration::Error> for Reason {
+    fn from(error: rusqlite_migration::Error) -> Self {
+        match error {
+            // What SQLite says is enough. The other text would add the SQL.
+            rusqlite_migration::Error::RusqliteError { err, .. } => Self::Database(err),
+            error => Self::Layout(error),
+        }
+    }
 }
 
 /// Why a change was not made.
@@ -51,6 +75,10 @@ pub enum ChangeError {
     Database(#[from] rusqlite::Error),
     #[error("the change was cut short: {0}")]
     CutShort(#[from] JoinError),
+    #[error("the changes before it took more than {} seconds", TURN_LIMIT.as_secs())]
+    NoTurn,
+    #[error("the system gave no random bytes: {0}")]
+    NoRandomBytes(#[from] getrandom::Error),
 }
 
 impl Registry {
@@ -78,7 +106,7 @@ impl Registry {
 
     /// The version of the database's layout.
     #[must_use]
-    pub fn layout(&self) -> u32 {
+    pub fn layout(&self) -> usize {
         self.layout
     }
 
@@ -91,23 +119,26 @@ impl Registry {
         &self,
         work: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<T> + Send + 'static,
     ) -> Result<T, ChangeError> {
-        let connection = Arc::clone(&self.connection);
-        let changed = spawn_blocking(move || {
-            // A change that panicked has been undone, so the connection it
-            // leaves behind is sound.
-            let mut connection = connection.lock().unwrap_or_else(PoisonError::into_inner);
-            in_transaction(&mut connection, work)
-        });
+        // It waits here, and not on a blocking thread, because the server cannot
+        // exit before every blocking thread has ended.
+        let turn = Arc::clone(&self.connection).lock_owned();
+        let mut connection = timeout(TURN_LIMIT, turn)
+            .await
+            .map_err(|_| ChangeError::NoTurn)?;
+        let changed = spawn_blocking(move || in_transaction(&mut connection, work));
         Ok(changed.await??)
     }
 }
 
 /// Opens the database, and returns it with the version of its layout.
-fn open(path: &Path, steps: &[&str]) -> Result<(Connection, u32), Reason> {
+fn open(path: &Path, steps: &[M<'_>]) -> Result<(Connection, usize), Reason> {
     // SQLite would create the file with a mode that lets others read it.
     wtctl_platform::create_private_file(path)?;
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let mut connection = Connection::open_with_flags(path, flags)?;
+    // A change that reads first could otherwise find the database locked when it
+    // begins to write.
+    connection.set_transaction_behavior(TransactionBehavior::Immediate);
 
     // This comes first, because setting the journal can write to the file.
     let found = layout::check(&connection, steps)?;
@@ -121,6 +152,8 @@ fn open(path: &Path, steps: &[&str]) -> Result<(Connection, u32), Reason> {
     connection.pragma_update(None, "foreign_keys", true)?;
 
     let layout = layout::update(&mut connection, found, steps)?;
+    // Only now, because a server that starts can wait longer than a caller.
+    connection.busy_timeout(LOCK_LIMIT)?;
     Ok((connection, layout))
 }
 
@@ -129,7 +162,7 @@ fn in_transaction<T>(
     connection: &mut Connection,
     work: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<T>,
 ) -> rusqlite::Result<T> {
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let transaction = connection.transaction()?;
     let result = work(&transaction)?;
     transaction.commit()?;
     Ok(result)
@@ -139,6 +172,9 @@ fn in_transaction<T>(
 mod tests {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
+    use std::time::Instant;
+
+    use tokio::task::JoinSet;
 
     use super::*;
 
@@ -167,6 +203,45 @@ mod tests {
         let registry = Registry::open(path.clone()).await.unwrap();
         assert_eq!(registry.layout(), 1);
         assert_eq!(fs::read(&path).unwrap(), created);
+    }
+
+    /// Callers give up after 5 seconds. A change made after that would be one
+    /// that nobody knows of.
+    async fn changes_fail_in_time_while_another_program_has(lock: &str) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wtctl.db");
+        let registry = Arc::new(Registry::open(path.clone()).await.unwrap());
+        let other = Connection::open(path).unwrap();
+        other.execute_batch(lock).unwrap();
+
+        let start = Instant::now();
+        let mut changes = JoinSet::new();
+        for attempt in 0..8 {
+            let registry = Arc::clone(&registry);
+            changes.spawn(async move {
+                let attempt = attempt.to_string();
+                registry.create_environment("app", &attempt).await
+            });
+        }
+        while let Some(change) = changes.join_next().await {
+            assert!(change.unwrap().is_err());
+        }
+        assert!(start.elapsed() < Duration::from_millis(3500));
+
+        other.execute_batch("ROLLBACK").unwrap();
+        let recorded = registry.environments("app".to_owned()).await.unwrap();
+        assert_eq!(recorded, [""; 0]);
+    }
+
+    #[tokio::test]
+    async fn a_change_that_cannot_begin_fails_in_time() {
+        changes_fail_in_time_while_another_program_has("BEGIN EXCLUSIVE").await;
+    }
+
+    #[tokio::test]
+    async fn a_change_that_cannot_be_committed_fails_in_time() {
+        let reading = "BEGIN; SELECT * FROM environment";
+        changes_fail_in_time_while_another_program_has(reading).await;
     }
 
     #[tokio::test]

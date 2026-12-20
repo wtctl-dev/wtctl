@@ -83,20 +83,19 @@ This change belongs to phase 1.
 
 - `project-config`: gains how the config is found and read. `add-init`
   introduces the capability.
-- `server`: the scenario for the layout version in `status` names the number
-  1, and this change raises the number.
 
 ## Impact
 
 - **Code:** `src/cli/` gains three commands and the code for the `.wtctl`
   folder. `src/protocol/` and `src/server/` gain four requests.
-  `wtctl-registry` gains its first table, and with it layout version 2.
+  `wtctl-registry` gains its first table.
   `wtctl-config` learns to read. `wtctl-platform` gains the number that
   identifies a file.
-- **Dependencies:** `serde-saphyr`, to read YAML. The design justifies it.
+- **Dependencies:** `serde-saphyr`, to read YAML, and `rusqlite_migration`, to
+  bring the database's layout up to date. The design justifies both.
 - **The user's worktree:** one folder, `.wtctl`, which git ignores.
-- **Upgrading:** a server of this version updates the database, and an older
-  wtctl then refuses it, as the `registry` spec says.
+- **Upgrading:** a database from an earlier build has to be deleted. Nothing is
+  released yet.
 - **Public interface:** three commands, two flags, five error codes and the
   JSON of the commands join the contract.
 

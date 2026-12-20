@@ -12,6 +12,7 @@ categories = ["command-line-utilities", "development-tools"]
 
 [dependencies]
 clap.workspace = true
+getrandom.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -55,9 +56,13 @@ clap = { version = "4.6", default-features = false, features = ["derive", "error
 close_fds = "0.3"
 getrandom = { version = "0.4", features = ["std"] }
 # `bundled` compiles SQLite into the binary, which takes a C compiler.
-rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
+# Its version is the one that `rusqlite_migration` needs: there can be only one.
+rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
+rusqlite_migration = { version = "2.9", default-features = false }
 rustix = { version = "1.1", default-features = false, features = ["process", "std"] }
 serde = { version = "1.0", features = ["derive"] }
+# Reading only.
+serde-saphyr = { version = "3.1", default-features = false, features = ["deserialize"] }
 serde_json = "1.0"
 snapbox = { version = "1.2", default-features = false, features = ["cmd", "diff"] }
 tempfile = "3.27"

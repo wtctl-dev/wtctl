@@ -2,6 +2,7 @@ use std::io;
 use std::path::PathBuf;
 use std::process::ExitStatus;
 
+use wtctl_config::ReadError;
 use wtctl_model::ErrorCode;
 use wtctl_platform::NoDirectories;
 
@@ -56,6 +57,36 @@ pub(super) enum Error {
     #[error("cannot create {}: {source}", path.display())]
     ConfigWriteFailed { path: PathBuf, source: io::Error },
 
+    #[error("{0}; run `wtctl init` to create one, or switch to a branch that has it")]
+    ConfigNotFound(ReadError),
+
+    #[error(transparent)]
+    ConfigInvalid(ReadError),
+
+    #[error(
+        "{} counts as a copy: its `.wtctl` folder was copied from another worktree, or was \
+         recreated, as by `git stash --all`; run `wtctl attach --override` to give it an \
+         environment of its own",
+        worktree.display()
+    )]
+    WorktreeCopied { worktree: PathBuf },
+
+    #[error("cannot {action} {}: {source}", path.display())]
+    EnvironmentFileFailed {
+        /// What could not be done, such as "read".
+        action: &'static str,
+        path: PathBuf,
+        source: io::Error,
+    },
+
+    /// A server in the foreground writes its log on standard error instead.
+    #[error(
+        "the server could not use its database; the reason is in its log, {}, \
+         or in the terminal where `wtctl server` runs",
+        log.display()
+    )]
+    DatabaseFailed { log: PathBuf },
+
     /// The server that this process ran has failed.
     #[error("{message}")]
     Server { code: ErrorCode, message: String },
@@ -86,7 +117,21 @@ impl Error {
             Self::BaseBranchNotFound { .. } => ErrorCode::BaseBranchNotFound,
             Self::ConfigExists(_) => ErrorCode::ConfigExists,
             Self::ConfigWriteFailed { .. } => ErrorCode::ConfigWriteFailed,
+            Self::ConfigNotFound(_) => ErrorCode::ConfigNotFound,
+            Self::ConfigInvalid(_) => ErrorCode::ConfigInvalid,
+            Self::WorktreeCopied { .. } => ErrorCode::WorktreeCopied,
+            Self::EnvironmentFileFailed { .. } => ErrorCode::EnvironmentFileFailed,
+            Self::DatabaseFailed { .. } => ErrorCode::DatabaseFailed,
             Self::Server { code, .. } => *code,
+        }
+    }
+}
+
+impl From<ReadError> for Error {
+    fn from(error: ReadError) -> Self {
+        match error {
+            ReadError::NotFound(_) => Self::ConfigNotFound(error),
+            ReadError::Invalid(_) => Self::ConfigInvalid(error),
         }
     }
 }

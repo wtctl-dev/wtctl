@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use tokio::io::AsyncReadExt;
 use tokio::time::{sleep, timeout};
-use wtctl_platform::{ConnectError, Stream};
+use wtctl_platform::{ConnectError, Directories, Stream};
 
 use super::error::Error;
 use crate::protocol::{self, Answer, Database, ErrorKind, Reply, Request};
@@ -24,6 +24,8 @@ pub(super) struct Answered {
     pub(super) stopping: bool,
     /// What it said of its database, if that was asked.
     pub(super) database: Option<Database>,
+    /// The environments it was asked for.
+    environments: Vec<String>,
     stream: Stream,
 }
 
@@ -32,7 +34,7 @@ pub(super) struct Answered {
 pub(super) async fn send(socket: &Path, request: Request) -> Result<Answered, Error> {
     let mut attempts = 1;
     let (reply, stream) = loop {
-        match exchange(socket, request).await {
+        match exchange(socket, &request).await {
             Ok(answered) => break answered,
             Err(Failure::Connect(ConnectError::NoListener)) => {
                 return Err(Error::ServerNotRunning {
@@ -50,10 +52,15 @@ pub(super) async fn send(socket: &Path, request: Request) -> Result<Answered, Er
     };
 
     match reply.answer {
-        Answer::Ok { stopping, database } => Ok(Answered {
+        Answer::Ok {
+            stopping,
+            database,
+            environments,
+        } => Ok(Answered {
             version: reply.version,
             stopping,
             database,
+            environments,
             stream,
         }),
         Answer::Error {
@@ -61,7 +68,26 @@ pub(super) async fn send(socket: &Path, request: Request) -> Result<Answered, Er
         } => Err(Error::VersionMismatch {
             server: reply.version,
         }),
+        Answer::Error {
+            kind: ErrorKind::DatabaseFailed,
+        } => Err(Error::DatabaseFailed {
+            log: Directories::from_env()?.log(),
+        }),
     }
+}
+
+/// Sends a request about environments, and returns the IDs in the answer.
+pub(super) async fn environments(request: Request) -> Result<Vec<String>, Error> {
+    let socket = Directories::from_env()?.socket();
+    Ok(send(&socket, request).await?.environments)
+}
+
+/// Asks for a new environment of `project`, and returns its ID.
+pub(super) async fn create_environment(project: String, attempt: String) -> Result<String, Error> {
+    let socket = Directories::from_env()?.socket();
+    let request = Request::CreateEnvironment { project, attempt };
+    let created = send(&socket, request).await?.environments.pop();
+    created.ok_or_else(|| unreachable(&socket, "its answer names no environment"))
 }
 
 impl Answered {
@@ -106,7 +132,7 @@ impl Failure {
     }
 }
 
-async fn exchange(socket: &Path, request: Request) -> Result<(Reply, Stream), Failure> {
+async fn exchange(socket: &Path, request: &Request) -> Result<(Reply, Stream), Failure> {
     let mut stream = wtctl_platform::connect(socket).await?;
     protocol::write_request(&mut stream, request).await?;
     let reply = protocol::read_reply(&mut stream).await?;

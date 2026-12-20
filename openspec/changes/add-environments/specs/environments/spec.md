@@ -205,7 +205,8 @@ none is checked out. `environment` is `null` unless the state is `attached`.
 
 ### Requirement: Status of the whole project
 `wtctl status --all` SHALL report on every worktree that git lists for the
-repository and whose folder exists, and on the current one, as `worktrees`.
+repository and whose folder exists, and on the current one, as `worktrees`. A
+folder that holds no `.git` is not a worktree, even if git lists it.
 As `unmatched`, it SHALL list the IDs of the project's environments that none
 of these worktrees has. It SHALL NOT report on any other project.
 
@@ -219,6 +220,18 @@ of these worktrees has. It SHALL NOT report on any other project.
 - **WHEN** the folder of an attached worktree is deleted and
   `wtctl status --all --json` is run in another worktree of the project
 - **THEN** `data.unmatched` holds the ID of its environment
+
+#### Scenario: One worktree cannot be read
+- **WHEN** the `.wtctl` folder of one worktree cannot be read and
+  `wtctl status --all --json` is run in another worktree of the project
+- **THEN** the command succeeds, and the state of that worktree is
+  `unreadable`
+- **AND** `data.worktrees` holds every other worktree with its state
+
+#### Scenario: The repository is kept outside the worktree
+- **WHEN** `wtctl status --all --json` is run in a submodule
+- **THEN** `data.worktrees` holds the submodule, and not the folder of its
+  repository
 
 #### Scenario: Another project
 - **WHEN** worktrees of two projects are attached and `wtctl status --all` is
@@ -244,12 +257,27 @@ they SHALL fail with the error code `server_not_running`, and change nothing.
 ### Requirement: Files that cannot be used
 When the `.wtctl` folder or its files cannot be read, written or removed, a
 command SHALL fail with the error code `environment_file_failed`, and the
-message SHALL name the path.
+message SHALL name the path. `wtctl status --all` is the one exception: it
+SHALL succeed, and SHALL report such a worktree with the state `unreadable`.
 
 #### Scenario: The worktree is read-only
 - **WHEN** `wtctl attach` is run in a worktree whose root cannot be written to
 - **THEN** the command fails with the error code `environment_file_failed`
 - **AND** the server has no new environment
+
+### Requirement: Links in the worktree
+wtctl SHALL NOT write through a symbolic link in the worktree. When `.wtctl`
+or `.wtctl/environment.json` is a symbolic link, it SHALL count as a file that
+cannot be used.
+
+#### Scenario: A repository holds a link to a file of the user
+- **WHEN** a repository holds `.wtctl/.gitignore` as a symbolic link to a file
+  outside the worktree, and `wtctl attach` is run in a clone of it
+- **THEN** that file is unchanged
+
+#### Scenario: The folder is a link
+- **WHEN** `.wtctl` is a symbolic link and `wtctl attach` is run
+- **THEN** the command fails with the error code `environment_file_failed`
 
 ### Requirement: Records that cannot be used
 When the server cannot read or change its database to answer a request, the

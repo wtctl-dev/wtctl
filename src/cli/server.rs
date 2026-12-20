@@ -41,7 +41,7 @@ struct DatabaseStatus {
     #[serde(rename = "database")]
     path: String,
     #[serde(rename = "database_layout")]
-    layout: u32,
+    layout: usize,
 }
 
 pub(super) async fn status() -> Result<Status, Error> {

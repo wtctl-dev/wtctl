@@ -55,6 +55,25 @@ pub(super) enum Command {
         base_branch: Option<String>,
     },
 
+    /// Give the current worktree an environment
+    Attach {
+        /// Attach a copy of an attached worktree too, to an environment of its
+        /// own
+        #[arg(long = "override")]
+        even_a_copy: bool,
+    },
+
+    /// Remove the environment of the current worktree
+    Detach,
+
+    /// Print the environment of the current worktree
+    Status {
+        /// Print every worktree of the project, and the environments that none
+        /// of them has
+        #[arg(long)]
+        all: bool,
+    },
+
     /// Run the server in the foreground until it is stopped
     Server {
         #[command(subcommand)]

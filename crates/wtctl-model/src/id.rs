@@ -26,6 +26,17 @@ impl Id {
         }
         Self(id)
     }
+
+    /// Returns nothing when `text` is not an ID.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let is_id = text.len() == 8
+            && text.starts_with(|c: char| c.is_ascii_lowercase())
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+        is_id.then(|| Self(text.to_owned()))
+    }
 }
 
 impl fmt::Display for Id {
@@ -48,14 +59,23 @@ mod tests {
             [7, 99, 200, 13, 54, 181, 32, 240],
         ];
         for bytes in all {
-            let id = Id::from_random(bytes).to_string();
-            assert_eq!(id.len(), 8, "{id}");
-            assert!(id.starts_with(|c: char| c.is_ascii_lowercase()), "{id}");
-            assert!(
-                id.chars()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()),
-                "{id}"
-            );
+            let id = Id::from_random(bytes);
+            assert_eq!(Id::parse(&id.to_string()), Some(id));
+        }
+    }
+
+    #[test]
+    fn any_other_text_is_not_an_id() {
+        for text in [
+            "",
+            "a234567",
+            "a23456789",
+            "12345678",
+            "A2345678",
+            "a-345678",
+            "ä345678",
+        ] {
+            assert_eq!(Id::parse(text), None, "{text}");
         }
     }
 }

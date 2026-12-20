@@ -86,8 +86,14 @@ What the check cannot tell:
 | Case | What wtctl does |
 | --- | --- |
 | A worktree moved to another filesystem, or restored from a backup | It looks like a copy. `attach` stops, and `--override` gives it a new environment. |
+| `git stash --all`, then `git stash pop` | Git deletes the file and makes a new one, so the worktree looks like a copy. `--override` gives it a new environment, and the old one is `unmatched`. Without `--all`, git leaves ignored files alone. |
+| A copy on another filesystem whose file happens to get the same number | It looks like the original, and both use one environment. Numbers are unique only within one filesystem, so this takes a coincidence. |
 | A copy made of hard links, or a snapshot of a whole filesystem | It looks like the original, and both use one environment. |
 | A filesystem without stable numbers, such as FAT or some network drives | A worktree can look like a copy. |
+
+A repository can come from anybody, and can hold symbolic links. wtctl refuses
+`.wtctl` and `environment.json` when they are links, and renames `.gitignore`
+into place, which replaces a link and does not follow it.
 
 The number never leaves the worktree, and the server does not know it.
 
@@ -125,14 +131,16 @@ branch that has no config.
 ### 4. Attaching
 
 1. Find the state, and read the project ID from the config.
-2. Create `.wtctl` with its `.gitignore`.
+2. Create `.wtctl` with its `.gitignore`, and the file that will become
+   `environment.json`, under another name.
 3. Ask the server for an environment. The server records it and answers with
    the ID.
-4. Write `environment.json`.
+4. Write the ID into the file, and rename it to `environment.json`.
 
-When step 3 fails, `attach` removes the folder if it created it. Step 2 comes
-before step 3 so that a worktree that cannot be written to does not leave an
-environment on the server.
+When step 3 fails, `attach` removes the file, and the folder if it created it.
+Step 2 comes before step 3 so that a worktree that cannot be written to does
+not leave an environment on the server. When step 4 fails, for example because
+the disk is full, `attach` also asks the server to remove the environment.
 
 A command killed between steps 3 and 4 leaves an environment that no worktree
 has. It holds nothing, and `status --all` lists it. Running `attach` again
@@ -167,6 +175,13 @@ The `ok` of a reply gains one field, `environments`, a list of IDs. It serves
 all four. A new error kind, `database_failed`, says that the server could not
 use its database. The reason is in the server's log.
 
+The CLI waits five seconds for an answer. A change that is made later would
+leave an environment that nobody knows of, so the server gives up before that:
+a request waits up to two seconds for those before it, and then one second
+for a database that another program has locked, which can happen twice: when its
+change begins, and when it is committed. Requests that wait do not hold
+up the exit of the server.
+
 The server makes an ID from random bytes, and tries again when the database
 already has it.
 
@@ -180,14 +195,20 @@ CREATE TABLE environment (
 ) STRICT;
 ```
 
-It is the second step of the layout, so the layout version becomes 2. There is
-no table of projects, because a project is nothing but its ID so far.
+The SQL of each step is in a file of its own, in `migrations/` of
+`wtctl-registry`, and is compiled into the binary. There are no steps back: an
+older wtctl could not run one, because only the newer one would have it.
+
+This is the first step of the layout, in place of the empty one that was there,
+so the layout version stays 1. Nothing is released yet, so a database from an
+earlier build does not have to keep working, and has to be deleted. There is no
+table of projects, because a project is nothing but its ID so far.
 
 ### 8. Status
 
 `status` finds the state of the current worktree. `status --all` takes the
 worktrees from `git worktree list --porcelain`, leaves out a bare repository
-and every entry whose folder is gone, adds the current worktree if git did not
+and every entry whose folder is gone or holds no `.git`, adds the current worktree if git did not
 list it, and finds the state of each. It asks the server once, for all the
 environments of the project. Those that no worktree has are `unmatched`.
 
@@ -208,10 +229,18 @@ be in use:
 
 - by a worktree of another clone, which has the same project ID;
 - by a copy of a linked worktree. Git takes the copy for the original and
-  never lists it.
+  never lists it;
+- by the main worktree of a submodule, or of any repository that is kept
+  outside its worktree, when the command is run in a linked worktree. Git lists
+  the folder of the repository in its place;
+- by a worktree that is `unreadable`.
 
 This is why nothing may remove these on its own. `wtctl cleanup` will remove
 the ones that a person names.
+
+An entry without `.git` is not a worktree: in a submodule, git lists the
+folder of the repository, inside `.git/modules`, as the main one. A folder that
+cannot be entered is listed as `unreadable`.
 
 `--porcelain` is used without `-z`, which git has only since version 2.36. A
 worktree whose path holds a line break is therefore not listed correctly.
@@ -228,8 +257,15 @@ strict check.
 | Crate | What it is for | Why wtctl does not do it itself |
 | --- | --- | --- |
 | `serde-saphyr`, reading only | The project config | YAML is a large format. The usual crate, `serde_yaml`, is no longer maintained. This one is, works with `serde`, which wtctl uses already, and reports the line of an error. |
+| `rusqlite_migration` | Bringing the layout of the database up to date | It does what `layout.rs` did, and keeps the version in the same place, so databases need no conversion. It also covers what later steps may need: steps in Rust, and checks of foreign keys. |
 
-`wtctl-registry` also gets `getrandom`, which `add-init` brings in.
+`rusqlite_migration` 2.9 needs `rusqlite` 0.43, so that goes down from 0.44,
+and from now on can be raised only together with it. Each step still runs in a
+transaction of its own, so wtctl asks for one version after the other, and not
+for the newest at once.
+
+`wtctl-registry` and the application also get `getrandom`, which `add-init`
+brings in.
 
 ### 11. Platforms
 
@@ -248,7 +284,7 @@ way, so the function can return that there.
   names the line.
 - **Through the binary**, with a server and repositories of the test's own:
   the scenarios of the specs. The sandbox of `tests/server.rs` moves to a
-  module that both test files use, and puts a link to `git` in its `PATH`.
+  module that the test files share, and puts a link to `git` in its `PATH`.
 
 ## Risks / Trade-offs
 

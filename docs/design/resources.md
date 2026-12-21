@@ -131,8 +131,8 @@ already sorts variables.
 - Resources are created in this order, and removed in the reverse order.
 - A circle is an error that `wtctl validate` reports, as for variables.
 - A new value follows the same graph and the same order. It reaches another
-  resource only when that one lived inside something that was created again, or
-  when a value that it uses has changed.
+  resource only when a value that it uses has changed, or, from phase 3 on, when
+  that one lived inside something that was created again.
 
 ### Databases and the servers they are on
 
@@ -251,9 +251,15 @@ this:
 | Is no longer in the config | Brings it down |
 | Is new in the config | Creates it |
 
-- What lives inside a resource that is rebuilt is rebuilt too. What uses an
-  output of it that changed gets the new value, as for `rotate`. All other
-  resources are left alone.
+- What uses an output of a resource that is rebuilt gets the new value, as for
+  `rotate`. All other resources are left alone.
+- What lives inside a resource that is rebuilt is rebuilt too. This comes with
+  containers, in phase 3. See [Links between resources](#links-between-resources).
+- A resource that was removed is forgotten at once, before anything else is done.
+  Its values go with it, so a rebuilt one has a new password and new ports. If it
+  were still recorded as ready, a config that is changed back would find it there
+  and leave it alone.
+- An unfinished resource is finished from its record, and is not planned again.
 - A database that was rebuilt is empty, and `attach` says so. How it is filled
   again is settled with the hooks.
 - Bringing a resource down uses its record, so a database is removed from the
@@ -485,12 +491,15 @@ have changed by the time a resource is removed, and `cleanup` has none.
 
 There are two kinds of link:
 
+- **Uses:** a container that is given the address of a database only uses it.
 - **Lives inside:** a database lives inside the server it is on. The adapter
   says which of its settings names that place.
-- **Uses:** a container that is given the address of a database only uses it.
 
-Removing a resource also removes what lives inside it. wtctl then does not
-connect to a container only to drop a database that goes with it.
+The second kind comes with containers, in phase 3. Before that, no kind of
+resource can hold another, so only the first is stored, and it decides the
+order. From then on, removing a resource also removes what lives inside it.
+wtctl then does not connect to a container only to drop a database that goes
+with it.
 
 ### Which server psql reached
 
@@ -552,8 +561,8 @@ Three other files change with them:
 
 ## The changes
 
-Proposed, in this order. All of them are on one branch and in one pull
-request, because Postgres is the first real test of the interface.
+In this order, and each in a pull request of its own. Postgres is the first real
+test of the interface, and can still change it.
 
 | # | Change | What it delivers | Depends on |
 | --- | --- | --- | --- |

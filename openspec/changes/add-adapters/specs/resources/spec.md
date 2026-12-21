@@ -3,15 +3,15 @@
 ## ADDED Requirements
 
 ### Requirement: The order of resources
-A resource SHALL be created after every resource that it uses or lives inside, and
-removed before them. Resources without a link between them SHALL be created in the
-order of their namespaces and names.
+A resource SHALL be created after every resource that it uses, and removed before them.
+Resources without a link between them SHALL be created in the order of their namespaces
+and names.
 
-#### Scenario: A database inside a server
-- **WHEN** the resource `dev` lives inside `pg`, and the environment is set up and then
-  detached
+#### Scenario: One uses another
+- **WHEN** the resource `dev` uses an output of `pg`, and the environment is set up and
+  then detached
 - **THEN** `pg` is created before `dev`
-- **AND** `dev` is not removed after `pg`
+- **AND** `dev` is removed before `pg`
 
 #### Scenario: No links
 - **WHEN** `web.dev`, `api.test` and `api.dev` use nothing of each other
@@ -40,12 +40,18 @@ when it was created.
 
 ### Requirement: Going on after an interruption
 When a resource is unfinished and its settings are the same, `attach` SHALL finish it.
-It SHALL succeed whichever part of the resource was there already.
+It SHALL succeed whichever part of the resource was there already. It SHALL finish what
+was recorded, and SHALL NOT decide anew where the resource goes.
 
 #### Scenario: Killed half-way
 - **WHEN** `attach` is killed while it creates the second of three resources, and is run
   again
 - **THEN** the first is left alone, and the second and the third are ready
+
+#### Scenario: From another shell
+- **WHEN** `attach` is killed while it creates a resource, and is run again from a shell
+  in which the program would reach another server
+- **THEN** the resource is finished on the server on which it was begun
 
 ### Requirement: Changed settings
 When the kind or the settings of a resource are not those that it was created with,
@@ -91,14 +97,19 @@ its values, and SHALL say so.
 - **WHEN** a resource is taken out of the config and `attach` is run
 - **THEN** it is removed, and the server has no record of it
 
-### Requirement: What lives inside another resource
-When a resource is removed or rebuilt, so SHALL be what lives inside it. Such a resource
-SHALL NOT be removed by itself first. Other resources that use it SHALL stay.
+### Requirement: A removed resource is forgotten at once
+When `attach`, `detach` or `cleanup` has removed a resource, the server SHALL forget it
+before the command goes on. The values that were made for it SHALL go with it, so a
+resource that is rebuilt has new ones.
 
-#### Scenario: A server is rebuilt
-- **WHEN** `dev` lives inside `pg`, `other` uses an output of `dev`, and a setting of `pg`
-  is changed
-- **THEN** `pg` and `dev` are created anew, and `other` stays
+#### Scenario: The config is changed back
+- **WHEN** a setting of `dev` is changed, `attach` removes `dev` and fails before it
+  creates it, the setting is changed back, and `attach` is run again
+- **THEN** `dev` is created
+
+#### Scenario: Detach is cut short
+- **WHEN** `detach` is killed after it removed one of two resources, and `attach` is run
+- **THEN** that one is created again, and the other is left alone
 
 ### Requirement: A failure while creating
 When a resource cannot be created, `attach` SHALL stop and fail with the error code

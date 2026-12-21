@@ -9,14 +9,14 @@
 
 - [ ] 2.1 Hash the kind and the settings. Verify with a table of pairs: another order, another quote, another list order, a changed secret, a changed text, and another kind with the same settings.
 - [ ] 2.2 Sort resources by their links, both ways. Verify with tests for a diamond and for resources without links.
-- [ ] 2.3 Create what is new and finish what is unfinished, with the checks first. Verify with tests for a failed check, a failure at each step, and the run after it.
-- [ ] 2.4 Rebuild what changed, and remove what the config no longer has. Verify with tests for a changed setting, a removal that fails, one resource inside another, and something left behind.
+- [ ] 2.3 Create what is new and finish what is unfinished, with the checks first, and store in `details` what each path stands for. Verify with tests for a failed check, a failure at each step, the run after it, which does not plan an unfinished resource again, and a secret that gets to the adapter and is not in `details`.
+- [ ] 2.4 Rebuild what changed, and remove what the config no longer has. Forget each as soon as it is removed. Verify with tests for a changed setting, one that is changed back after the removal, a removal that fails, and something left behind.
 - [ ] 2.5 Remove a resource again when its record is gone after it was created. Verify with a test that removes the environment in between.
 
 ## 3. Taking down
 
-- [ ] 3.1 Remove every resource, warn about what stays, and drop the environment. Verify with tests for a failed removal, an unknown kind, and a resource that is recorded in between.
-- [ ] 3.2 Use it in `wtctl detach` and `wtctl cleanup`, with `warnings` in both outputs. Verify with the snapshots of both commands.
+- [ ] 3.1 Remove every resource and forget each at once, warn about what stays, and drop the environment. Verify with tests for a failed removal, an unknown kind, a resource that is recorded in between, and an `attach` after half a `detach`.
+- [ ] 3.2 Use both in the commands: setting up in `wtctl attach`, with an empty list, and taking down in `wtctl detach` and `wtctl cleanup`, with `warnings` in both outputs. Verify with the snapshots of these two, and that the tests of `attach` pass unchanged.
 - [ ] 3.3 Add the error code `resource_failed`. Verify that it maps to exit status 1.
 
 ## 4. Documents

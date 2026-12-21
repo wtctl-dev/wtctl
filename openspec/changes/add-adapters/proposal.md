@@ -20,14 +20,16 @@ This change belongs to phase 1.
 - Both commands gain `warnings` in their JSON output.
 - The error code `resource_failed`.
 
-A fake adapter in the tests shows that this works. `wtctl attach` uses it from
-`add-resource-config` on, because it needs the resources of the config.
+A fake adapter in the tests shows that this works. `wtctl attach` already runs it, with no
+resources until `add-resource-config` reads them from the config.
 
 ### Out of scope
 
 - `resources` in the config: `add-resource-config`.
 - Replacing a password while the data stays: `add-resource-renewal`.
 - Any real adapter: `add-postgres`.
+- Rebuilding what lives inside a resource that is rebuilt, such as the databases of a
+  server. It comes with containers, in phase 3, because no kind before can hold another.
 - `wtctl reset`. Whoever wants to start afresh runs `detach` and then `attach`.
 - Cloning, and the choice of a start state. They come in phase 2.
 - Suspending resources, and unattended removal. They come in phase 4.
@@ -70,7 +72,8 @@ None.
 ## Impact
 
 - **Code:** the new crate `wtctl-adapters`, which `docs/constitution/rust.md` already
-  plans, and a module `resources` in the orchestrator. `detach` and `cleanup` use it.
+  plans, and a module `resources` in the orchestrator. `attach`, `detach` and `cleanup` use
+  it.
 - **Dependencies:** `sha2`, for the hash of the settings.
 - **Public interface:** `warnings` in the output of `detach` and `cleanup`, and the
   error code `resource_failed`.

@@ -58,9 +58,8 @@ A node is a `VariableName` or a `ResourceName`. The walk that sorts variables an
 already works on indexes, so it does not change. `Config::order` holds nodes, and `needed_by`
 gives those that a namespace needs.
 
-Two links between resources need more than the graph: a variable can stand between them. A
-resource uses whatever it reaches through variables. Whether it lives inside another one is what
-the adapter says about the setting in which the reference stands.
+A link between two resources needs more than the graph, because a variable can stand between
+them. A resource uses whatever it reaches through variables.
 
 ### 4. References
 
@@ -126,8 +125,8 @@ built-in kind from `add-postgres` on.
 ### 9. What attach reports
 
 `kept` is in the JSON and not in the human form, so that a second `attach` stays short. A
-resource that was rebuilt or removed is named with the reason: its settings changed, what it
-lived inside was rebuilt, or the config no longer has it.
+resource that was rebuilt or removed is named with the reason: its settings changed, or the
+config no longer has it.
 
 ### 10. Platforms
 
@@ -149,5 +148,5 @@ Nothing here differs between Linux and macOS, or would on Windows.
   data of an environment is disposable. `attach` names what it rebuilt, and why.
 - [`attach` from a shell with another value of a variable rebuilds a resource] → The same. Whoever
   does not want this keeps the value in the config or in the vault.
-- [Most of this cannot be seen through the binary before `add-postgres`] → Both are in one pull
-  request.
+- [Most of this cannot be seen through the binary before `add-postgres`] → Until then,
+  the tests with the fake adapter cover it.

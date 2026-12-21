@@ -275,20 +275,26 @@ and SHALL go on. They SHALL NOT put an empty text in its place.
 - **THEN** the output holds no `LOG_DIR` either
 
 ### Requirement: Nothing in place of a missing value
-When the config declares a variable that is not set for this reason, `exec` and
-`shell` SHALL start the program without a variable of that name, also when they
-were started with one.
+When the config declares a variable that is not set because a value of the shell or
+of the vault is missing, `exec` and `shell` SHALL start the program without a
+variable of that name, also when they were started with one.
 
 #### Scenario: The shell has another value
 - **WHEN** `DATABASE_URL` holds `${shell.DEV_DB}`, the shell has no `DEV_DB` but
   a `DATABASE_URL` of its own, and a program is run through `wtctl exec`
 - **THEN** the program has no `DATABASE_URL`
 
+#### Scenario: The shell has a key that the vault does not have
+- **WHEN** `STRIPE_KEY` holds `${vault.STRIPE_KEY}`, nothing is stored, the shell
+  has a `STRIPE_KEY`, and a program is run through `wtctl exec`
+- **THEN** the program has no `STRIPE_KEY`
+
 ### Requirement: The warning about a missing value
 `env`, `exec` and `shell` SHALL warn about each variable of the namespace that
 they do not set. The warning SHALL name the variable with its namespace, and the
-variable that the shell does not have. They SHALL NOT warn about a namespace that
-they do not use.
+variable that the shell does not have or the value that the vault does not have.
+For a value of the vault, it SHALL name the command that stores it. They SHALL NOT
+warn about a namespace that they do not use.
 
 #### Scenario: A key is missing
 - **WHEN** `STRIPE_KEY` of `web` holds `${shell.MY_STRIPE_KEY}`, the shell has no
@@ -301,6 +307,12 @@ they do not use.
   `wtctl exec --namespace web npm test` is run
 - **THEN** there is no warning
 
+#### Scenario: A value of the vault is missing
+- **WHEN** `STRIPE_KEY` of `web` holds `${vault.PAYMENT_KEY}`, nothing is stored,
+  and `wtctl env --namespace web` is run
+- **THEN** a line on standard error names `web.STRIPE_KEY` and
+  `wtctl vault set PAYMENT_KEY`
+
 ### Requirement: Warnings in the JSON of env
 In JSON, `data` of `wtctl env` SHALL also hold `warnings`, a list of objects with
 the strings `name`, the variable that is not set, and `message`. It is empty when
@@ -311,3 +323,62 @@ there is nothing to warn about.
   is run
 - **THEN** `data.warnings` holds one object whose `name` is `STRIPE_KEY`
 - **AND** `data.variables` holds no `STRIPE_KEY`
+
+### Requirement: The value of the vault
+A reference to the vault SHALL give the value that is stored for the environment
+of the current worktree when the command is run, or that of the project when the
+environment has none.
+
+#### Scenario: Two namespaces
+- **WHEN** `api` and `web` each hold `${vault.STRIPE_KEY}`
+- **THEN** `wtctl env --namespace api` and `wtctl env --namespace web` print the
+  same value
+
+#### Scenario: A value that looks like a reference
+- **WHEN** the value of the vault is `a${PORT}` and `wtctl env` is run
+- **THEN** the value of the variable is `a${PORT}`
+
+#### Scenario: The environment has its own
+- **WHEN** a value is stored for the project and another one for the environment,
+  and `wtctl exec` runs a program in its worktree
+- **THEN** the program has the value of the environment
+
+#### Scenario: Many long values
+- **WHEN** a namespace refers to several values of the greatest length, which are more
+  than 1 MiB together, and `wtctl env` is run
+- **THEN** it prints all of them
+
+#### Scenario: The worktree is detached meanwhile
+- **WHEN** an environment has a value of its own, and is removed while `wtctl exec`
+  reads the values
+- **THEN** the command fails with the error code `not_attached`, and starts no program
+
+### Requirement: A vault value that is missing
+When the vault has no value that a reference names, or cannot decrypt it, `env`,
+`exec` and `shell` SHALL treat the variable that holds the reference, and any that
+refers to it, as they do when a variable of the shell is missing.
+
+#### Scenario: A key was never stored
+- **WHEN** `STRIPE_KEY` holds `${vault.STRIPE_KEY}`, nothing is stored, and
+  `wtctl exec npm test` is run
+- **THEN** `npm test` is run without a `STRIPE_KEY`
+
+#### Scenario: The key of the vault was lost
+- **WHEN** a value is stored, the server is started without its key, and
+  `wtctl env` is run
+- **THEN** the command succeeds, and its output holds no variable that refers to
+  the value
+
+### Requirement: An environment's own vault value that is unreadable
+When the environment has a value of its own that cannot be decrypted, a reference
+to it SHALL count as missing, also when the project has a value. The warning SHALL
+name the commands that store the value again and that go back to the value of the
+project.
+
+#### Scenario: The key was lost and the project's value is back
+- **WHEN** the server was started without its key, `wtctl vault set STRIPE_KEY` was
+  run, and `wtctl env` is run in a worktree that had a value of its own
+- **THEN** its output holds no variable that refers to `STRIPE_KEY`
+- **AND** a line on standard error names
+  `wtctl vault set STRIPE_KEY --environment` and
+  `wtctl vault remove STRIPE_KEY --environment`

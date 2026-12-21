@@ -3,15 +3,23 @@
 use std::collections::BTreeMap;
 
 use rusqlite::types::Type;
-use rusqlite::{Error, Transaction};
+use rusqlite::{Error, Transaction, params};
 use serde_json::{Value, json};
 use wtctl_model::{Generator, VariableName};
+
+use crate::vault::{Place, Sealed};
 
 pub(super) struct Stored {
     /// What was asked for, and not what came of it: a port that is in the common
     /// range because its own was full still names its own.
     pub(super) generator: Generator,
-    pub(super) value: String,
+    pub(super) value: Kept,
+}
+
+/// The form in which a value is in the database.
+pub(super) enum Kept {
+    Plain(String),
+    Sealed(Sealed),
 }
 
 /// The generated values in the database, as one change sees them. What is read
@@ -19,6 +27,11 @@ pub(super) struct Stored {
 pub(super) struct Store<'a> {
     /// It is private, so that a handler cannot pass over the methods.
     transaction: &'a Transaction<'a>,
+}
+
+/// Where the value of a variable is kept.
+pub(super) fn place(environment: &str, name: &VariableName) -> Place {
+    Place::new(&["generated_value", environment, &name.namespace, &name.name])
 }
 
 impl<'a> Store<'a> {
@@ -33,8 +46,8 @@ impl<'a> Store<'a> {
     ) -> rusqlite::Result<BTreeMap<VariableName, Stored>> {
         self.transaction
             .prepare(
-                "SELECT namespace, variable, kind, options, value FROM generated_value
-                 WHERE environment = ?1",
+                "SELECT namespace, variable, kind, options, value, sealed
+                 FROM generated_value WHERE environment = ?1",
             )?
             .query_map([environment], |row| {
                 let name = VariableName {
@@ -43,7 +56,10 @@ impl<'a> Store<'a> {
                 };
                 let generator = generator(&row.get::<_, String>(2)?, &row.get::<_, String>(3)?)
                     .map_err(|e| Error::FromSqlConversionFailure(3, Type::Text, e.into()))?;
-                let value = row.get(4)?;
+                let value = match row.get(5)? {
+                    Some(sealed) => Kept::Sealed(Sealed::from_bytes(sealed)),
+                    None => Kept::Plain(row.get(4)?),
+                };
                 Ok((name, Stored { generator, value }))
             })?
             .collect()
@@ -65,16 +81,22 @@ impl<'a> Store<'a> {
     ) -> rusqlite::Result<()> {
         let fields = serde_json::to_value(stored.generator)
             .map_err(|e| Error::ToSqlConversionFailure(e.into()))?;
+        let (value, sealed) = match &stored.value {
+            Kept::Plain(value) => (Some(value), None),
+            Kept::Sealed(sealed) => (None, Some(sealed.as_bytes())),
+        };
         self.transaction.execute(
-            "INSERT INTO generated_value (environment, namespace, variable, kind, options, value)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            [
+            "INSERT INTO generated_value
+                 (environment, namespace, variable, kind, options, value, sealed)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
                 environment,
-                &name.namespace,
-                &name.name,
+                name.namespace,
+                name.name,
                 stored.generator.kind(),
-                &fields["options"].to_string(),
-                &stored.value,
+                fields["options"].to_string(),
+                value,
+                sealed,
             ],
         )?;
         Ok(())

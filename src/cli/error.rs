@@ -5,7 +5,7 @@ use std::process::ExitStatus;
 
 use serde::{Serialize, Serializer};
 use wtctl_config::Problem;
-use wtctl_model::ErrorCode;
+use wtctl_model::{ErrorCode, VaultName};
 use wtctl_platform::NoDirectories;
 
 /// Any failure a command can report.
@@ -75,6 +75,13 @@ pub(super) enum Error {
     )]
     NotAttached { worktree: PathBuf },
 
+    /// Another command removed it while this one was running.
+    #[error(
+        "the environment of this worktree was just removed; run `wtctl attach` to give it a new \
+         one"
+    )]
+    EnvironmentGone,
+
     #[error(
         "{} counts as a copy: its `.wtctl` folder was copied from another worktree, or was \
          recreated, as by `git stash --all`; run `wtctl attach --override` to give it an \
@@ -126,6 +133,12 @@ pub(super) enum Error {
 
     #[error("{0}")]
     VariableTooLong(String),
+
+    #[error("the value for {name} was not stored: {reason}")]
+    VaultValueInvalid { name: VaultName, reason: String },
+
+    #[error("{0}")]
+    NoTerminal(String),
 
     #[error("cannot run `{}`: {source}", program.display())]
     ExecFailed {
@@ -186,7 +199,7 @@ impl Error {
             Self::ConfigNotFound(_) => ErrorCode::ConfigNotFound,
             Self::ConfigInvalid(_) => ErrorCode::ConfigInvalid,
             Self::NamespaceNotFound(_) => ErrorCode::NamespaceNotFound,
-            Self::NotAttached { .. } => ErrorCode::NotAttached,
+            Self::NotAttached { .. } | Self::EnvironmentGone => ErrorCode::NotAttached,
             Self::WorktreeCopied { .. } => ErrorCode::WorktreeCopied,
             Self::EnvironmentAttached { .. } => ErrorCode::EnvironmentAttached,
             Self::EnvironmentNotFound { .. } => ErrorCode::EnvironmentNotFound,
@@ -195,6 +208,8 @@ impl Error {
             Self::NoFreePort => ErrorCode::NoFreePort,
             Self::NotGenerated(_) => ErrorCode::NotGenerated,
             Self::VariableTooLong(_) => ErrorCode::VariableTooLong,
+            Self::VaultValueInvalid { .. } => ErrorCode::VaultValueInvalid,
+            Self::NoTerminal(_) => ErrorCode::NoTerminal,
             Self::ExecFailed { .. } => ErrorCode::ExecFailed,
             Self::Server { code, .. } => *code,
             Self::CutShort { source, .. } => source.code(),

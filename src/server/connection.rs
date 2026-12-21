@@ -1,11 +1,10 @@
 use std::sync::Arc;
 
 use tracing::warn;
-use wtctl_model::{EnvironmentRecord, GeneratedValue, Rotation};
 use wtctl_platform::Stream;
-use wtctl_registry::{ChangeError, Registry};
+use wtctl_registry::{ChangeError, MadeValues, Registry};
 
-use crate::protocol::{self, Answer, Asker, Database, ErrorKind, Incoming, Request};
+use crate::protocol::{self, Answer, Asker, Database, ErrorKind, Found, Incoming, Request};
 
 /// Answers the one request a connection carries. Gives the connection back
 /// when the caller may wait for the server to exit, because it asked for that
@@ -23,22 +22,19 @@ pub(super) async fn handle(
                 layout: registry.layout(),
             });
             let answer = match carry_out(request, &registry).await {
-                Ok(Found {
-                    environments,
-                    records,
-                    values,
-                    rotation,
-                }) => Answer::Ok {
+                Ok(found) => Answer::Ok {
                     stopping,
                     database,
-                    environments,
-                    records,
-                    values,
-                    rotation,
+                    found: Box::new(found),
                 },
                 Err(ChangeError::NoFreePort) => {
                     warn!("there is no free port left to give");
                     let kind = ErrorKind::NoFreePort;
+                    Answer::Error { kind }
+                }
+                // It is no failure of the server: the worktree was detached.
+                Err(ChangeError::NoEnvironment) => {
+                    let kind = ErrorKind::NoEnvironment;
                     Answer::Error { kind }
                 }
                 Err(error) => {
@@ -64,15 +60,6 @@ pub(super) async fn handle(
         warn!("could not answer a request: {error}");
     }
     wait.then_some(stream)
-}
-
-/// What the answer to a request holds.
-#[derive(Default)]
-struct Found {
-    environments: Vec<String>,
-    records: Vec<EnvironmentRecord>,
-    values: Vec<GeneratedValue>,
-    rotation: Option<Rotation>,
 }
 
 /// Does what a request asks of the registry.
@@ -114,7 +101,13 @@ async fn carry_out(request: Request, registry: &Registry) -> Result<Found, Chang
             path,
         } => {
             let made = registry.make_values(environment.clone(), wanted, path);
-            if let Some(values) = made.await? {
+            if let Some(MadeValues { values, lost }) = made.await? {
+                if lost > 0 {
+                    warn!(
+                        "replaced {lost} of the secrets of environment {environment}, which could \
+                         not be decrypted"
+                    );
+                }
                 found.environments = vec![environment];
                 found.values = values;
             }
@@ -127,7 +120,19 @@ async fn carry_out(request: Request, registry: &Registry) -> Result<Found, Chang
             found.rotation = registry.rotate_values(environment, wanted, scope).await?;
         }
         Request::ListValues { environment } => {
-            found.values = registry.values(environment).await?;
+            found.listed = registry.values(environment).await?;
+        }
+        Request::SetVaultValue { scope, name, value } => {
+            registry.set_vault_value(scope, name, value).await?;
+        }
+        Request::RemoveVaultValue { scope, name } => {
+            found.vault_value_removed = registry.remove_vault_value(scope, name).await?;
+        }
+        Request::ReadVaultValues { scope, names } => {
+            found.vault_values = registry.vault_values(scope, names).await?;
+        }
+        Request::ListVaultValues { scope } => {
+            found.listed_vault_values = registry.list_vault_values(scope).await?;
         }
     }
     Ok(found)

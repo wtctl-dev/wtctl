@@ -3,9 +3,9 @@
 use std::mem;
 use std::str::FromStr;
 
-use wtctl_model::VariableName;
+use wtctl_model::{VariableName, VaultName, is_variable_name};
 
-use crate::name::{is_kept, is_namespace_name, is_variable_name};
+use crate::name::{is_kept, is_namespace_name};
 
 /// A text in which the values of references are still to be put.
 #[derive(Debug, PartialEq, Eq)]
@@ -26,6 +26,8 @@ pub enum Reference {
     EnvironmentId,
     /// A variable of the environment that the command was started with.
     Shell(String),
+    /// A value that a developer keeps in the vault for the project.
+    Vault(VaultName),
 }
 
 /// The name of a variable, as another one gives it.
@@ -41,7 +43,8 @@ pub struct RelativeName {
 pub enum TemplateError {
     #[error(
         "it holds `${{{0}}}`, but a reference is `${{NAME}}`, `${{namespace.NAME}}`, \
-         `${{environment.id}}` or `${{shell.NAME}}`; for the text `${{`, write `$${{`"
+         `${{environment.id}}`, `${{shell.NAME}}` or `${{vault.NAME}}`; for the text `${{`, \
+         write `$${{`"
     )]
     NotAReference(String),
     #[error("it holds a `${{` without a `}}`; for the text `${{`, write `$${{`")]
@@ -63,7 +66,15 @@ impl Template {
     pub(crate) fn variables(&self, namespace: &str) -> impl Iterator<Item = VariableName> {
         self.references().filter_map(|reference| match reference {
             Reference::Variable(name) => Some(name.seen_from(namespace)),
-            Reference::EnvironmentId | Reference::Shell(_) => None,
+            Reference::EnvironmentId | Reference::Shell(_) | Reference::Vault(_) => None,
+        })
+    }
+
+    /// The values of the vault that it refers to.
+    pub fn vault_names(&self) -> impl Iterator<Item = &VaultName> {
+        self.references().filter_map(|reference| match reference {
+            Reference::Vault(name) => Some(name),
+            Reference::Variable(_) | Reference::EnvironmentId | Reference::Shell(_) => None,
         })
     }
 
@@ -116,6 +127,7 @@ impl FromStr for Reference {
         match prefix {
             Some("environment") if name == "id" => Ok(Self::EnvironmentId),
             Some("shell") if is_variable_name(name) => Ok(Self::Shell(name.to_owned())),
+            Some("vault") if let Ok(name) = name.parse() => Ok(Self::Vault(name)),
             namespace
                 if is_variable_name(name)
                     && namespace.is_none_or(|name| is_namespace_name(name) && !is_kept(name)) =>
@@ -171,12 +183,17 @@ mod tests {
     fn a_text_is_split_at_its_references() {
         let id = || Part::Reference(Reference::EnvironmentId);
         let shell = |name: &str| Part::Reference(Reference::Shell(name.to_owned()));
+        let vault = |name: &str| Part::Reference(Reference::Vault(name.parse().unwrap()));
         for (written, parts) in [
             ("", vec![]),
             ("${PORT}", vec![variable(None, "PORT")]),
             ("${api-2.PORT}", vec![variable(Some("api-2"), "PORT")]),
             ("shop-${environment.id}", vec![text("shop-"), id()]),
             ("${shell.HOME}/data", vec![shell("HOME"), text("/data")]),
+            (
+                "user:${vault.API_TOKEN}@",
+                vec![text("user:"), vault("API_TOKEN"), text("@")],
+            ),
             (
                 "${A}${A}://${web._b}/}",
                 vec![
@@ -216,6 +233,8 @@ mod tests {
             "shell.",
             "shell.1ST",
             "shell.api.PORT",
+            "vault.",
+            "vault.stripe-key",
             "${A",
         ] {
             let parsed = format!("a${{{inside}}}").parse::<Template>();

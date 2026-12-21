@@ -27,6 +27,7 @@ mod status;
 mod table;
 mod time;
 mod validate;
+mod vault;
 mod version;
 
 use std::ffi::OsString;
@@ -36,9 +37,11 @@ use std::process::ExitCode;
 use serde::Serialize;
 use wtctl_model::ErrorCode;
 
-use args::{Command, Request, ServerCommand, Switch};
+use args::{Command, Request, ServerCommand, Switch, VaultCommand};
+use attach::Attach;
+use env::Env;
 use error::Error;
-use output::Format;
+use output::{Format, Warning};
 use service::AutoStart;
 
 /// What is left to do once the CLI has run.
@@ -68,24 +71,29 @@ pub(crate) async fn run(args: &[OsString]) -> Outcome {
             default_config,
         } => {
             let attached = attach::attach(even_a_copy, config.as_deref(), default_config);
-            report(attached.await, format)
+            report_with_warnings(attached.await, Attach::warnings, format)
         }
         Command::Detach => report(detach::detach().await, format),
         Command::Cleanup { environments } => report(cleanup::cleanup(environments).await, format),
         Command::Status { all: false } => report(status::current().await, format),
         Command::Status { all: true } => report(status::all().await, format),
         Command::Env { namespace } => {
-            let env = env::env(namespace).await;
-            if let (Ok(env), Format::Human) = (&env, format) {
-                output::warnings(env.warnings());
-            }
-            report(env, format)
+            report_with_warnings(env::env(namespace).await, Env::warnings, format)
         }
         Command::Exec { namespace, command } => {
             output::failure(&exec::exec(namespace, command).await, format)
         }
         Command::Shell { namespace } => output::failure(&exec::shell(namespace).await, format),
         Command::Rotate(args) => report(rotate::rotate(args).await, format),
+        Command::Vault { command } => match command {
+            VaultCommand::Set { name, environment } => {
+                report(vault::set(name, environment).await, format)
+            }
+            VaultCommand::List => report(vault::list_values().await, format),
+            VaultCommand::Remove { name, environment } => {
+                report(vault::remove(name, environment).await, format)
+            }
+        },
         Command::Schema => output::success(&schema::Schema, format),
         Command::Validate => report(validate::validate().await, format),
         Command::Server { command: None } => return Outcome::RunServer(format),
@@ -123,4 +131,16 @@ fn report<T: Display + Serialize>(result: Result<T, Error>, format: Format) -> E
         Ok(result) => output::success(&result, format),
         Err(error) => output::failure(&error, format),
     }
+}
+
+/// Reports a result whose JSON form holds its warnings.
+fn report_with_warnings<T: Display + Serialize>(
+    result: Result<T, Error>,
+    warnings: impl Fn(&T) -> &[Warning],
+    format: Format,
+) -> ExitCode {
+    if let (Ok(result), Format::Human) = (&result, format) {
+        output::warnings(warnings(result));
+    }
+    report(result, format)
 }

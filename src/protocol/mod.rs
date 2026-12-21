@@ -14,11 +14,21 @@ use std::ops::Not;
 
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite};
-use wtctl_model::{EnvironmentRecord, GeneratedValue, Rotation, Scope, WantedValue};
+use wtctl_model::{
+    EnvironmentRecord, GeneratedValue, ListedValue, ListedVaultValue, Rotation, Scope,
+    StoredVaultValue, VaultName, VaultScope, VaultValue, WantedValue,
+};
 
 pub(crate) use line::Error;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The most bytes that a message can have. The largest request stores one value of the
+/// vault. An answer can hold all that a namespace needs, and JSON can make a value six
+/// times as long. Linux starts no program with more than 6 MiB of variables, so there is
+/// room for whatever a program can get.
+const REQUEST_LIMIT: u64 = 1024 * 1024;
+const REPLY_LIMIT: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "request", rename_all = "snake_case")]
@@ -65,9 +75,32 @@ pub(crate) enum Request {
         wanted: Vec<WantedValue>,
         scope: Scope,
     },
-    /// The answer holds every value that the environment has.
+    /// The answer lists every value that the environment has, a secret without its
+    /// text.
     ListValues {
         environment: String,
+    },
+    /// Stores a value that a developer supplies, in the place of the one that the
+    /// scope has.
+    SetVaultValue {
+        scope: VaultScope,
+        name: VaultName,
+        value: VaultValue,
+    },
+    /// The answer says whether the scope had one. Sent again, it finds none.
+    RemoveVaultValue {
+        scope: VaultScope,
+        name: VaultName,
+    },
+    /// The answer holds the values that apply in the scope, of these names.
+    ReadVaultValues {
+        scope: VaultScope,
+        names: Vec<VaultName>,
+    },
+    /// The answer names every value that applies in the scope. In an environment that
+    /// the server does not know, those are the project's.
+    ListVaultValues {
+        scope: VaultScope,
     },
 }
 
@@ -121,23 +154,42 @@ pub(crate) enum Answer {
         /// Only the answer to `Request::Status` holds it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         database: Option<Database>,
-        /// The IDs that a request about environments asked for.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        environments: Vec<String>,
-        /// What the server keeps of environments, which the answers to
-        /// `Request::ListEnvironments` and `Request::RemoveEnvironment` hold.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        records: Vec<EnvironmentRecord>,
-        /// The values that a request about them asked for.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        values: Vec<GeneratedValue>,
-        /// Only the answer to `Request::RotateValues` holds it.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        rotation: Option<Rotation>,
+        #[serde(flatten)]
+        found: Box<Found>,
     },
     Error {
         kind: ErrorKind,
     },
+}
+
+/// What the answer to a request about the registry holds.
+#[derive(Default, Serialize, Deserialize)]
+pub(crate) struct Found {
+    /// The IDs that a request about environments asked for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) environments: Vec<String>,
+    /// What the server keeps of environments, which the answers to
+    /// `Request::ListEnvironments` and `Request::RemoveEnvironment` hold.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) records: Vec<EnvironmentRecord>,
+    /// Only the answer to `Request::MakeValues` holds them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) values: Vec<GeneratedValue>,
+    /// Only the answer to `Request::ListValues` holds them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) listed: Vec<ListedValue>,
+    /// Only the answer to `Request::RotateValues` holds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) rotation: Option<Rotation>,
+    /// Only the answer to `Request::ReadVaultValues` holds them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) vault_values: Vec<StoredVaultValue>,
+    /// Only the answer to `Request::ListVaultValues` holds them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) listed_vault_values: Vec<ListedVaultValue>,
+    /// `Request::RemoveVaultValue` found a value to remove.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub(crate) vault_value_removed: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -155,6 +207,9 @@ pub(crate) enum ErrorKind {
     /// The server could not use its database. The reason is in its log.
     DatabaseFailed,
     NoFreePort,
+    /// The server does not know the environment whose value was to be stored, removed
+    /// or read.
+    NoEnvironment,
 }
 
 pub(crate) async fn write_request(
@@ -169,7 +224,7 @@ pub(crate) async fn write_request(
 }
 
 pub(crate) async fn read_request(stream: &mut (impl AsyncRead + Unpin)) -> Result<Incoming, Error> {
-    let line = line::read(stream).await?;
+    let line = line::read(stream, REQUEST_LIMIT).await?;
 
     // The version is checked before the request is understood: a newer CLI may
     // send one this server has never heard of, and the right answer to that is
@@ -196,12 +251,25 @@ pub(crate) async fn write_reply(
 }
 
 pub(crate) async fn read_reply(stream: &mut (impl AsyncRead + Unpin)) -> Result<Reply, Error> {
-    Ok(serde_json::from_slice(&line::read(stream).await?)?)
+    Ok(serde_json::from_slice(
+        &line::read(stream, REPLY_LIMIT).await?,
+    )?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_shows_nothing_of_a_value_of_the_vault() {
+        let request = Request::SetVaultValue {
+            scope: VaultScope::Project("w8n3r6ty".to_owned()),
+            name: "STRIPE_KEY".parse().unwrap(),
+            value: b"sk_test_1".to_vec().try_into().unwrap(),
+        };
+        let shown = format!("{request:?}");
+        assert!(shown.contains("STRIPE_KEY") && !shown.contains("sk_test"));
+    }
 
     /// If this fails, the change breaks `stop` or `status` between a CLI and a
     /// server of different versions. Change the code, not the test.

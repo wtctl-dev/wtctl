@@ -33,7 +33,6 @@ crates/
   wtctl-exec/
   wtctl-adapters/
   wtctl-registry/
-  wtctl-vault/
 ```
 
 ### The application
@@ -54,8 +53,7 @@ crates/
 | `wtctl-platform` | Everything that differs between operating systems. | model |
 | `wtctl-exec` | Running external programs. It is the only place a process is started. | model, platform |
 | `wtctl-adapters` | The adapter trait and the built-in adapters. | model, exec |
-| `wtctl-registry` | Durable state, and the allocation of ports and IDs. | model, platform |
-| `wtctl-vault` | The store of secret values. | model, platform |
+| `wtctl-registry` | Durable state, the allocation of ports and IDs, and the vault: the key and the encryption of secret values. | model, platform |
 
 - A crate never depends on the application, and never on a crate outside its
   "may depend on" column.

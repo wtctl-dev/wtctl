@@ -38,7 +38,7 @@ pub(super) trait ValueHandler {
 pub(super) fn handler(generator: Generator) -> Box<dyn ValueHandler> {
     match generator {
         Generator::Port { range } => Box::new(Port { range }),
-        Generator::Text { length } => Box::new(Text { length }),
+        Generator::Text { length, .. } => Box::new(Text { length }),
     }
 }
 

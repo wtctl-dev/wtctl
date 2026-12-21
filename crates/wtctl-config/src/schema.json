@@ -9,7 +9,8 @@
       "namespace": "root",
       "variables": {
         "PORT": { "generate": "port", "range": "web" },
-        "SESSION_KEY": { "generate": "text", "length": 64 },
+        "SESSION_KEY": { "generate": "text", "length": 64, "secret": true },
+        "STRIPE_KEY": "${vault.STRIPE_KEY}",
         "CACHE_PREFIX": "shop-${environment.id}",
         "LOG_LEVEL": "debug"
       }
@@ -199,7 +200,7 @@
       "additionalProperties": { "$ref": "#/definitions/value" }
     },
     "value": {
-      "description": "A text, number or boolean, which is taken as it is written, or a generator. `\"\"` is the empty value. A text can hold references: `${NAME}` is another variable of the same app, `${web.NAME}` one of the app `web`, `${environment.id}` the ID of the environment, which differs in each worktree, and `${shell.NAME}` a variable of the shell that wtctl is run in. For the text `${`, write `$${`.",
+      "description": "A text, number or boolean, which is taken as it is written, or a generator. `\"\"` is the empty value. A text can hold references: `${NAME}` is another variable of the same app, `${web.NAME}` one of the app `web`, `${environment.id}` the ID of the environment, which differs in each worktree, `${shell.NAME}` a variable of the shell that wtctl is run in, and `${vault.NAME}` a secret, such as an API key, that each developer stores once for the project with `wtctl vault set NAME`. For the text `${`, write `$${`.",
       "if": { "type": "object" },
       "then": { "$ref": "#/definitions/generator" },
       "else": { "type": ["string", "number", "boolean"] },
@@ -207,6 +208,7 @@
         "debug",
         "http://localhost:${root.PORT}",
         "shop-${environment.id}",
+        "${vault.STRIPE_KEY}",
         { "generate": "port", "range": "web" },
         { "generate": "text" }
       ]
@@ -216,7 +218,7 @@
       "type": "object",
       "properties": {
         "generate": {
-          "description": "What to make. `port` is a port number that no other environment has. `text` is a random text of lower-case letters and digits. It is stored without encryption.",
+          "description": "What to make. `port` is a port number that no other environment has. `text` is a random text of lower-case letters and digits.",
           "enum": ["port", "text"],
           "examples": ["port"]
         }
@@ -256,6 +258,11 @@
           "maximum": 1024,
           "pattern": "^0*([1-9][0-9]{0,2}|10[01][0-9]|102[0-4])$",
           "examples": [64]
+        },
+        "secret": {
+          "description": "Whether the text is a secret, such as a key. The server then stores it encrypted. It is still given to the app and printed by `wtctl env`. Without it, the text is stored as it is.",
+          "enum": [true, false, "true", "True", "TRUE", "false", "False", "FALSE"],
+          "examples": [true]
         }
       },
       "additionalProperties": false

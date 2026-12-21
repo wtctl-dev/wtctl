@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 use wtctl_config::Config;
-use wtctl_model::{EnvironmentRecord, GeneratedValue, Generator, VariableName};
+use wtctl_model::{EnvironmentRecord, Generator, ListedValue, VariableName};
 
 use super::error::Error;
 use super::folder::Claim;
@@ -66,7 +66,7 @@ pub(super) async fn current() -> Result<Current, Error> {
     })
 }
 
-fn leftovers(config: &Config, values: &[GeneratedValue]) -> Vec<VariableName> {
+fn leftovers(config: &Config, values: &[ListedValue]) -> Vec<VariableName> {
     let wanted = orchestrator::wanted_values(config);
     let wanted: HashSet<_> = wanted.into_iter().map(|wanted| wanted.variable).collect();
     let names = values.iter().map(|value| &value.variable);
@@ -76,18 +76,19 @@ fn leftovers(config: &Config, values: &[GeneratedValue]) -> Vec<VariableName> {
         .collect()
 }
 
-fn ports(values: Vec<GeneratedValue>) -> Result<Vec<Port>, Error> {
+fn ports(values: Vec<ListedValue>) -> Result<Vec<Port>, Error> {
     let mut ports = Vec::new();
-    for made in values {
-        match made.generator {
+    for listed in values {
+        match listed.generator {
             Generator::Port { .. } => {
-                let Ok(number) = made.value.parse() else {
-                    let reason = format!("it says that {:?} is a port", made.value);
+                let value = listed.value.unwrap_or_default();
+                let Ok(number) = value.parse() else {
+                    let reason = format!("it says that {value:?} is a port");
                     return Err(client::wrong_answer(&reason));
                 };
                 ports.push(Port {
-                    namespace: made.variable.namespace,
-                    name: made.variable.name,
+                    namespace: listed.variable.namespace,
+                    name: listed.variable.name,
                     number,
                 });
             }

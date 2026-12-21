@@ -55,6 +55,10 @@ pub enum ErrorCode {
     NotGenerated,
     /// With its references replaced, a variable is longer than a program can get.
     VariableTooLong,
+    /// What was given as a value for the vault cannot be one.
+    VaultValueInvalid,
+    /// The command has to ask for something, and there is no terminal to ask on.
+    NoTerminal,
     /// The program that the command was given cannot be started.
     ExecFailed,
 }
@@ -90,6 +94,8 @@ impl ErrorCode {
             Self::NoFreePort => "no_free_port",
             Self::NotGenerated => "not_generated",
             Self::VariableTooLong => "variable_too_long",
+            Self::VaultValueInvalid => "vault_value_invalid",
+            Self::NoTerminal => "no_terminal",
             Self::ExecFailed => "exec_failed",
         }
     }
@@ -126,6 +132,8 @@ impl ErrorCode {
             | Self::NoFreePort
             | Self::NotGenerated
             | Self::VariableTooLong
+            | Self::VaultValueInvalid
+            | Self::NoTerminal
             | Self::ExecFailed => 1,
         }
     }

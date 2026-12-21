@@ -15,6 +15,7 @@ pub(super) fn generator<'de, A: MapAccess<'de>>(
         kind,
         range,
         length,
+        secret,
     } = section(GeneratorSettings::default(), values, report)?;
     Ok(match kind {
         Kind::Missing => {
@@ -25,13 +26,15 @@ pub(super) fn generator<'de, A: MapAccess<'de>>(
         Kind::Unusable => None,
         Kind::Port => {
             refuse(length, Generator::PORT, report);
+            refuse(secret, Generator::PORT, report);
             let range = range.map_or(PortRange::Common, |range| range.value);
             Some(Generator::Port { range })
         }
         Kind::Text => {
             refuse(range, Generator::TEXT, report);
             let length = length.map_or_default(|length| length.value);
-            Some(Generator::Text { length })
+            let secret = secret.is_some_and(|secret| secret.value);
+            Some(Generator::Text { length, secret })
         }
     })
 }
@@ -67,6 +70,7 @@ struct GeneratorSettings {
     kind: Kind,
     range: Option<Choice<PortRange>>,
     length: Option<Choice<TextLength>>,
+    secret: Option<Choice<bool>>,
 }
 
 impl Section for GeneratorSettings {
@@ -128,6 +132,21 @@ impl Section for GeneratorSettings {
                 }
                 let place = report.place(line);
                 self.length = length.map(|value| Choice { place, value });
+            }
+            "secret" => {
+                // The ways in which YAML writes them.
+                let secret = match text(values, report)?.as_deref() {
+                    Some("true" | "True" | "TRUE") => Some(true),
+                    Some("false" | "False" | "FALSE") => Some(false),
+                    // Somebody who writes `yes` must not get a value that is not
+                    // protected.
+                    _ => {
+                        report.broken(line, "it must be `true` or `false`");
+                        None
+                    }
+                };
+                let place = report.place(line);
+                self.secret = secret.map(|value| Choice { place, value });
             }
             // Ignoring it, as with other settings, could do harm: a later wtctl
             // may know an option that says how to protect the value.
@@ -200,14 +219,15 @@ namespaces: *apps
         assert_eq!(namespaces["web"].variables["A"], port(PortRange::Common));
     }
 
+    /// A config whose only variable is on the seventh line.
+    fn variable(line: &str) -> String {
+        config(&format!(
+            "  app:\n    path: .\n    variables:\n      {line}\n"
+        ))
+    }
+
     #[test]
     fn every_broken_rule_for_a_generator_is_a_problem() {
-        let variable = |line: &str| {
-            config(&format!(
-                "  app:\n    path: .\n    variables:\n      {line}\n"
-            ))
-        };
-
         for case in [
             Case {
                 text: variable("A: {range: web}"),
@@ -299,7 +319,26 @@ namespaces: *apps
     }
 
     #[test]
-    fn a_text_has_the_length_that_is_meant() {
+    fn secret_is_only_true_or_false() {
+        for (value, refused_by) in [
+            ("'yes'", Both),
+            ("", Both),
+            // The older YAML takes it for `true`, and so do some editors.
+            ("yes", OnlyUs),
+        ] {
+            let case = Case {
+                text: variable(&format!("A: {{generate: text, secret: {value}}}")),
+                line: Some(7),
+                key: "namespaces.app.variables.A.secret",
+                words: "`true` or `false`",
+                refused_by,
+            };
+            case.check();
+        }
+    }
+
+    #[test]
+    fn a_text_has_the_options_that_are_meant() {
         let generator = |settings: &str| {
             let variables = format!("{{A: {{{settings}}}}}");
             let text = config(&format!("  app: {{path: ., variables: {variables}}}\n"));
@@ -310,15 +349,19 @@ namespaces: *apps
 
         let without = generator("generate: text");
         assert_eq!(generator("generate: text, length: 32"), without);
-        for (settings, characters) in [
-            ("generate: text", 32),
-            ("generate: text, length: 1", 1),
-            ("length: 1024, generate: text", 1024),
+        assert_eq!(generator("generate: text, secret: false"), without);
+        for (settings, characters, is_secret) in [
+            ("generate: text", 32, false),
+            ("generate: text, length: 1", 1, false),
+            ("length: 1024, generate: text", 1024, false),
+            ("secret: true, generate: text", 32, true),
+            ("generate: text, length: 8, secret: TRUE", 8, true),
         ] {
-            let Value::Generated(Generator::Text { length }) = generator(settings) else {
+            let Value::Generated(Generator::Text { length, secret }) = generator(settings) else {
                 panic!("{settings}");
             };
-            assert_eq!(length.characters(), characters, "{settings}");
+            let meant = (length.characters(), secret);
+            assert_eq!(meant, (characters, is_secret), "{settings}");
         }
     }
 

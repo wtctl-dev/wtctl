@@ -5,9 +5,10 @@ use serde::Serialize;
 
 use super::error::Error;
 use super::folder::Draft;
+use super::output::Warning;
 use super::state::State;
-use super::{client, config, git};
-use crate::orchestrator;
+use super::{client, config, git, vault};
+use crate::orchestrator::{self, NoVaultValue};
 
 #[derive(Serialize)]
 pub(super) struct Attach {
@@ -16,6 +17,8 @@ pub(super) struct Attach {
     created: bool,
     /// The file that was chosen in place of the config of the project.
     config: Option<String>,
+    /// One for each value of the vault that the config refers to and does not get.
+    warnings: Vec<Warning>,
     /// There was such a file, and now there is none.
     #[serde(skip)]
     has_gone_back: bool,
@@ -42,15 +45,19 @@ pub(super) async fn attach(
         None if go_back => None,
         None => before,
     };
+    let in_force = config::in_force(&root, config).await?.config;
+    // This comes before anything is made, so that nothing is left behind when it
+    // fails.
+    let missing = vault::missing(&in_force, state.environment()).await?;
     let attached = |environment: String, created| Attach {
         worktree: root.display().to_string(),
         environment,
         created,
         config: config.map(|file| file.display().to_string()),
+        warnings: missing.iter().map(Warning::from).collect(),
         has_gone_back: before.is_some() && config.is_none(),
     };
 
-    let in_force = config::in_force(&root, config).await?.config;
     // The server only shows it, so a path that is not text can lose a little.
     let path = root.to_string_lossy().into_owned();
     let make_values = async |environment: &str| {
@@ -112,6 +119,21 @@ pub(super) async fn attach(
     Ok(attached(environment, true))
 }
 
+impl Attach {
+    pub(super) fn warnings(&self) -> &[Warning] {
+        &self.warnings
+    }
+}
+
+impl From<&NoVaultValue> for Warning {
+    fn from(missing: &NoVaultValue) -> Self {
+        Self {
+            name: missing.name().to_string(),
+            message: missing.to_string(),
+        }
+    }
+}
+
 impl fmt::Display for Attach {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self {
@@ -119,6 +141,7 @@ impl fmt::Display for Attach {
             environment,
             created,
             config,
+            warnings: _,
             has_gone_back,
         } = self;
         if *created {

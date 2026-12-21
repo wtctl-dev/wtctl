@@ -383,10 +383,10 @@ and may change until 1.0.
 - **VAR-9** (phase 2). `wtctl check` flags two environments that resolve to
   the same value, such as a hard-coded port.
 - **VAR-10** (phase 1). A variable in the config can refer to other variables,
-  also in another namespace, to the ID of the environment and to variables of
-  the caller's shell. References can be as deep as the developer likes. A
-  circle is an error. A variable of the shell that is missing causes a warning,
-  and what depends on it is not set.
+  also in another namespace, to the ID of the environment, to variables of the
+  caller's shell and to values of the vault. References can be as deep as the
+  developer likes. A circle is an error. A variable of the shell or a value of
+  the vault that is missing causes a warning, and what depends on it is not set.
 
 ### Generators
 
@@ -412,13 +412,17 @@ and may change until 1.0.
   resources, such as each environment's database password, and the generated
   values that the config marks as secret.
 - **VLT-2** (phase 1). A developer stores a value of their own in the vault
-  with a command, once per project. Every environment of that project
-  receives it as a variable.
+  with a command, once per project. The config refers to it by name, and every
+  environment of that project receives it. A value that is missing causes a
+  warning that names the command.
 - **VLT-3** (phase 1). Vault values stay on the machine and can be read only
   by the user who owns them.
 - **VLT-4** (phase 1). Vault values are encrypted at rest, in the same store
-  as the registry. The key is kept in the macOS Keychain or the Linux secret
-  service, with a key file only the user can read as the fallback.
+  as the registry. The key is a file that only the user can read. The server
+  creates it when there is none. A value whose key was lost counts as missing.
+- **VLT-5** (phase 1). A developer can store another value for one
+  environment. It takes the place of the project's value there, and is removed
+  with the environment.
 
 ### Adapters and resources
 

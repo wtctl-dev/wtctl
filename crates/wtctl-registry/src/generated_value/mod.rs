@@ -2,17 +2,32 @@
 //! replaced.
 //!
 //! How a value is made and destroyed is up to `handler`, and how it is kept is up
-//! to `store`.
+//! to `store`. The vault encrypts those that are secret.
 
 mod handler;
 mod store;
 
-use rusqlite::Transaction;
-use wtctl_model::{GeneratedValue, Generator, Rotation, Scope, VariableName, WantedValue};
+use std::sync::Arc;
 
+use rusqlite::Transaction;
+use wtctl_model::{
+    GeneratedValue, Generator, ListedValue, Rotation, Scope, VariableName, WantedValue,
+};
+
+use crate::vault::Vault;
 use crate::{ChangeError, Registry, environment};
 use handler::{Context, handler};
-use store::{Store, Stored};
+use store::{Kept, Store, Stored, place};
+
+/// What came of a request for values.
+#[derive(Debug, PartialEq, Eq)]
+pub struct MadeValues {
+    /// All that are wanted.
+    pub values: Vec<GeneratedValue>,
+    /// How many of them were made again, because the secret that was there could not
+    /// be decrypted.
+    pub lost: usize,
+}
 
 impl Registry {
     /// Makes the values that the environment does not have, replaces those that
@@ -26,10 +41,11 @@ impl Registry {
         environment: String,
         wanted: Vec<WantedValue>,
         path: Option<String>,
-    ) -> Result<Option<Vec<GeneratedValue>>, ChangeError> {
+    ) -> Result<Option<MadeValues>, ChangeError> {
+        let vault = Arc::clone(&self.vault);
         self.change(move |transaction| {
             if environment::record_use(transaction, &environment, path.as_deref())? {
-                let values = Values::new(transaction, &environment);
+                let values = Values::new(transaction, &vault, &environment);
                 values.make(wanted).map(Some)
             } else {
                 Ok(None)
@@ -48,9 +64,10 @@ impl Registry {
         wanted: Vec<WantedValue>,
         scope: Scope,
     ) -> Result<Option<Rotation>, ChangeError> {
+        let vault = Arc::clone(&self.vault);
         self.change(move |transaction| {
             if environment::record_use(transaction, &environment, None)? {
-                let values = Values::new(transaction, &environment);
+                let values = Values::new(transaction, &vault, &environment);
                 values.rotate(wanted, &scope).map(Some)
             } else {
                 Ok(None)
@@ -59,29 +76,43 @@ impl Registry {
         .await
     }
 
-    /// Every value that the environment has, sorted by namespace and variable. It
-    /// counts as a use of the environment.
-    pub async fn values(&self, environment: String) -> Result<Vec<GeneratedValue>, ChangeError> {
+    /// Every value that the environment has, sorted by namespace and variable, but
+    /// of a secret only that it is there. It counts as a use of the environment.
+    pub async fn values(&self, environment: String) -> Result<Vec<ListedValue>, ChangeError> {
         let stored = self
             .change(move |transaction| {
                 environment::record_use(transaction, &environment, None)?;
                 Store::new(transaction).read(&environment)
             })
             .await?;
-        Ok(stored.into_iter().map(generated).collect())
+        let listed = stored.into_iter().map(|(variable, stored)| ListedValue {
+            variable,
+            generator: stored.generator,
+            value: match stored.value {
+                Kept::Plain(value) => Some(value),
+                Kept::Sealed(_) => None,
+            },
+        });
+        Ok(listed.collect())
     }
 }
 
 /// The values of one environment, as one change sees them.
 pub(crate) struct Values<'a> {
     environment: &'a str,
+    vault: &'a Vault,
     store: Store<'a>,
 }
 
 impl<'a> Values<'a> {
-    pub(crate) const fn new(transaction: &'a Transaction<'a>, environment: &'a str) -> Self {
+    pub(crate) const fn new(
+        transaction: &'a Transaction<'a>,
+        vault: &'a Vault,
+        environment: &'a str,
+    ) -> Self {
         Self {
             environment,
+            vault,
             store: Store::new(transaction),
         }
     }
@@ -93,32 +124,46 @@ impl<'a> Values<'a> {
         Ok(())
     }
 
-    fn make(&self, wanted: Vec<WantedValue>) -> Result<Vec<GeneratedValue>, ChangeError> {
+    fn make(&self, wanted: Vec<WantedValue>) -> Result<MadeValues, ChangeError> {
         let mut stored = self.store.read(self.environment)?;
         let mut values = Vec::new();
+        let mut lost = 0;
         let mut missing = Vec::new();
         for WantedValue {
-            variable: name,
+            variable,
             generator,
         } in wanted
         {
-            match stored.remove(&name) {
-                Some(kept) if kept.generator == generator => values.push(generated((name, kept))),
-                replaced => {
-                    if let Some(old) = &replaced {
-                        self.destroy(&name, old)?;
-                    }
-                    missing.push((name, generator, replaced));
+            let old = stored.remove(&variable);
+            if let Some(old) = &old
+                && old.generator == generator
+            {
+                if let Some(value) = self.text(&variable, &old.value) {
+                    values.push(GeneratedValue {
+                        variable,
+                        generator,
+                        value,
+                    });
+                    continue;
                 }
+                lost += 1;
             }
+            if let Some(old) = &old {
+                self.destroy(&variable, old)?;
+            }
+            missing.push((variable, generator, old));
         }
 
         // Only now, so that what was given back can be taken again.
-        for (name, generator, replaced) in missing {
-            let made = self.create(&name, generator, replaced.as_ref())?;
-            values.push(generated((name, made)));
+        for (variable, generator, old) in missing {
+            let value = self.create(&variable, generator, old.as_ref())?;
+            values.push(GeneratedValue {
+                variable,
+                generator,
+                value,
+            });
         }
-        Ok(values)
+        Ok(MadeValues { values, lost })
     }
 
     fn rotate(&self, wanted: Vec<WantedValue>, scope: &Scope) -> Result<Rotation, ChangeError> {
@@ -146,26 +191,43 @@ impl<'a> Values<'a> {
         })
     }
 
-    /// Makes a value and stores it. `replaced` is the one that the variable had
-    /// before, which is destroyed by then.
+    /// Makes a value, stores it and returns it. `replaced` is the one that the
+    /// variable had before, which is destroyed by then.
     fn create(
         &self,
         name: &VariableName,
         generator: Generator,
         replaced: Option<&Stored>,
-    ) -> Result<Stored, ChangeError> {
+    ) -> Result<String, ChangeError> {
         let context = self.context(name);
         let handler = handler(generator);
-        let value = match replaced {
+        let old = replaced
             // To another kind, the old value means nothing.
-            Some(old) if old.generator.kind() == generator.kind() => {
-                handler.renew(&context, &old.value)?
-            }
-            _ => handler.create(&context)?,
+            .filter(|old| old.generator.kind() == generator.kind())
+            .and_then(|old| self.text(name, &old.value));
+        let value = match old {
+            Some(old) => handler.renew(&context, &old)?,
+            None => handler.create(&context)?,
         };
-        let made = Stored { generator, value };
+        let kept = if generator.is_secret() {
+            Kept::Sealed(self.vault.seal(&value, &place(self.environment, name))?)
+        } else {
+            Kept::Plain(value.clone())
+        };
+        let made = Stored {
+            generator,
+            value: kept,
+        };
         self.store.insert(self.environment, name, &made)?;
-        Ok(made)
+        Ok(value)
+    }
+
+    /// There is none when it is a secret that cannot be decrypted.
+    fn text(&self, name: &VariableName, value: &Kept) -> Option<String> {
+        match value {
+            Kept::Plain(value) => Some(value.clone()),
+            Kept::Sealed(sealed) => self.vault.unseal(sealed, &place(self.environment, name)),
+        }
     }
 
     fn destroy(&self, name: &VariableName, stored: &Stored) -> Result<(), ChangeError> {
@@ -181,38 +243,29 @@ impl<'a> Values<'a> {
     }
 }
 
-fn generated((variable, stored): (VariableName, Stored)) -> GeneratedValue {
-    GeneratedValue {
-        variable,
-        generator: stored.generator,
-        value: stored.value,
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::net::TcpListener;
 
     use wtctl_model::{PortRange, TextLength};
 
     use super::handler::take_ports;
     use super::*;
+    use crate::testing::open;
 
     const APP: &str = "w8n3r6ty";
 
     struct Sandbox {
-        _dir: tempfile::TempDir,
+        dir: tempfile::TempDir,
         registry: Registry,
     }
 
     impl Sandbox {
         async fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
-            let registry = Registry::open(dir.path().join("wtctl.db")).await.unwrap();
-            Self {
-                _dir: dir,
-                registry,
-            }
+            let registry = open(dir.path()).await;
+            Self { dir, registry }
         }
 
         async fn environment(&self, attempt: &str) -> String {
@@ -229,7 +282,7 @@ mod tests {
                 .registry
                 .make_values(environment.to_owned(), wanted(ranges), None)
                 .await?;
-            let mut made = made.unwrap();
+            let mut made = made.unwrap().values;
             made.sort_by(|a, b| a.variable.cmp(&b.variable));
             Ok(made.iter().map(|v| v.value.parse().unwrap()).collect())
         }
@@ -249,7 +302,7 @@ mod tests {
 
         async fn ports(&self, environment: &str) -> Vec<String> {
             let values = self.registry.values(environment.to_owned()).await.unwrap();
-            values.into_iter().map(|v| v.value).collect()
+            values.into_iter().map(|v| v.value.unwrap()).collect()
         }
     }
 
@@ -330,10 +383,11 @@ mod tests {
                 variable: variable(0),
                 generator: Generator::Text {
                     length: TextLength::parse(length).unwrap(),
+                    secret: false,
                 },
             };
             let made = sandbox.registry.make_values(id.clone(), vec![wanted], None);
-            let [made] = made.await.unwrap().unwrap().try_into().unwrap();
+            let [made] = made.await.unwrap().unwrap().values.try_into().unwrap();
             made.value
         };
 
@@ -347,6 +401,98 @@ mod tests {
         let longer = text("64").await;
         assert_eq!(longer.len(), 64);
         assert!(!longer.starts_with(&first));
+    }
+
+    #[tokio::test]
+    async fn a_secret_is_stored_encrypted_and_lost_only_with_its_key() {
+        let mut sandbox = Sandbox::new().await;
+        let id = sandbox.environment("1").await;
+        let texts_and_port = async |sandbox: &Sandbox, secret: bool| {
+            let text = |i, secret| WantedValue {
+                variable: variable(i),
+                generator: Generator::Text {
+                    length: TextLength::default(),
+                    secret,
+                },
+            };
+            let mut wanted = vec![text(0, secret), text(1, false)];
+            wanted.extend(self::wanted(&[PortRange::Common; 3]).pop());
+            let made = sandbox.registry.make_values(id.clone(), wanted, None);
+            let MadeValues { mut values, lost } = made.await.unwrap().unwrap();
+            values.sort_by(|a, b| a.variable.cmp(&b.variable));
+            let values: Vec<_> = values.into_iter().map(|v| v.value).collect();
+            (values, lost)
+        };
+        let [database, key] = ["wtctl.db", "vault.key"].map(|name| sandbox.dir.path().join(name));
+        let is_in_database = |text: &str| {
+            let content = fs::read(&database).unwrap();
+            content.windows(text.len()).any(|w| w == text.as_bytes())
+        };
+
+        let (plain, _) = texts_and_port(&sandbox, false).await;
+        let (made, lost) = texts_and_port(&sandbox, true).await;
+        assert_ne!(made[0], plain[0]);
+        assert_eq!((&made[1..], lost), (&plain[1..], 0));
+        assert!(!is_in_database(&made[0]) && is_in_database(&made[1]));
+        let listed = sandbox.registry.values(id.clone()).await.unwrap();
+        let listed: Vec<_> = listed.into_iter().map(|v| v.value).collect();
+        assert_eq!(listed, [None, Some(made[1].clone()), Some(made[2].clone())]);
+
+        // Without its key, it stays as it is until somebody needs it.
+        let right_key = fs::read(&key).unwrap();
+        fs::remove_file(&key).unwrap();
+        sandbox.registry = open(sandbox.dir.path()).await;
+        assert!(sandbox.registry.has_new_key());
+        fs::write(&key, &right_key).unwrap();
+        sandbox.registry = open(sandbox.dir.path()).await;
+        assert!(!sandbox.registry.has_new_key());
+        assert_eq!(texts_and_port(&sandbox, true).await, (made.clone(), 0));
+
+        fs::remove_file(&key).unwrap();
+        sandbox.registry = open(sandbox.dir.path()).await;
+        let (again, lost) = texts_and_port(&sandbox, true).await;
+        assert_ne!(again[0], made[0]);
+        assert_eq!((&again[1..], lost), (&made[1..], 1));
+        assert_eq!(texts_and_port(&sandbox, true).await, (again, 0));
+    }
+
+    #[tokio::test]
+    async fn nothing_of_a_secret_is_left_when_it_is_replaced_or_removed() {
+        let sandbox = Sandbox::new().await;
+        let id = sandbox.environment("1").await;
+        let wanted = vec![WantedValue {
+            variable: variable(0),
+            generator: Generator::Text {
+                length: TextLength::default(),
+                secret: true,
+            },
+        }];
+        let registry = &sandbox.registry;
+        let sealed = async || {
+            let read = registry.change(|transaction| {
+                transaction.query_row("SELECT sealed FROM generated_value", [], |row| {
+                    row.get::<_, Vec<u8>>(0)
+                })
+            });
+            read.await.unwrap()
+        };
+        let is_in_database = |bytes: &[u8]| {
+            let content = fs::read(sandbox.dir.path().join("wtctl.db")).unwrap();
+            content.windows(bytes.len()).any(|found| found == bytes)
+        };
+
+        let made = registry.make_values(id.clone(), wanted.clone(), None);
+        made.await.unwrap();
+        let first = sealed().await;
+        assert!(is_in_database(&first));
+
+        let rotation = registry.rotate_values(id.clone(), wanted, Scope::Environment);
+        rotation.await.unwrap();
+        let second = sealed().await;
+        assert!(!is_in_database(&first) && is_in_database(&second));
+
+        registry.remove_environment(id).await.unwrap();
+        assert!(!is_in_database(&second));
     }
 
     #[tokio::test]

@@ -1,3 +1,5 @@
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use crate::VariableName;
@@ -6,8 +8,14 @@ use crate::VariableName;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "options", rename_all = "snake_case")]
 pub enum Generator {
-    Port { range: PortRange },
-    Text { length: TextLength },
+    Port {
+        range: PortRange,
+    },
+    /// Only a text can be secret. Every program can see which ports are in use.
+    Text {
+        length: TextLength,
+        secret: bool,
+    },
 }
 
 impl Generator {
@@ -21,6 +29,15 @@ impl Generator {
         match self {
             Self::Port { .. } => Self::PORT,
             Self::Text { .. } => Self::TEXT,
+        }
+    }
+
+    /// Whether its values are for the vault.
+    #[must_use]
+    pub const fn is_secret(self) -> bool {
+        match self {
+            Self::Port { .. } => false,
+            Self::Text { secret, .. } => secret,
         }
     }
 }
@@ -80,13 +97,45 @@ pub struct WantedValue {
 }
 
 /// A value that an environment has.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GeneratedValue {
     #[serde(flatten)]
     pub variable: VariableName,
     /// The one that made it.
     pub generator: Generator,
     pub value: String,
+}
+
+/// So that no secret gets into a log by accident.
+impl fmt::Debug for GeneratedValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            variable,
+            generator,
+            value,
+        } = self;
+        let mut shown = f.debug_struct("GeneratedValue");
+        shown
+            .field("variable", variable)
+            .field("generator", generator);
+        if generator.is_secret() {
+            shown.finish_non_exhaustive()
+        } else {
+            shown.field("value", value).finish()
+        }
+    }
+}
+
+/// A value that an environment has, for somebody who only looks at what there is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListedValue {
+    #[serde(flatten)]
+    pub variable: VariableName,
+    /// The one that made it.
+    pub generator: Generator,
+    /// There is none for a secret.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
 }
 
 /// Which values of an environment to replace.
@@ -116,4 +165,28 @@ pub struct Rotation {
     pub rotated: Vec<VariableName>,
     /// The config no longer asks for them.
     pub removed: Vec<VariableName>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_secret_is_left_out_of_the_debug_form() {
+        let shown = |secret| {
+            let made = GeneratedValue {
+                variable: VariableName {
+                    namespace: "app".to_owned(),
+                    name: "KEY".to_owned(),
+                },
+                generator: Generator::Text {
+                    length: TextLength::default(),
+                    secret,
+                },
+                value: "k7m2x9qd".to_owned(),
+            };
+            format!("{made:?}").contains("k7m2x9qd")
+        };
+        assert_eq!([shown(true), shown(false)], [false, true]);
+    }
 }

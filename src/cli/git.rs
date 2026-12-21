@@ -25,21 +25,46 @@ const VARIABLES: [(&str, Option<&str>); 8] = [
     ("GIT_COMMON_DIR", None),
 ];
 
+/// Where the current folder is.
+enum Place {
+    Worktree(PathBuf),
+    NoWorktree,
+    /// A linked worktree whose repository was deleted. Git tells why it is no
+    /// longer a worktree.
+    LostRepository(Error),
+}
+
 /// The root of the worktree that holds the current folder.
 pub(super) async fn root() -> Result<PathBuf, Error> {
-    // In a worktree that has lost its repository, git says `not a git
-    // repository: ` and a path. That is another failure, and the user has to
-    // see the path.
+    match place().await? {
+        Place::Worktree(root) => Ok(root),
+        Place::NoWorktree => Err(Error::NotInWorktree),
+        // The user has to see the path that git names.
+        Place::LostRepository(error) => Err(error),
+    }
+}
+
+/// The root of the worktree that holds the current folder, if one does.
+pub(super) async fn root_if_any() -> Result<Option<PathBuf>, Error> {
+    match place().await? {
+        Place::Worktree(root) => Ok(Some(root)),
+        Place::NoWorktree | Place::LostRepository(_) => Ok(None),
+    }
+}
+
+async fn place() -> Result<Place, Error> {
     let output = git(&["rev-parse", "--show-toplevel"]).await?;
-    if output.status.success() {
-        line(output).map(PathBuf::from)
+    Ok(if output.status.success() {
+        Place::Worktree(line(output).map(PathBuf::from)?)
     } else if says(&output, "not a git repository (or any")
         || says(&output, "must be run in a work tree")
     {
-        Err(Error::NotInWorktree)
+        Place::NoWorktree
+    } else if says(&output, "not a git repository: ") {
+        Place::LostRepository(failure(&output))
     } else {
-        Err(failure(&output))
-    }
+        return Err(failure(&output));
+    })
 }
 
 /// Whether `folder` is the root of a repository, of a submodule or of a
@@ -55,9 +80,25 @@ pub(super) async fn branch() -> Result<Option<String>, Error> {
     Ok(reference.as_deref().and_then(branch_name))
 }
 
-/// The worktrees of the repository as git knows them, each with its branch. The
-/// folder of a bare repository is not one of them.
+/// The worktrees of the repository whose folders are there, each with its
+/// branch. The folder of a bare repository is not one of them.
 pub(super) async fn worktrees() -> Result<Vec<(PathBuf, Option<String>)>, Error> {
+    let mut listed = listed_worktrees().await?;
+    // Git lists a deleted worktree until it is pruned, and in a submodule, it
+    // lists the folder of the repository as one. A folder that cannot be entered
+    // is still a worktree.
+    listed.retain(|(path, _)| match path.join(".git").symlink_metadata() {
+        Ok(_) => true,
+        Err(error) => !matches!(
+            error.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+        ),
+    });
+    Ok(listed)
+}
+
+/// The worktrees of the repository as git knows them, each with its branch.
+async fn listed_worktrees() -> Result<Vec<(PathBuf, Option<String>)>, Error> {
     let output = git(&["worktree", "list", "--porcelain"]).await?;
     if !output.status.success() {
         return Err(failure(&output));

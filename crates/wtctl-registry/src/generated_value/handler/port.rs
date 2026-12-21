@@ -76,7 +76,7 @@ pub(crate) mod tests {
     /// and returns the ID of that.
     pub(crate) async fn take_ports(registry: &Registry, ports: Range<u16>) -> String {
         let attempt = format!("{ports:?}");
-        let id = registry.create_environment("other", &attempt).await;
+        let id = registry.create_environment("other", &attempt, "/w").await;
         let id = id.unwrap();
         let environment = id.clone();
         registry

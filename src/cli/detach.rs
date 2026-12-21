@@ -5,7 +5,6 @@ use serde::Serialize;
 use super::error::Error;
 use super::state::State;
 use super::{client, folder, git};
-use crate::protocol::Request;
 
 #[derive(Serialize)]
 pub(super) struct Detach {
@@ -24,7 +23,7 @@ pub(super) async fn detach() -> Result<Detach, Error> {
     // The folder goes last. If this is cut short, it is still there to say that
     // there is something left to do.
     if let Some(environment) = environment.clone() {
-        client::environments(Request::RemoveEnvironment { environment }).await?;
+        client::remove_environment(environment).await?;
     }
     folder::remove(&root)?;
     Ok(Detach {

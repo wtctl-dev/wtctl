@@ -4,11 +4,11 @@ use std::time::Duration;
 
 use tokio::io::AsyncReadExt;
 use tokio::time::{sleep, timeout};
-use wtctl_model::{GeneratedValue, Rotation, Scope, WantedValue};
+use wtctl_model::{EnvironmentRecord, GeneratedValue, Rotation, Scope, WantedValue};
 use wtctl_platform::{ConnectError, Directories, Stream};
 
 use super::error::Error;
-use crate::protocol::{self, Answer, Database, ErrorKind, Reply, Request};
+use crate::protocol::{self, Answer, Asker, Database, ErrorKind, Reply, Request};
 
 /// How often a request is sent when the connection is reset.
 const ATTEMPTS: usize = 3;
@@ -27,17 +27,32 @@ pub(super) struct Answered {
     pub(super) database: Option<Database>,
     /// The environments it was asked for.
     environments: Vec<String>,
+    /// What it keeps of the environments it was asked about.
+    records: Vec<EnvironmentRecord>,
     /// The values it was asked for.
     values: Vec<GeneratedValue>,
     /// The values it has replaced and removed, if it was asked to.
     rotation: Option<Rotation>,
+    /// The request was sent again, after a connection that may have carried it
+    /// was reset. A server may have carried it out then, and its answer was lost.
+    is_repeat: bool,
     stream: Stream,
+}
+
+/// What came of a request to remove an environment.
+pub(super) enum Removal {
+    Removed(EnvironmentRecord),
+    NotFound,
+    /// The server had no such environment when the request was sent again. Most
+    /// likely, the first request removed it, and its answer was lost.
+    NotFoundOnRepeat,
 }
 
 /// Sends one request to the server that listens on `socket`, and reads its
 /// reply.
 pub(super) async fn send(socket: &Path, request: Request) -> Result<Answered, Error> {
     let mut attempts = 1;
+    let mut is_repeat = false;
     let (reply, stream) = loop {
         match exchange(socket, &request).await {
             Ok(answered) => break answered,
@@ -49,6 +64,8 @@ pub(super) async fn send(socket: &Path, request: Request) -> Result<Answered, Er
             // A server that exits resets the connections it has not answered.
             // Connecting again tells whether one is still there.
             Err(failure) if failure.is_reset() && attempts < ATTEMPTS => {
+                // Before it connects, no server can have seen the request.
+                is_repeat |= matches!(failure, Failure::Exchange(_));
                 attempts += 1;
                 sleep(RESET_PAUSE).await;
             }
@@ -61,6 +78,7 @@ pub(super) async fn send(socket: &Path, request: Request) -> Result<Answered, Er
             stopping,
             database,
             environments,
+            records,
             values,
             rotation,
         } => Ok(Answered {
@@ -68,8 +86,10 @@ pub(super) async fn send(socket: &Path, request: Request) -> Result<Answered, Er
             stopping,
             database,
             environments,
+            records,
             values,
             rotation,
+            is_repeat,
             stream,
         }),
         Answer::Error {
@@ -88,30 +108,66 @@ pub(super) async fn send(socket: &Path, request: Request) -> Result<Answered, Er
     }
 }
 
-/// Sends a request about environments, and returns the IDs in the answer.
-pub(super) async fn environments(request: Request) -> Result<Vec<String>, Error> {
+/// Asks whether the server knows the environment.
+pub(super) async fn find_environment(environment: String, asker: Asker) -> Result<bool, Error> {
     let socket = Directories::from_env()?.socket();
-    Ok(send(&socket, request).await?.environments)
+    let request = Request::FindEnvironment { environment, asker };
+    Ok(!send(&socket, request).await?.environments.is_empty())
 }
 
-/// Asks for a new environment of `project`, and returns its ID.
-pub(super) async fn create_environment(project: String, attempt: String) -> Result<String, Error> {
+/// What the server keeps of every environment of `project`, or of every project
+/// without one.
+pub(super) async fn list_environments(
+    project: Option<String>,
+) -> Result<Vec<EnvironmentRecord>, Error> {
     let socket = Directories::from_env()?.socket();
-    let request = Request::CreateEnvironment { project, attempt };
+    let request = Request::ListEnvironments { project };
+    Ok(send(&socket, request).await?.records)
+}
+
+/// Asks to remove the environment. When it was there, the answer holds what the
+/// server kept of it.
+pub(super) async fn remove_environment(environment: String) -> Result<Removal, Error> {
+    let socket = Directories::from_env()?.socket();
+    let request = Request::RemoveEnvironment { environment };
+    let mut answered = send(&socket, request).await?;
+    Ok(match answered.records.pop() {
+        Some(record) => Removal::Removed(record),
+        None if answered.is_repeat => Removal::NotFoundOnRepeat,
+        None => Removal::NotFound,
+    })
+}
+
+/// Asks for a new environment of `project`, and returns its ID. `path` is the
+/// root of the worktree.
+pub(super) async fn create_environment(
+    project: String,
+    attempt: String,
+    path: String,
+) -> Result<String, Error> {
+    let socket = Directories::from_env()?.socket();
+    let request = Request::CreateEnvironment {
+        project,
+        attempt,
+        path,
+    };
     let created = send(&socket, request).await?.environments.pop();
     created.ok_or_else(|| unreachable(&socket, "its answer names no environment"))
 }
 
 /// Asks for values of the environment, which are made if they are missing. There
-/// is nothing when the server does not know the environment.
+/// is nothing when the server does not know the environment. `path` is the root
+/// of the worktree, which only `attach` sends.
 pub(super) async fn make_values(
     environment: String,
     wanted: Vec<WantedValue>,
+    path: Option<String>,
 ) -> Result<Option<Vec<GeneratedValue>>, Error> {
     let socket = Directories::from_env()?.socket();
     let request = Request::MakeValues {
         environment,
         wanted,
+        path,
     };
     let answered = send(&socket, request).await?;
     Ok((!answered.environments.is_empty()).then_some(answered.values))

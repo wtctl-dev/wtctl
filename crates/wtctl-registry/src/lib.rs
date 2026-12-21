@@ -208,7 +208,7 @@ mod tests {
         let created = fs::read(&path).unwrap();
 
         let registry = Registry::open(path.clone()).await.unwrap();
-        assert_eq!(registry.layout(), 2);
+        assert_eq!(registry.layout(), 3);
         assert_eq!(fs::read(&path).unwrap(), created);
     }
 
@@ -227,7 +227,7 @@ mod tests {
             let registry = Arc::clone(&registry);
             changes.spawn(async move {
                 let attempt = attempt.to_string();
-                registry.create_environment("app", &attempt).await
+                registry.create_environment("app", &attempt, "/w").await
             });
         }
         while let Some(change) = changes.join_next().await {
@@ -236,8 +236,8 @@ mod tests {
         assert!(start.elapsed() < Duration::from_millis(3500));
 
         other.execute_batch("ROLLBACK").unwrap();
-        let recorded = registry.environments("app".to_owned()).await.unwrap();
-        assert_eq!(recorded, [""; 0]);
+        let recorded = registry.environments(Some("app".to_owned())).await.unwrap();
+        assert!(recorded.is_empty(), "{recorded:?}");
     }
 
     #[tokio::test]

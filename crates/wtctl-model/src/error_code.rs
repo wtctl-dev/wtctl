@@ -40,6 +40,11 @@ pub enum ErrorCode {
     NotAttached,
     /// The worktree is a copy of one that has an environment.
     WorktreeCopied,
+    /// A worktree still has the environment that the command was to remove.
+    EnvironmentAttached,
+    /// The server does not know one or more of the environments the command was
+    /// given.
+    EnvironmentNotFound,
     /// What wtctl keeps in the worktree cannot be read, written or removed.
     EnvironmentFileFailed,
     /// The server is running, but cannot use its database.
@@ -78,6 +83,8 @@ impl ErrorCode {
             Self::NamespaceNotFound => "namespace_not_found",
             Self::NotAttached => "not_attached",
             Self::WorktreeCopied => "worktree_copied",
+            Self::EnvironmentAttached => "environment_attached",
+            Self::EnvironmentNotFound => "environment_not_found",
             Self::EnvironmentFileFailed => "environment_file_failed",
             Self::DatabaseFailed => "database_failed",
             Self::NoFreePort => "no_free_port",
@@ -112,6 +119,8 @@ impl ErrorCode {
             | Self::NamespaceNotFound
             | Self::NotAttached
             | Self::WorktreeCopied
+            | Self::EnvironmentAttached
+            | Self::EnvironmentNotFound
             | Self::EnvironmentFileFailed
             | Self::DatabaseFailed
             | Self::NoFreePort

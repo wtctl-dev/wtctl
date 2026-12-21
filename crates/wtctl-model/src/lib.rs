@@ -3,11 +3,13 @@
 //!
 //! It does no I/O and does not use the async runtime.
 
+mod environment;
 mod error_code;
 mod generator;
 mod id;
 mod variable_name;
 
+pub use environment::EnvironmentRecord;
 pub use error_code::ErrorCode;
 pub use generator::{
     GeneratedValue, Generator, PortRange, Rotation, Scope, TextLength, WantedValue,

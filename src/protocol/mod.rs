@@ -14,7 +14,7 @@ use std::ops::Not;
 
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite};
-use wtctl_model::{GeneratedValue, Rotation, Scope, WantedValue};
+use wtctl_model::{EnvironmentRecord, GeneratedValue, Rotation, Scope, WantedValue};
 
 pub(crate) use line::Error;
 
@@ -26,29 +26,36 @@ pub(crate) enum Request {
     Status,
     Stop,
     /// The answer holds the ID of the new environment. A request that is sent
-    /// again has the same `attempt`, and gets the same answer.
+    /// again has the same `attempt`, and gets the same answer. `path` is the
+    /// root of the worktree.
     CreateEnvironment {
         project: String,
         attempt: String,
+        path: String,
     },
     /// The answer holds the ID if the server knows it.
     FindEnvironment {
         environment: String,
+        asker: Asker,
     },
-    /// The answer holds the IDs of all environments of the project.
+    /// The answer holds what the server keeps of every environment of the
+    /// project, or of every project without one. It does not count as a use.
     ListEnvironments {
-        project: String,
+        project: Option<String>,
     },
-    /// It succeeds too when there is no such environment.
+    /// The answer holds what the server kept of the environment, if there was
+    /// one. It succeeds too when there was none.
     RemoveEnvironment {
         environment: String,
     },
     /// Makes the values that are missing or that another generator has made.
     /// The answer holds all that are wanted, and the ID if the server knows the
     /// environment. Sent again, it finds the values that were made before.
+    /// `path` is the root of the worktree, which only `attach` sends.
     MakeValues {
         environment: String,
         wanted: Vec<WantedValue>,
+        path: Option<String>,
     },
     /// Replaces the values in the scope that are wanted, and removes the others in
     /// it. The answer says which those were, if the server knows the environment. Sent again, it replaces them
@@ -62,6 +69,16 @@ pub(crate) enum Request {
     ListValues {
         environment: String,
     },
+}
+
+/// Who asks about an environment. The server records when each environment was
+/// last used, and only a command in its own worktree uses it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Asker {
+    OwnWorktree,
+    /// A command that only looks at it, such as `status --all`.
+    Onlooker,
 }
 
 #[derive(Serialize)]
@@ -107,6 +124,10 @@ pub(crate) enum Answer {
         /// The IDs that a request about environments asked for.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         environments: Vec<String>,
+        /// What the server keeps of environments, which the answers to
+        /// `Request::ListEnvironments` and `Request::RemoveEnvironment` hold.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        records: Vec<EnvironmentRecord>,
         /// The values that a request about them asked for.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         values: Vec<GeneratedValue>,

@@ -1,5 +1,6 @@
 //! The environment of a worktree: attaching, recognising it after the folder was
-//! moved or copied, reporting on it and detaching.
+//! moved or copied, reporting on it, detaching, cleaning up after a worktree
+//! that was deleted, and listing the environments of every project.
 
 #![expect(
     clippy::needless_raw_string_hashes,
@@ -23,6 +24,18 @@ impl Sandbox {
     fn project(&self, name: &str) -> PathBuf {
         let repository = self.repository(name, "main");
         self.wtctl_in(&repository, &["init"]).code(0);
+        self.commit(&repository);
+        repository
+    }
+
+    /// Creates a repository with a committed config of the project `id`.
+    fn project_with_id(&self, name: &str, id: &str) -> PathBuf {
+        let repository = self.repository(name, "main");
+        fs::write(
+            repository.join("wtctl.yaml"),
+            format!("project: {id}\nnamespaces: {{root: {{path: .}}}}\n"),
+        )
+        .unwrap();
         self.commit(&repository);
         repository
     }
@@ -74,6 +87,21 @@ impl Sandbox {
 
     fn unmatched(&self, worktree: &Path) -> Value {
         self.json(worktree, &["status", "--all"])["data"]["unmatched"].take()
+    }
+
+    /// The IDs of the environments that no worktree has.
+    fn unmatched_ids(&self, worktree: &Path) -> Vec<String> {
+        let unmatched = self.unmatched(worktree);
+        let unmatched = unmatched.as_array().unwrap().iter();
+        unmatched
+            .map(|e| e["environment"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    /// Changes the database behind the server's back, as time would.
+    fn database_execute(&self, sql: &str, id: &str) {
+        let database = Connection::open(self.database()).unwrap();
+        database.execute(sql, [id]).unwrap();
     }
 }
 
@@ -400,14 +428,23 @@ fn nothing_is_kept_outside_the_worktree() {
     let sandbox = Sandbox::new();
     let _server = sandbox.serve(&[]);
     let project = sandbox.project("app");
-    let before = files(&project.join(".git"));
+    let linked = sandbox.linked_worktree(&project, "linked");
+    let repository = project.join(".git");
+    let before = files(&repository);
 
-    sandbox.attach(&project, &[]);
+    sandbox.attach(&linked, &[]);
 
-    assert_eq!(files(&project.join(".git")), before);
+    assert_eq!(files(&repository), before);
     let database = fs::read(sandbox.database()).unwrap();
-    let path = project.as_os_str().as_encoded_bytes();
-    assert!(!database.windows(path.len()).any(|bytes| bytes == path));
+    let repository = repository.as_os_str().as_encoded_bytes();
+    assert!(!database.windows(repository.len()).any(|b| b == repository));
+    let database = Connection::open(sandbox.database()).unwrap();
+    let path: String = database
+        .query_row("SELECT last_known_path FROM environment", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(Path::new(&path), linked);
 }
 
 #[test]
@@ -557,7 +594,10 @@ fn the_status_of_a_project() {
   [DIR]/app[..]  main    [..]
   [DIR]/copied[..]  copied  copied
 * [DIR]/free[..]  free    not attached
-  no worktree here[..]  -       [..]
+
+no worktree here has these environments:
+  ENVIRONMENT  LAST USED               LAST KNOWN PATH
+  [..]     less than a minute ago  [DIR]/deleted
 
 "#]]);
 
@@ -571,15 +611,22 @@ fn the_status_of_a_project() {
             "config": null,
         })
     };
+    let mut all = sandbox.json(&free, &["status", "--all"]);
+    let last_used = all["data"]["unmatched"][0]["last_used"].take();
+    assert!(last_used.as_str().unwrap().ends_with('Z'), "{last_used}");
     assert_eq!(
-        sandbox.json(&free, &["status", "--all"])["data"],
+        all["data"],
         json!({
             "worktrees": [
                 worktree(&project, "main", Some(&id), "attached"),
                 worktree(&copied, "copied", None, "copied"),
                 worktree(&free, "free", None, "not_attached"),
             ],
-            "unmatched": [lost],
+            "unmatched": [{
+                "environment": lost,
+                "last_known_path": deleted,
+                "last_used": null,
+            }],
         })
     );
     let others = sandbox.json(&other, &["status", "--all"]);
@@ -701,4 +748,324 @@ fn a_repository_kept_elsewhere_is_not_a_worktree() {
     let listed = all["data"]["worktrees"].as_array().unwrap();
     assert_eq!(listed.len(), 1, "{all}");
     assert_eq!(listed[0]["worktree"], json!(project));
+}
+
+#[test]
+fn an_environment_without_a_worktree_shows_where_it_was() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project("app");
+    let login = sandbox.linked_worktree(&project, "login");
+    let id = sandbox.attach(&login, &[]);
+    sandbox.attach(&project, &[]);
+    fs::remove_dir_all(&login).unwrap();
+
+    let set = "UPDATE environment SET last_used = unixepoch() - 3 * 86400 - 60 WHERE id = ?1";
+    sandbox.database_execute(set, &id);
+    sandbox
+        .wtctl_in(&project, &["status", "--all"])
+        .code(0)
+        .stdout_eq(str![[r#"
+  WORKTREE[..]  BRANCH  ENVIRONMENT
+* [DIR]/app[..]  main    [..]
+
+no worktree here has these environments:
+  ENVIRONMENT  LAST USED   LAST KNOWN PATH
+  [..]     3 days ago  [DIR]/login
+
+"#]]);
+
+    // 2026-12-18T10:04:00Z. Looking does not count as a use.
+    let set = "UPDATE environment SET last_used = 1797588240 WHERE id = ?1";
+    sandbox.database_execute(set, &id);
+    sandbox.wtctl_in(&project, &["status", "--all"]).code(0);
+    sandbox
+        .wtctl_in(&project, &["status", "--all", "--json"])
+        .code(0)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"data":{"worktrees":[{"worktree":"[DIR]/app","branch":"main","environment":"[..]","state":"attached","current":true,"config":null}],"unmatched":[{"environment":"[..]","last_known_path":"[DIR]/login","last_used":"2026-12-18T10:04:00Z"}]}}
+
+"#]]);
+
+    // As for an environment recorded before the server kept either.
+    let set = "UPDATE environment SET last_used = NULL, last_known_path = NULL WHERE id = ?1";
+    sandbox.database_execute(set, &id);
+    sandbox
+        .wtctl_in(&project, &["status", "--all"])
+        .code(0)
+        .stdout_eq(str![[r#"
+  WORKTREE[..]  BRANCH  ENVIRONMENT
+* [DIR]/app[..]  main    [..]
+
+no worktree here has these environments:
+  ENVIRONMENT  LAST USED  LAST KNOWN PATH
+  [..]     -          -
+
+"#]]);
+    let unmatched = sandbox.unmatched(&project);
+    let nothing = json!([{"environment": id, "last_known_path": null, "last_used": null}]);
+    assert_eq!(unmatched, nothing);
+}
+
+#[test]
+fn a_worktree_that_was_moved_and_attached_again_shows_its_new_path() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project("app");
+    sandbox.attach(&project, &[]);
+    sandbox.git(&sandbox.path, &["clone", "--quiet", "app", "clone"]);
+    let id = sandbox.attach(&sandbox.path.join("clone"), &[]);
+
+    let moved = sandbox.path.join("moved");
+    fs::rename(sandbox.path.join("clone"), &moved).unwrap();
+    let again = sandbox.json(&moved, &["attach"]);
+    assert_eq!(again["data"]["environment"], json!(id));
+    fs::remove_dir_all(&moved).unwrap();
+
+    let unmatched = sandbox.unmatched(&project);
+    assert_eq!(unmatched[0]["environment"], json!(id));
+    assert_eq!(unmatched[0]["last_known_path"], json!(moved));
+}
+
+#[test]
+fn cleanup_removes_the_environment_of_a_deleted_worktree() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.repository("app", "main");
+    let config =
+        "project: w8n3r6ty\nnamespaces: {app: {path: ., variables: {PORT: {generate: port}}}}\n";
+    fs::write(project.join("wtctl.yaml"), config).unwrap();
+    sandbox.commit(&project);
+    let gone = sandbox.linked_worktree(&project, "gone");
+    let id = sandbox.attach(&gone, &[]);
+    let status = sandbox.json(&gone, &["status"]);
+    let port = status["data"]["ports"][0]["port"].to_string();
+    fs::remove_dir_all(&gone).unwrap();
+
+    sandbox
+        .wtctl_in(&project, &["cleanup", &id])
+        .code(0)
+        .stdout_eq(str![[r#"
+removed environment [..], last known path [DIR]/gone
+
+"#]])
+        .stderr_eq(str![""]);
+
+    assert_eq!(sandbox.unmatched(&project), json!([]));
+    let database = Connection::open(sandbox.database()).unwrap();
+    let kept: i64 = database
+        .query_row(
+            "SELECT count(*) FROM generated_value WHERE value = ?1",
+            [port],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(kept, 0);
+}
+
+#[test]
+fn cleanup_removes_several_environments() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project("app");
+    let ids = ["one", "two"].map(|name| {
+        let worktree = sandbox.linked_worktree(&project, name);
+        let id = sandbox.attach(&worktree, &[]);
+        fs::remove_dir_all(&worktree).unwrap();
+        id
+    });
+
+    sandbox
+        .wtctl_in(&project, &["cleanup", &ids[1], &ids[0], &ids[1], "--json"])
+        .code(0)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"data":{"removed":["[..]","[..]"]}}
+
+"#]]);
+    assert_eq!(sandbox.unmatched(&project), json!([]));
+}
+
+#[test]
+fn cleanup_works_outside_a_repository() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project("app");
+    let id = sandbox.attach(&project, &[]);
+    fs::remove_dir_all(&project).unwrap();
+    let elsewhere = sandbox.path.join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+
+    let removed = sandbox.json(&elsewhere, &["cleanup", &id]);
+    assert_eq!(removed["data"]["removed"], json!([id]));
+
+    // A second run finds nothing, and says so.
+    sandbox
+        .wtctl_in(&elsewhere, &["cleanup", &id, "--json"])
+        .code(1)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"error":{"code":"environment_not_found","message":"the server knows no environment [..]; nothing was removed","removed":[],"not_found":["[..]"]}}
+
+"#]]);
+}
+
+#[test]
+fn cleanup_works_in_a_linked_worktree_whose_repository_is_gone() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project("app");
+    let linked = sandbox.linked_worktree(&project, "linked");
+    let id = sandbox.attach(&linked, &[]);
+    fs::remove_dir_all(&project).unwrap();
+    let before = files(&linked);
+
+    let removed = sandbox.json(&linked, &["cleanup", &id]);
+    assert_eq!(removed["data"]["removed"], json!([id]));
+    assert_eq!(files(&linked), before);
+}
+
+#[test]
+fn cleanup_refuses_an_environment_that_a_worktree_has() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project("app");
+    let [kept, gone, third] =
+        ["kept", "gone", "third"].map(|name| sandbox.linked_worktree(&project, name));
+    let current = sandbox.attach(&project, &[]);
+
+    sandbox
+        .wtctl_in(&project, &["cleanup", &current])
+        .code(1)
+        .stdout_eq(str![""])
+        .stderr_eq(str![[r#"
+error[environment_attached]: [DIR]/app is attached to environment [..]; run `wtctl detach` there to remove it
+
+"#]]);
+    assert_eq!(sandbox.state(&project), attached_to(&current));
+
+    let kept_id = sandbox.attach(&kept, &[]);
+    let gone_id = sandbox.attach(&gone, &[]);
+    fs::remove_dir_all(&gone).unwrap();
+    let refused = sandbox.json(&third, &["cleanup", &gone_id, &kept_id]);
+    assert_eq!(refused["error"]["code"], "environment_attached");
+    let message = refused["error"]["message"].as_str().unwrap();
+    assert!(message.starts_with(kept.to_str().unwrap()), "{message}");
+    assert_eq!(sandbox.unmatched_ids(&third), [gone_id]);
+}
+
+#[test]
+fn cleanup_removes_what_it_finds_and_names_the_rest() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project("app");
+    let gone = sandbox.linked_worktree(&project, "gone");
+    let id = sandbox.attach(&gone, &[]);
+    fs::remove_dir_all(&gone).unwrap();
+
+    let failed = sandbox.json(&project, &["cleanup", "zz9zz9zz", &id]);
+    let error = &failed["error"];
+    assert_eq!(error["code"], "environment_not_found");
+    assert_eq!(error["removed"], json!([id]));
+    assert_eq!(error["not_found"], json!(["zz9zz9zz"]));
+    assert_eq!(sandbox.unmatched(&project), json!([]));
+
+    sandbox
+        .wtctl_in(&project, &["cleanup", "zz9zz9zz", "aa1aa1aa"])
+        .code(1)
+        .stdout_eq(str![""])
+        .stderr_eq(str![[r#"
+error[environment_not_found]: the server knows no environments zz9zz9zz, aa1aa1aa; nothing was removed
+
+"#]]);
+}
+
+#[test]
+fn cleanup_needs_an_id_and_a_server() {
+    let sandbox = Sandbox::new();
+    let project = sandbox.project("app");
+
+    assert_eq!(sandbox.error(&project, &["cleanup"]), "usage");
+    sandbox.wtctl_in(&project, &["cleanup"]).code(2);
+    assert_eq!(
+        sandbox.error(&project, &["cleanup", "k3j9x2ab"]),
+        "server_not_running"
+    );
+}
+
+#[test]
+fn the_server_lists_the_environments_of_every_project_anywhere() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let app = sandbox.project_with_id("app", "w8n3r6ty");
+    let login = sandbox.linked_worktree(&app, "login");
+    let web = sandbox.project_with_id("web", "k3j9x2ab");
+    let ids = [&login, &app, &web].map(|worktree| sandbox.attach(worktree, &[]));
+    let elsewhere = sandbox.path.join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+
+    sandbox
+        .wtctl_in(&elsewhere, &["server", "environments"])
+        .code(0)
+        .stdout_eq(str![[r#"
+  PROJECT   ENVIRONMENT  LAST USED               LAST KNOWN PATH
+  k3j9x2ab  [..]     less than a minute ago  [DIR]/web
+  w8n3r6ty  [..]     less than a minute ago  [DIR]/app
+  w8n3r6ty  [..]     less than a minute ago  [DIR]/login
+
+remove one with: wtctl cleanup <id>
+
+"#]])
+        .stderr_eq(str![""]);
+
+    // 2026-12-18T10:04:00Z. Looking does not count as a use.
+    let database = Connection::open(sandbox.database()).unwrap();
+    database
+        .execute("UPDATE environment SET last_used = 1797588240", [])
+        .unwrap();
+    sandbox
+        .wtctl_in(&elsewhere, &["server", "environments", "--json"])
+        .code(0)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"data":{"environments":[{"project":"k3j9x2ab","environment":"[..]","last_known_path":"[DIR]/web","last_used":"2026-12-18T10:04:00Z"},{"project":"w8n3r6ty","environment":"[..]","last_known_path":"[DIR]/app","last_used":"2026-12-18T10:04:00Z"},{"project":"w8n3r6ty","environment":"[..]","last_known_path":"[DIR]/login","last_used":"2026-12-18T10:04:00Z"}]}}
+
+"#]]);
+    let listed = sandbox.json(&elsewhere, &["server", "environments"]);
+    let listed = listed["data"]["environments"].as_array().unwrap().iter();
+    let listed: Vec<_> = listed.map(|e| e["environment"].clone()).collect();
+    assert_eq!(listed, [&ids[2], &ids[1], &ids[0]].map(|id| json!(id)));
+}
+
+#[test]
+fn the_server_lists_the_environment_of_a_deleted_clone() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    sandbox.project("app");
+    sandbox.git(&sandbox.path, &["clone", "--quiet", "app", "clone"]);
+    let clone = sandbox.path.join("clone");
+    let id = sandbox.attach(&clone, &[]);
+    fs::remove_dir_all(&clone).unwrap();
+
+    let listed = sandbox.json(&sandbox.path, &["server", "environments"]);
+    let listed = &listed["data"]["environments"];
+    assert_eq!(listed[0]["environment"], json!(id), "{listed}");
+    assert_eq!(listed[0]["last_known_path"], json!(clone));
+}
+
+#[test]
+fn the_server_lists_no_environments_and_needs_to_run() {
+    let sandbox = Sandbox::new();
+    assert_eq!(
+        sandbox.error(&sandbox.path, &["server", "environments"]),
+        "server_not_running"
+    );
+
+    let _server = sandbox.serve(&[]);
+    sandbox
+        .wtctl_in(&sandbox.path, &["server", "environments"])
+        .code(0)
+        .stdout_eq(str![[r#"
+the server knows no environment
+
+"#]]);
+    let listed = sandbox.json(&sandbox.path, &["server", "environments"]);
+    assert_eq!(listed["data"], json!({"environments": []}));
 }

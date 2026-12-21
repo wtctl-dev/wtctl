@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
 use tracing::warn;
-use wtctl_model::{GeneratedValue, Rotation};
+use wtctl_model::{EnvironmentRecord, GeneratedValue, Rotation};
 use wtctl_platform::Stream;
 use wtctl_registry::{ChangeError, Registry};
 
-use crate::protocol::{self, Answer, Database, ErrorKind, Incoming, Request};
+use crate::protocol::{self, Answer, Asker, Database, ErrorKind, Incoming, Request};
 
 /// Answers the one request a connection carries. Gives the connection back
 /// when the caller may wait for the server to exit, because it asked for that
@@ -25,12 +25,14 @@ pub(super) async fn handle(
             let answer = match carry_out(request, &registry).await {
                 Ok(Found {
                     environments,
+                    records,
                     values,
                     rotation,
                 }) => Answer::Ok {
                     stopping,
                     database,
                     environments,
+                    records,
                     values,
                     rotation,
                 },
@@ -68,6 +70,7 @@ pub(super) async fn handle(
 #[derive(Default)]
 struct Found {
     environments: Vec<String>,
+    records: Vec<EnvironmentRecord>,
     values: Vec<GeneratedValue>,
     rotation: Option<Rotation>,
 }
@@ -77,26 +80,41 @@ async fn carry_out(request: Request, registry: &Registry) -> Result<Found, Chang
     let mut found = Found::default();
     match request {
         Request::Status | Request::Stop => {}
-        Request::CreateEnvironment { project, attempt } => {
-            let created = registry.create_environment(&project, &attempt).await?;
-            found.environments = vec![created];
+        Request::CreateEnvironment {
+            project,
+            attempt,
+            path,
+        } => {
+            let created = registry.create_environment(&project, &attempt, &path);
+            found.environments = vec![created.await?];
         }
-        Request::FindEnvironment { environment } => {
-            if registry.has_environment(environment.clone()).await? {
+        Request::FindEnvironment { environment, asker } => {
+            let id = environment.clone();
+            let is_known = match asker {
+                Asker::OwnWorktree => registry.use_environment(id).await?,
+                Asker::Onlooker => registry.has_environment(id).await?,
+            };
+            if is_known {
                 found.environments = vec![environment];
             }
         }
         Request::ListEnvironments { project } => {
-            found.environments = registry.environments(project).await?;
+            found.records = registry.environments(project).await?;
         }
         Request::RemoveEnvironment { environment } => {
-            registry.remove_environment(environment).await?;
+            found.records = registry
+                .remove_environment(environment)
+                .await?
+                .into_iter()
+                .collect();
         }
         Request::MakeValues {
             environment,
             wanted,
+            path,
         } => {
-            if let Some(values) = registry.make_values(environment.clone(), wanted).await? {
+            let made = registry.make_values(environment.clone(), wanted, path);
+            if let Some(values) = made.await? {
                 found.environments = vec![environment];
                 found.values = values;
             }

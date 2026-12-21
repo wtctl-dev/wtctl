@@ -7,7 +7,7 @@ use super::error::Error;
 use super::folder::{self, Claim};
 use super::{client, git};
 use crate::orchestrator::{self, Resolved, VariablesError};
-use crate::protocol::Request;
+use crate::protocol::Asker;
 
 #[derive(Serialize)]
 pub(super) struct Env {
@@ -58,8 +58,7 @@ pub(super) async fn env(namespace: Option<String>) -> Result<Env, Error> {
         Ok(in_force) => in_force,
         Err(error) => {
             // Without an environment, the config does not matter.
-            let request = Request::FindEnvironment { environment };
-            let is_known = !client::environments(request).await?.is_empty();
+            let is_known = client::find_environment(environment, Asker::OwnWorktree).await?;
             return Err(if is_known {
                 error
             } else {
@@ -71,7 +70,7 @@ pub(super) async fn env(namespace: Option<String>) -> Result<Env, Error> {
     // This also finds out whether the server knows the environment. Without one,
     // it does not matter which namespace was meant, so this comes first.
     let wanted = orchestrator::wanted_values(config);
-    let Some(generated) = client::make_values(environment.clone(), wanted).await? else {
+    let Some(generated) = client::make_values(environment.clone(), wanted, None).await? else {
         return Err(Error::NotAttached { worktree: root });
     };
     let name = match &namespace {

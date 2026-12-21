@@ -58,11 +58,10 @@ The order is planned and may change. The
 
 | Phase | What it delivers |
 | --- | --- |
-| 1. Core | The server with its registry and vault, environments attached to worktrees, the project config with namespaces, managed variables, ports and names, cache copying, hooks, the CLI, the agent skill, and a Postgres adapter. |
+| 1. Core | The server with its registry and encrypted vault, environments attached to worktrees, the project config with namespaces, managed variables, ports and names, cache copying, hooks, the CLI, the agent skill, and a Postgres adapter. |
 | 2. Golden copies and namespace subsets | Cloning a database from a saved copy, and attaching only some of a monorepo's namespaces. |
 | 3. Docker and Compose | Per-environment containers and Docker Compose projects. |
 | 4. Pool and idle environments | Reusable worktrees with lease and return, and suspending and releasing idle environments. |
-| 5. Vault encryption | Secrets encrypted at rest. |
 
 More adapters are added after phase 1 as demand shows.
 

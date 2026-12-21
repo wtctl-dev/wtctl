@@ -11,6 +11,7 @@ mod name;
 mod parts;
 mod problem;
 mod references;
+mod schema;
 mod settings;
 mod template;
 #[cfg(test)]
@@ -22,4 +23,5 @@ pub use disk::{base_branch, read, validate};
 pub use file::{NAME, find, paths_in};
 pub use parts::{Parts, Source};
 pub use problem::{Problem, ReadError};
+pub use schema::SCHEMA;
 pub use template::{Part, Reference, RelativeName, Template, TemplateError};

@@ -16,6 +16,8 @@ thiserror.workspace = true
 wtctl-model.workspace = true
 
 [dev-dependencies]
+jsonschema.workspace = true
+serde_json.workspace = true
 tempfile.workspace = true
 
 [lints]

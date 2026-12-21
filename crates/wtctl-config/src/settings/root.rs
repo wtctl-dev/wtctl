@@ -157,149 +157,350 @@ fn include<'de, A: MapAccess<'de>>(
 
 #[cfg(test)]
 mod tests {
-    use crate::testing::{assert_problem, assert_problems, config, worktree};
+    use crate::testing::RefusedBy::{Both, OnlyUs};
+    use crate::testing::{Case, config, worktree};
     use crate::{NAME, ReadError, base_branch, read, validate};
 
+    /// What there is beside a root config that includes `web`.
+    const OTHERS: [(&str, &str); 2] = [("web/wtctl.yml", "namespace: web"), ("docs/a", "")];
+
     #[test]
-    fn every_broken_rule_for_a_project_or_a_namespace_is_a_problem() {
-        let path = |path: &str| config(&format!("  app:\n    path: {path}\n"));
+    fn every_broken_rule_for_a_project_is_a_problem() {
         let project = |line: &str| format!("{line}\nnamespaces: {{app: {{path: .}}}}\n");
 
-        assert_problems(&[
-            (project("project: \"w"), Some(1), "", "not valid YAML"),
-            (project("- 1"), Some(2), "", "not valid YAML"),
-            ("[]".to_owned(), Some(1), "", "must hold settings"),
-            (project("[a]: 1"), Some(1), "", "must be a text"),
-            (project("# nothing"), None, "", "no `project`"),
-            (project("project:"), None, "", "no `project`"),
-            (project("project: My App"), Some(1), "project", "My App"),
-            (project("project: 12345678"), Some(1), "project", "not a"),
-            (project("project: [a]"), Some(1), "project", "single text"),
-            (
-                project("project: w8n3r6ty\nbase_branch: [a]"),
-                Some(2),
-                "base_branch",
-                "single text",
-            ),
-            (
-                project("project: w8n3r6ty\nbase_branch:"),
-                Some(2),
-                "base_branch",
-                "no value",
-            ),
-            ("project: w8n3r6ty".to_owned(), None, "", "no namespace"),
-            (config(""), Some(3), "namespaces", "no namespace"),
-            (config("  {}"), Some(3), "namespaces", "no namespace"),
-            (config("  - app"), Some(4), "namespaces", "must hold"),
-            (config("  app:"), Some(4), "namespaces.app", "no `path`"),
-            (
-                config("  Web: {path: .}"),
-                Some(4),
-                "namespaces.Web",
-                "lower-case",
-            ),
-            (
-                config("  1st: {path: .}"),
-                Some(4),
-                "namespaces.1st",
-                "a letter",
-            ),
-            (
-                config(&format!("  {}: {{path: .}}", "a".repeat(33))),
-                Some(4),
-                &format!("namespaces.{}", "a".repeat(33)),
-                "32",
-            ),
-            (
-                config("  shell: {path: apps/shell}"),
-                Some(4),
-                "namespaces.shell",
-                "`shell` is kept",
-            ),
-            (
-                config("  root: {path: apps/web}"),
-                Some(4),
-                "namespaces.root.path",
-                "folder is `.`",
-            ),
-            (path(""), Some(4), "namespaces.app", "no `path`"),
-            (path("''"), Some(5), "namespaces.app.path", "empty"),
-            (path("/srv"), Some(5), "namespaces.app.path", "absolute"),
-            (
-                path(r#""/a\nb""#),
-                Some(5),
-                "namespaces.app.path",
-                "absolute",
-            ),
-            (path("a/../.."), Some(5), "namespaces.app.path", "`..`"),
-            (
-                config("  a: {path: apps/web}\n  b:\n    path: ./apps/web/\n"),
-                Some(6),
-                "namespaces.b.path",
-                "folder of `a`",
-            ),
-            (
-                path(".\n    path: apps"),
-                Some(6),
-                "namespaces.app.path",
-                "first on line 5",
-            ),
-        ]);
+        for case in [
+            Case {
+                text: project("project: \"w"),
+                line: Some(1),
+                key: "",
+                words: "not valid YAML",
+                refused_by: OnlyUs,
+            },
+            Case {
+                text: project("- 1"),
+                line: Some(2),
+                key: "",
+                words: "not valid YAML",
+                refused_by: OnlyUs,
+            },
+            Case {
+                text: "[]".to_owned(),
+                line: Some(1),
+                key: "",
+                words: "must hold settings",
+                refused_by: Both,
+            },
+            Case {
+                text: project("[a]: 1"),
+                line: Some(1),
+                key: "",
+                words: "must be a text",
+                refused_by: OnlyUs,
+            },
+            Case {
+                text: project("# nothing"),
+                line: None,
+                key: "",
+                words: "no `project`",
+                refused_by: Both,
+            },
+            Case {
+                text: project("project:"),
+                line: None,
+                key: "",
+                words: "no `project`",
+                refused_by: Both,
+            },
+            Case {
+                text: project("project: My App"),
+                line: Some(1),
+                key: "project",
+                words: "My App",
+                refused_by: Both,
+            },
+            Case {
+                text: project("project: 12345678"),
+                line: Some(1),
+                key: "project",
+                words: "not a",
+                refused_by: Both,
+            },
+            Case {
+                text: project("project: [a]"),
+                line: Some(1),
+                key: "project",
+                words: "single text",
+                refused_by: Both,
+            },
+            Case {
+                text: project("project: w8n3r6ty\nbase_branch: [a]"),
+                line: Some(2),
+                key: "base_branch",
+                words: "single text",
+                refused_by: Both,
+            },
+            Case {
+                text: project("project: w8n3r6ty\nbase_branch:"),
+                line: Some(2),
+                key: "base_branch",
+                words: "no value",
+                refused_by: Both,
+            },
+        ] {
+            case.check();
+        }
     }
 
     #[test]
-    fn every_broken_rule_for_the_form_with_include_is_a_problem() {
+    fn every_broken_rule_for_the_name_of_a_namespace_is_a_problem() {
+        for case in [
+            Case {
+                text: "project: w8n3r6ty".to_owned(),
+                line: None,
+                key: "",
+                words: "no namespace",
+                refused_by: Both,
+            },
+            Case {
+                text: config(""),
+                line: Some(3),
+                key: "namespaces",
+                words: "no namespace",
+                refused_by: Both,
+            },
+            Case {
+                text: config("  {}"),
+                line: Some(3),
+                key: "namespaces",
+                words: "no namespace",
+                refused_by: Both,
+            },
+            Case {
+                text: config("  - app"),
+                line: Some(4),
+                key: "namespaces",
+                words: "must hold",
+                refused_by: Both,
+            },
+            Case {
+                text: config("  app:"),
+                line: Some(4),
+                key: "namespaces.app",
+                words: "no `path`",
+                refused_by: Both,
+            },
+            Case {
+                text: config("  Web: {path: .}"),
+                line: Some(4),
+                key: "namespaces.Web",
+                words: "lower-case",
+                refused_by: Both,
+            },
+            Case {
+                text: config("  1st: {path: .}"),
+                line: Some(4),
+                key: "namespaces.1st",
+                words: "a letter",
+                refused_by: Both,
+            },
+            Case {
+                text: config(&format!("  {}: {{path: .}}", "a".repeat(33))),
+                line: Some(4),
+                key: &format!("namespaces.{}", "a".repeat(33)),
+                words: "32",
+                refused_by: Both,
+            },
+            Case {
+                text: config("  shell: {path: apps/shell}"),
+                line: Some(4),
+                key: "namespaces.shell",
+                words: "`shell` is kept",
+                refused_by: Both,
+            },
+            Case {
+                text: config("  root: {path: apps/web}"),
+                line: Some(4),
+                key: "namespaces.root.path",
+                words: "folder is `.`",
+                refused_by: Both,
+            },
+        ] {
+            case.check();
+        }
+    }
+
+    #[test]
+    fn every_broken_rule_for_the_folder_of_a_namespace_is_a_problem() {
+        let path = |path: &str| config(&format!("  app:\n    path: {path}\n"));
+
+        for case in [
+            Case {
+                text: path(""),
+                line: Some(4),
+                key: "namespaces.app",
+                words: "no `path`",
+                refused_by: Both,
+            },
+            Case {
+                text: path("''"),
+                line: Some(5),
+                key: "namespaces.app.path",
+                words: "empty",
+                refused_by: Both,
+            },
+            Case {
+                text: path("/srv"),
+                line: Some(5),
+                key: "namespaces.app.path",
+                words: "absolute",
+                refused_by: Both,
+            },
+            Case {
+                text: path(r#""/a\nb""#),
+                line: Some(5),
+                key: "namespaces.app.path",
+                words: "absolute",
+                refused_by: Both,
+            },
+            Case {
+                text: path("a/../.."),
+                line: Some(5),
+                key: "namespaces.app.path",
+                words: "`..`",
+                refused_by: Both,
+            },
+            Case {
+                text: config("  a: {path: apps/web}\n  b:\n    path: ./apps/web/\n"),
+                line: Some(6),
+                key: "namespaces.b.path",
+                words: "folder of `a`",
+                refused_by: OnlyUs,
+            },
+            Case {
+                text: path(".\n    path: apps"),
+                line: Some(6),
+                key: "namespaces.app.path",
+                words: "first on line 5",
+                refused_by: OnlyUs,
+            },
+        ] {
+            case.check();
+        }
+    }
+
+    #[test]
+    fn every_setting_that_is_not_of_its_form_is_a_problem() {
         let root = |rest: &str| format!("project: w8n3r6ty\n{rest}");
-        let cases = [
-            (
-                "namespace: app\nnamespaces: {a: {path: .}}",
-                2,
-                "namespace",
-                "`include`",
-            ),
-            (
-                "variables: {}\nnamespaces: {a: {path: .}}",
-                2,
-                "variables",
-                "`include`",
-            ),
-            (
-                "include: [web]\nnamespaces: {a: {path: .}}",
-                3,
-                "namespaces",
-                "`include`",
-            ),
-            (
-                "include: [web]\nvariables: {A: a}",
-                3,
-                "variables",
-                "`namespace`",
-            ),
-            (
-                "include: [web]\nnamespace: App",
-                3,
-                "namespace",
-                "lower-case",
-            ),
-            ("include: [web]\nnamespace:", 3, "namespace", "no value"),
-            ("include:", 2, "include", "no folder"),
-            ("include: web", 2, "include", "a list"),
-            ("include:\n- web\n- ..", 4, "include", "`..`"),
-            ("include:\n- web\n- ./", 4, "include", "the root"),
-            ("include:\n- web\n-", 4, "include", "empty"),
-            ("include:\n- web\n- web/", 4, "include", "first on line 3"),
-            ("include:\n- web\n- api", 4, "include", "no folder `api`"),
-            (
-                "include:\n- web\n- docs",
-                4,
-                "include",
-                "no config in `docs`",
-            ),
-        ];
-        for (text, line, key, words) in cases {
-            let web = ("web/wtctl.yml", "namespace: web");
-            let files = [(NAME, &*root(text)), web, ("docs/a", "")];
-            assert_problem(&files, Some(line), key, words);
+        for case in [
+            Case {
+                text: root("namespace: app\nnamespaces: {a: {path: .}}"),
+                line: Some(2),
+                key: "namespace",
+                words: "`include`",
+                refused_by: Both,
+            },
+            Case {
+                text: root("variables: {}\nnamespaces: {a: {path: .}}"),
+                line: Some(2),
+                key: "variables",
+                words: "`include`",
+                refused_by: Both,
+            },
+            Case {
+                text: root("include: [web]\nnamespaces: {a: {path: .}}"),
+                line: Some(3),
+                key: "namespaces",
+                words: "`include`",
+                refused_by: Both,
+            },
+            Case {
+                text: root("include: [web]\nvariables: {A: a}"),
+                line: Some(3),
+                key: "variables",
+                words: "`namespace`",
+                refused_by: Both,
+            },
+            Case {
+                text: root("include: [web]\nnamespace: App"),
+                line: Some(3),
+                key: "namespace",
+                words: "lower-case",
+                refused_by: Both,
+            },
+            Case {
+                text: root("include: [web]\nnamespace:"),
+                line: Some(3),
+                key: "namespace",
+                words: "no value",
+                refused_by: Both,
+            },
+        ] {
+            case.check_in(NAME, &OTHERS);
+        }
+    }
+
+    #[test]
+    fn every_broken_rule_for_the_list_of_folders_is_a_problem() {
+        let root = |rest: &str| format!("project: w8n3r6ty\n{rest}");
+        for case in [
+            Case {
+                text: root("include:"),
+                line: Some(2),
+                key: "include",
+                words: "no folder",
+                refused_by: Both,
+            },
+            Case {
+                text: root("include: web"),
+                line: Some(2),
+                key: "include",
+                words: "a list",
+                refused_by: Both,
+            },
+            Case {
+                text: root("include:\n- web\n- .."),
+                line: Some(4),
+                key: "include",
+                words: "`..`",
+                refused_by: Both,
+            },
+            Case {
+                text: root("include:\n- web\n- ./"),
+                line: Some(4),
+                key: "include",
+                words: "the root",
+                refused_by: Both,
+            },
+            Case {
+                text: root("include:\n- web\n-"),
+                line: Some(4),
+                key: "include",
+                words: "empty",
+                refused_by: Both,
+            },
+            Case {
+                text: root("include:\n- web\n- web/"),
+                line: Some(4),
+                key: "include",
+                words: "first on line 3",
+                refused_by: OnlyUs,
+            },
+            Case {
+                text: root("include:\n- web\n- api"),
+                line: Some(4),
+                key: "include",
+                words: "no folder `api`",
+                refused_by: OnlyUs,
+            },
+            Case {
+                text: root("include:\n- web\n- docs"),
+                line: Some(4),
+                key: "include",
+                words: "no config in `docs`",
+                refused_by: OnlyUs,
+            },
+        ] {
+            case.check_in(NAME, &OTHERS);
         }
     }
 
@@ -320,7 +521,14 @@ mod tests {
             "namespace: api\nvariables: {U: '${app.HOST}'}",
         );
         let root = "project: w8n3r6ty\ninclude: [api]\nvariables: {HOST: x}";
-        assert_problem(&[(NAME, root), api], Some(3), "variables", "`namespace`");
+        let case = Case {
+            text: root.to_owned(),
+            line: Some(3),
+            key: "variables",
+            words: "`namespace`",
+            refused_by: Both,
+        };
+        case.check_in(NAME, &[api]);
 
         let root = "\
 project: w8n3r6ty
@@ -329,8 +537,14 @@ namespaces:
   api: {path: api, variables: {PORT: 1}}
   web: {path: web, variables: {U: '${api.PORT}'}}
 ";
-        let files = [(NAME, root), ("api/wtctl.yaml", "namespace: api")];
-        assert_problem(&files, Some(3), "namespaces", "`include`");
+        let case = Case {
+            text: root.to_owned(),
+            line: Some(3),
+            key: "namespaces",
+            words: "`include`",
+            refused_by: Both,
+        };
+        case.check_in(NAME, &[("api/wtctl.yaml", "namespace: api")]);
 
         // Looking for the base branch reads only the root config.
         let root = "\

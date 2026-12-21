@@ -56,6 +56,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
+    use crate::testing::is_accepted_by_schema;
     use crate::{Config, NAME, Namespace, ReadError, read, validate};
 
     #[test]
@@ -102,5 +103,7 @@ mod tests {
             included: None,
         };
         assert_eq!(validate(root.path(), None, |_| false).unwrap(), expected);
+        let text = fs::read_to_string(&file).unwrap();
+        assert_eq!(is_accepted_by_schema(&text), Some(true));
     }
 }

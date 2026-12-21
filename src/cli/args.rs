@@ -135,6 +135,13 @@ pub(super) enum Command {
     /// read data that was made with an old one.
     Rotate(Rotate),
 
+    /// Print the JSON Schema of the project config, which describes every setting
+    ///
+    /// It works in any folder, and belongs to this version of wtctl. `wtctl
+    /// validate` also checks what a schema cannot, such as whether a folder
+    /// exists.
+    Schema,
+
     /// Check the project config, and print every problem in it
     Validate,
 

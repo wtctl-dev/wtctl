@@ -5,7 +5,7 @@ const ROOT: &str = "root";
 
 /// What a reference can say in the place of a namespace, now or in a later
 /// wtctl. Nobody would write `env` for anything else.
-const KEPT: [&str; 10] = [
+pub(crate) const KEPT: [&str; 10] = [
     "environment",
     "env",
     "shell",

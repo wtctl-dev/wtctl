@@ -145,7 +145,8 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-    use crate::testing::{assert_problem, assert_problems, config, read_text, worktree};
+    use crate::testing::RefusedBy::{Both, OnlyUs};
+    use crate::testing::{Case, config, read_text, worktree};
     use crate::{NAME, ReadError, Template, Value, read, validate};
 
     const fn port(range: PortRange) -> Value {
@@ -164,12 +165,14 @@ namespaces:
   web: {path: web, variables: {<<: *ports, C: *port, D: 1.10, D: {generate: port}}}
 ";
         // That `D` is there twice is the only problem.
-        assert_problem(
-            &[(NAME, text)],
-            Some(8),
-            "namespaces.web.variables.D",
-            "twice",
-        );
+        let case = Case {
+            text: text.to_owned(),
+            line: Some(8),
+            key: "namespaces.web.variables.D",
+            words: "twice",
+            refused_by: OnlyUs,
+        };
+        case.check();
 
         let text = text.replace(", D: {generate: port}", "");
         let namespaces = read_text(&text).namespaces;
@@ -205,80 +208,94 @@ namespaces: *apps
             ))
         };
 
-        assert_problems(&[
-            (
-                variable("A: {range: web}"),
-                Some(7),
-                "namespaces.app.variables.A",
-                "no `generate`",
-            ),
-            (
-                variable("A:\n        generate: prot"),
-                Some(8),
-                "namespaces.app.variables.A.generate",
-                "`prot`",
-            ),
-            (
-                variable("A: {generate: }"),
-                Some(7),
-                "namespaces.app.variables.A.generate",
-                "no value",
-            ),
-            (
-                variable("A: {generate: port, secret: true}"),
-                Some(7),
-                "namespaces.app.variables.A.secret",
-                "no such option",
-            ),
-            (
-                variable("A: {generate: port, range: }"),
-                Some(7),
-                "namespaces.app.variables.A.range",
-                "no value",
-            ),
-            (
-                variable("A: {generate: text, length: 0}"),
-                Some(7),
-                "namespaces.app.variables.A.length",
-                "from 1 to 1024",
-            ),
-            (
-                variable("A: {generate: text, length: 1025}"),
-                Some(7),
-                "namespaces.app.variables.A.length",
-                "from 1 to 1024",
-            ),
-            (
-                variable("A: {generate: text, length: long}"),
-                Some(7),
-                "namespaces.app.variables.A.length",
-                "from 1 to 1024",
-            ),
-            (
-                variable("A: {generate: text, length: +8}"),
-                Some(7),
-                "namespaces.app.variables.A.length",
-                "from 1 to 1024",
-            ),
-            (
-                variable("A: {generate: text, length: }"),
-                Some(7),
-                "namespaces.app.variables.A.length",
-                "from 1 to 1024",
-            ),
-            (
-                variable("A: {range: wbe, generate: text}"),
-                Some(7),
-                "namespaces.app.variables.A.range",
-                "`text` has no such option",
-            ),
-            (
-                variable("A: {generate: port, length: 8}"),
-                Some(7),
-                "namespaces.app.variables.A.length",
-                "`port` has no such option",
-            ),
-        ]);
+        for case in [
+            Case {
+                text: variable("A: {range: web}"),
+                line: Some(7),
+                key: "namespaces.app.variables.A",
+                words: "no `generate`",
+                refused_by: Both,
+            },
+            Case {
+                text: variable("A:\n        generate: prot"),
+                line: Some(8),
+                key: "namespaces.app.variables.A.generate",
+                words: "`prot`",
+                refused_by: Both,
+            },
+            Case {
+                text: variable("A: {generate: }"),
+                line: Some(7),
+                key: "namespaces.app.variables.A.generate",
+                words: "no value",
+                refused_by: Both,
+            },
+            Case {
+                text: variable("A: {generate: port, secret: true}"),
+                line: Some(7),
+                key: "namespaces.app.variables.A.secret",
+                words: "no such option",
+                refused_by: Both,
+            },
+            Case {
+                text: variable("A: {generate: port, range: }"),
+                line: Some(7),
+                key: "namespaces.app.variables.A.range",
+                words: "no value",
+                refused_by: Both,
+            },
+            Case {
+                text: variable("A: {generate: text, length: 0}"),
+                line: Some(7),
+                key: "namespaces.app.variables.A.length",
+                words: "from 1 to 1024",
+                refused_by: Both,
+            },
+            Case {
+                text: variable("A: {generate: text, length: 1025}"),
+                line: Some(7),
+                key: "namespaces.app.variables.A.length",
+                words: "from 1 to 1024",
+                refused_by: Both,
+            },
+            Case {
+                text: variable("A: {generate: text, length: long}"),
+                line: Some(7),
+                key: "namespaces.app.variables.A.length",
+                words: "from 1 to 1024",
+                refused_by: Both,
+            },
+            Case {
+                text: variable("A: {generate: text, length: +8}"),
+                line: Some(7),
+                key: "namespaces.app.variables.A.length",
+                words: "from 1 to 1024",
+                refused_by: OnlyUs,
+            },
+            Case {
+                text: variable("A: {generate: text, length: }"),
+                line: Some(7),
+                key: "namespaces.app.variables.A.length",
+                words: "from 1 to 1024",
+                refused_by: Both,
+            },
+            Case {
+                text: variable("A: {range: wbe, generate: text}"),
+                line: Some(7),
+                key: "namespaces.app.variables.A.range",
+                words: "`text` has no such option",
+                refused_by: Both,
+            },
+            Case {
+                text: variable("A: {generate: port, length: 8}"),
+                line: Some(7),
+                key: "namespaces.app.variables.A.length",
+                words: "`port` has no such option",
+                refused_by: Both,
+            },
+        ] {
+            case.check();
+        }
     }
 
     #[test]

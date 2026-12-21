@@ -1327,6 +1327,7 @@ name = "wtctl-model"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_json",
  "thiserror",
 ]
 
@@ -1350,6 +1351,7 @@ dependencies = [
  "getrandom",
  "rusqlite",
  "rusqlite_migration",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror",

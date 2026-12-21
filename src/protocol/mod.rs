@@ -15,8 +15,9 @@ use std::ops::Not;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite};
 use wtctl_model::{
-    EnvironmentRecord, GeneratedValue, ListedValue, ListedVaultValue, Rotation, Scope,
-    StoredVaultValue, VaultName, VaultScope, VaultValue, WantedValue,
+    EnvironmentRecord, GeneratedValue, ListedResource, ListedValue, ListedVaultValue, ResourceName,
+    ResourceRecord, ResourceSecret, Rotation, Scope, StoredResource, StoredVaultValue, VaultName,
+    VaultScope, VaultValue, WantedResourceValue, WantedValue,
 };
 
 pub(crate) use line::Error;
@@ -54,9 +55,12 @@ pub(crate) enum Request {
         project: Option<String>,
     },
     /// The answer holds what the server kept of the environment, if there was
-    /// one. It succeeds too when there was none.
+    /// one. It succeeds too when there was none. `resources` are those that the
+    /// caller has removed or left behind. It fails when the environment has another.
     RemoveEnvironment {
         environment: String,
+        #[serde(default)]
+        resources: Vec<ResourceName>,
     },
     /// Makes the values that are missing or that another generator has made.
     /// The answer holds all that are wanted, and the ID if the server knows the
@@ -102,6 +106,36 @@ pub(crate) enum Request {
     ListVaultValues {
         scope: VaultScope,
     },
+    /// Records a resource as unfinished, makes the values that it needs, and stores its
+    /// secrets. The answer holds all of it. Sent again, it finds the values that were
+    /// made before.
+    RecordResource {
+        environment: String,
+        record: ResourceRecord,
+        wanted: Vec<WantedResourceValue>,
+        secrets: Vec<ResourceSecret>,
+    },
+    /// Calls a resource ready. The answer says whether there is a record of it.
+    FinishResource {
+        environment: String,
+        resource: ResourceName,
+    },
+    /// Deletes the record of a resource with its values and its secrets. It succeeds too
+    /// when there is none.
+    ForgetResource {
+        environment: String,
+        resource: ResourceName,
+    },
+    /// The answer lists every resource that the environment has, without its values
+    /// and its secrets.
+    ListResources {
+        environment: String,
+    },
+    /// The answer holds every resource that the environment has, with its values and its
+    /// secrets.
+    ReadResources {
+        environment: String,
+    },
 }
 
 /// Who asks about an environment. The server records when each environment was
@@ -130,7 +164,7 @@ struct RequestHead {
 
 /// A request as the server sees it.
 pub(crate) enum Incoming {
-    Request(Request),
+    Request(Box<Request>),
     /// It comes from this other version, and must be refused.
     OtherVersion(String),
 }
@@ -190,6 +224,15 @@ pub(crate) struct Found {
     /// `Request::RemoveVaultValue` found a value to remove.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub(crate) vault_value_removed: bool,
+    /// The answers to `Request::RecordResource` and `Request::ReadResources` hold them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) resources: Vec<StoredResource>,
+    /// Only the answer to `Request::ListResources` holds them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) listed_resources: Vec<ListedResource>,
+    /// `Request::FinishResource` found the record of the resource.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub(crate) resource_finished: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -208,8 +251,11 @@ pub(crate) enum ErrorKind {
     DatabaseFailed,
     NoFreePort,
     /// The server does not know the environment whose value was to be stored, removed
-    /// or read.
+    /// or read, or whose resource was to be recorded.
     NoEnvironment,
+    /// The environment that was to be removed has a resource that the request does not
+    /// name.
+    HasResources,
 }
 
 pub(crate) async fn write_request(
@@ -231,7 +277,7 @@ pub(crate) async fn read_request(stream: &mut (impl AsyncRead + Unpin)) -> Resul
     // "wrong version".
     let head: RequestHead = serde_json::from_slice(&line)?;
     if head.request == "stop" {
-        Ok(Incoming::Request(Request::Stop))
+        Ok(Incoming::Request(Box::new(Request::Stop)))
     } else if head.version == VERSION {
         Ok(Incoming::Request(serde_json::from_slice(&line)?))
     } else {

@@ -99,6 +99,13 @@ pub(super) async fn send(socket: &Path, request: Request) -> Result<Answered, Er
         Answer::Error {
             kind: ErrorKind::NoEnvironment,
         } => Err(Error::EnvironmentGone),
+        // No command creates a resource.
+        Answer::Error {
+            kind: ErrorKind::HasResources,
+        } => Err(unreachable(
+            socket,
+            "it says that the environment has resources",
+        )),
     }
 }
 
@@ -123,7 +130,10 @@ pub(super) async fn list_environments(
 /// server kept of it.
 pub(super) async fn remove_environment(environment: String) -> Result<Removal, Error> {
     let socket = Directories::from_env()?.socket();
-    let request = Request::RemoveEnvironment { environment };
+    let request = Request::RemoveEnvironment {
+        environment,
+        resources: Vec::new(),
+    };
     let mut answered = send(&socket, request).await?;
     Ok(match answered.found.records.pop() {
         Some(record) => Removal::Removed(record),

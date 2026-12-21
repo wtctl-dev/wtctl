@@ -1,9 +1,10 @@
 use std::sync::Arc;
 
 use rusqlite::{OptionalExtension, Row, Transaction};
-use wtctl_model::{EnvironmentRecord, Id};
+use wtctl_model::{EnvironmentRecord, Id, ResourceName};
 
 use crate::generated_value::Values;
+use crate::resource::Resources;
 use crate::{ChangeError, Registry, vault_value};
 
 /// The environments of every project.
@@ -84,12 +85,17 @@ impl Registry {
 
     /// Removes the environment and all that it has, and returns what it kept of
     /// it. There is nothing to return when there was no such environment.
+    ///
+    /// `settled` names the resources that the caller has removed or left behind. It
+    /// fails when the environment has another one, which nobody could find again.
     pub async fn remove_environment(
         &self,
         id: String,
+        settled: Vec<ResourceName>,
     ) -> Result<Option<EnvironmentRecord>, ChangeError> {
         let vault = Arc::clone(&self.vault);
         self.change(move |transaction| {
+            Resources::new(transaction, &vault, &id).forget_all(&settled)?;
             Values::new(transaction, &vault, &id).destroy_all()?;
             vault_value::destroy_all_of(transaction, &id)?;
             let removed = transaction
@@ -198,7 +204,10 @@ mod tests {
         let removed = registry.create_environment("app", "2", "/w").await.unwrap();
 
         for was_there in [true, false] {
-            let answer = registry.remove_environment(removed.clone()).await.unwrap();
+            let answer = registry
+                .remove_environment(removed.clone(), Vec::new())
+                .await
+                .unwrap();
             assert_eq!(
                 answer.map(|record| record.id),
                 was_there.then(|| removed.clone())

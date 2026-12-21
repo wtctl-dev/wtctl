@@ -62,16 +62,17 @@ impl Registry {
             .await
     }
 
-    /// The environments of `project`, sorted by ID.
+    /// The environments of `project`, or of every project without one, sorted by
+    /// project and then by ID. It does not count as a use.
     pub async fn environments(
         &self,
-        project: String,
+        project: Option<String>,
     ) -> Result<Vec<EnvironmentRecord>, ChangeError> {
         self.change(move |transaction| {
             transaction
                 .prepare(
-                    "SELECT id, last_known_path, last_used FROM environment
-                     WHERE project = ?1 ORDER BY id",
+                    "SELECT id, project, last_known_path, last_used FROM environment
+                     WHERE ?1 IS NULL OR project = ?1 ORDER BY project, id",
                 )?
                 .query_map([project], record)?
                 .collect()
@@ -90,7 +91,7 @@ impl Registry {
             let removed = transaction
                 .query_row(
                     "DELETE FROM environment WHERE id = ?1
-                     RETURNING id, last_known_path, last_used",
+                     RETURNING id, project, last_known_path, last_used",
                     [id],
                     record,
                 )
@@ -101,12 +102,13 @@ impl Registry {
     }
 }
 
-/// Reads `id`, `last_known_path` and `last_used`, in that order.
+/// Reads `id`, `project`, `last_known_path` and `last_used`, in that order.
 fn record(row: &Row<'_>) -> rusqlite::Result<EnvironmentRecord> {
     Ok(EnvironmentRecord {
         id: row.get(0)?,
-        last_known_path: row.get(1)?,
-        last_used: row.get(2)?,
+        project: row.get(1)?,
+        last_known_path: row.get(2)?,
+        last_used: row.get(3)?,
     })
 }
 
@@ -153,7 +155,7 @@ mod tests {
     }
 
     async fn listed(registry: &Registry) -> Vec<EnvironmentRecord> {
-        registry.environments("app".to_owned()).await.unwrap()
+        registry.environments(Some("app".to_owned())).await.unwrap()
     }
 
     /// Sets when the environments were last used to this many seconds ago.
@@ -202,16 +204,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_project_has_only_its_own_environments() {
+    async fn a_project_has_only_its_own_environments_and_all_have_every_one() {
         let (_dir, registry) = registry().await;
-        let own = registry.create_environment("app", "1", "/w").await.unwrap();
-        registry
-            .create_environment("other", "2", "/w")
-            .await
-            .unwrap();
+        let other = registry.create_environment("zed", "1", "/w").await.unwrap();
+        let own = registry.create_environment("app", "2", "/w").await.unwrap();
 
         let ids: Vec<_> = listed(&registry).await.into_iter().map(|e| e.id).collect();
-        assert_eq!(ids, [own]);
+        assert_eq!(ids, std::slice::from_ref(&own));
+
+        let every = registry.environments(None).await.unwrap().into_iter();
+        let every: Vec<_> = every.map(|e| (e.project, e.id)).collect();
+        assert_eq!(every, [("app".to_owned(), own), ("zed".to_owned(), other)]);
     }
 
     #[tokio::test]
@@ -236,7 +239,7 @@ mod tests {
 
         let old = used_ago(&registry, 61).await;
         assert!(registry.has_environment(id.clone()).await.unwrap());
-        registry.environments("app".to_owned()).await.unwrap();
+        registry.environments(None).await.unwrap();
         assert_eq!(last_used().await, old);
     }
 

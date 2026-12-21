@@ -115,8 +115,11 @@ pub(super) async fn find_environment(environment: String, asker: Asker) -> Resul
     Ok(!send(&socket, request).await?.environments.is_empty())
 }
 
-/// What the server keeps of every environment of `project`.
-pub(super) async fn list_environments(project: String) -> Result<Vec<EnvironmentRecord>, Error> {
+/// What the server keeps of every environment of `project`, or of every project
+/// without one.
+pub(super) async fn list_environments(
+    project: Option<String>,
+) -> Result<Vec<EnvironmentRecord>, Error> {
     let socket = Directories::from_env()?.socket();
     let request = Request::ListEnvironments { project };
     Ok(send(&socket, request).await?.records)

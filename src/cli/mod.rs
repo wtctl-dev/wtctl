@@ -11,6 +11,7 @@ mod client;
 mod config;
 mod detach;
 mod env;
+mod environments;
 mod error;
 mod exec;
 mod folder;
@@ -22,6 +23,7 @@ mod server;
 mod service;
 mod state;
 mod status;
+mod table;
 mod time;
 mod validate;
 mod version;
@@ -92,6 +94,7 @@ pub(crate) async fn run(args: &[OsString]) -> Outcome {
             ServerCommand::Status => report(server::status().await, format),
             ServerCommand::Stop => report(server::stop().await, format),
             ServerCommand::Restart => report(server::restart().await, format),
+            ServerCommand::Environments => report(environments::all().await, format),
             ServerCommand::AutoStart { switch: None } => {
                 output::success(&AutoStart::current(), format)
             }

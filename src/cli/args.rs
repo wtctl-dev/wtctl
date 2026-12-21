@@ -174,6 +174,10 @@ pub(super) enum ServerCommand {
     /// Stop the server, whatever its version, and start a new one
     Restart,
 
+    /// Print every environment the server knows, of every project, with where
+    /// each was last attached
+    Environments,
+
     /// Print whether the server starts at login, or turn that on or off
     AutoStart {
         /// Leave it out to change nothing

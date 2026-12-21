@@ -1,6 +1,6 @@
 //! The environment of a worktree: attaching, recognising it after the folder was
-//! moved or copied, reporting on it, detaching, and cleaning up after a worktree
-//! that was deleted.
+//! moved or copied, reporting on it, detaching, cleaning up after a worktree
+//! that was deleted, and listing the environments of every project.
 
 #![expect(
     clippy::needless_raw_string_hashes,
@@ -24,6 +24,18 @@ impl Sandbox {
     fn project(&self, name: &str) -> PathBuf {
         let repository = self.repository(name, "main");
         self.wtctl_in(&repository, &["init"]).code(0);
+        self.commit(&repository);
+        repository
+    }
+
+    /// Creates a repository with a committed config of the project `id`.
+    fn project_with_id(&self, name: &str, id: &str) -> PathBuf {
+        let repository = self.repository(name, "main");
+        fs::write(
+            repository.join("wtctl.yaml"),
+            format!("project: {id}\nnamespaces: {{root: {{path: .}}}}\n"),
+        )
+        .unwrap();
         self.commit(&repository);
         repository
     }
@@ -977,4 +989,83 @@ fn cleanup_needs_an_id_and_a_server() {
         sandbox.error(&project, &["cleanup", "k3j9x2ab"]),
         "server_not_running"
     );
+}
+
+#[test]
+fn the_server_lists_the_environments_of_every_project_anywhere() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let app = sandbox.project_with_id("app", "w8n3r6ty");
+    let login = sandbox.linked_worktree(&app, "login");
+    let web = sandbox.project_with_id("web", "k3j9x2ab");
+    let ids = [&login, &app, &web].map(|worktree| sandbox.attach(worktree, &[]));
+    let elsewhere = sandbox.path.join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+
+    sandbox
+        .wtctl_in(&elsewhere, &["server", "environments"])
+        .code(0)
+        .stdout_eq(str![[r#"
+  PROJECT   ENVIRONMENT  LAST USED               LAST KNOWN PATH
+  k3j9x2ab  [..]     less than a minute ago  [DIR]/web
+  w8n3r6ty  [..]     less than a minute ago  [DIR]/app
+  w8n3r6ty  [..]     less than a minute ago  [DIR]/login
+
+remove one with: wtctl cleanup <id>
+
+"#]])
+        .stderr_eq(str![""]);
+
+    // 2026-12-18T10:04:00Z. Looking does not count as a use.
+    let database = Connection::open(sandbox.database()).unwrap();
+    database
+        .execute("UPDATE environment SET last_used = 1797588240", [])
+        .unwrap();
+    sandbox
+        .wtctl_in(&elsewhere, &["server", "environments", "--json"])
+        .code(0)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"data":{"environments":[{"project":"k3j9x2ab","environment":"[..]","last_known_path":"[DIR]/web","last_used":"2026-12-18T10:04:00Z"},{"project":"w8n3r6ty","environment":"[..]","last_known_path":"[DIR]/app","last_used":"2026-12-18T10:04:00Z"},{"project":"w8n3r6ty","environment":"[..]","last_known_path":"[DIR]/login","last_used":"2026-12-18T10:04:00Z"}]}}
+
+"#]]);
+    let listed = sandbox.json(&elsewhere, &["server", "environments"]);
+    let listed = listed["data"]["environments"].as_array().unwrap().iter();
+    let listed: Vec<_> = listed.map(|e| e["environment"].clone()).collect();
+    assert_eq!(listed, [&ids[2], &ids[1], &ids[0]].map(|id| json!(id)));
+}
+
+#[test]
+fn the_server_lists_the_environment_of_a_deleted_clone() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    sandbox.project("app");
+    sandbox.git(&sandbox.path, &["clone", "--quiet", "app", "clone"]);
+    let clone = sandbox.path.join("clone");
+    let id = sandbox.attach(&clone, &[]);
+    fs::remove_dir_all(&clone).unwrap();
+
+    let listed = sandbox.json(&sandbox.path, &["server", "environments"]);
+    let listed = &listed["data"]["environments"];
+    assert_eq!(listed[0]["environment"], json!(id), "{listed}");
+    assert_eq!(listed[0]["last_known_path"], json!(clone));
+}
+
+#[test]
+fn the_server_lists_no_environments_and_needs_to_run() {
+    let sandbox = Sandbox::new();
+    assert_eq!(
+        sandbox.error(&sandbox.path, &["server", "environments"]),
+        "server_not_running"
+    );
+
+    let _server = sandbox.serve(&[]);
+    sandbox
+        .wtctl_in(&sandbox.path, &["server", "environments"])
+        .code(0)
+        .stdout_eq(str![[r#"
+the server knows no environment
+
+"#]]);
+    let listed = sandbox.json(&sandbox.path, &["server", "environments"]);
+    assert_eq!(listed["data"], json!({"environments": []}));
 }

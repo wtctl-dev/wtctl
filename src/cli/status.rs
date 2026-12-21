@@ -10,6 +10,7 @@ use wtctl_model::{EnvironmentRecord, GeneratedValue, Generator, VariableName};
 use super::error::Error;
 use super::folder::Claim;
 use super::state::State;
+use super::table::table;
 use super::time::Time;
 use super::{client, config, folder, git};
 use crate::orchestrator;
@@ -134,7 +135,7 @@ pub(super) async fn all() -> Result<Project, Error> {
         .await?
         .config
         .project;
-    let records = client::list_environments(project.to_string()).await?;
+    let records = client::list_environments(Some(project.to_string())).await?;
     let known: Vec<_> = records.iter().map(|record| record.id.clone()).collect();
 
     let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
@@ -306,26 +307,4 @@ impl fmt::Display for Project {
         }
         f.write_str(&table(&rows))
     }
-}
-
-/// Lines up the columns of `rows`. The first column is a mark of one character,
-/// and the last one is not padded.
-fn table<const N: usize>(rows: &[[String; N]]) -> String {
-    let width = |column: usize| rows.iter().map(|row| row[column].chars().count()).max();
-    let lines: Vec<_> = rows
-        .iter()
-        .map(|row| {
-            let cells = row.iter().enumerate().skip(1).map(|(column, cell)| {
-                let width = if column + 1 == N {
-                    0
-                } else {
-                    width(column).unwrap_or(0)
-                };
-                format!("{cell:<width$}")
-            });
-            let line = format!("{:<1} {}", row[0], cells.collect::<Vec<_>>().join("  "));
-            line.trim_end().to_owned()
-        })
-        .collect();
-    lines.join("\n")
 }

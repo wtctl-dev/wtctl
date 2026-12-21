@@ -39,9 +39,9 @@ pub(crate) enum Request {
         asker: Asker,
     },
     /// The answer holds what the server keeps of every environment of the
-    /// project.
+    /// project, or of every project without one. It does not count as a use.
     ListEnvironments {
-        project: String,
+        project: Option<String>,
     },
     /// The answer holds what the server kept of the environment, if there was
     /// one. It succeeds too when there was none.

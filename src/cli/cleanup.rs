@@ -12,7 +12,21 @@ use super::git;
 
 pub(super) struct Cleanup {
     /// In the order they were given.
-    removed: Vec<EnvironmentRecord>,
+    removed: Vec<Removed>,
+}
+
+struct Removed {
+    id: String,
+    last_known_path: Option<String>,
+}
+
+impl From<EnvironmentRecord> for Removed {
+    fn from(record: EnvironmentRecord) -> Self {
+        Self {
+            id: record.id,
+            last_known_path: record.last_known_path,
+        }
+    }
 }
 
 /// Removes the environments, as `detach` would. It changes no file in any
@@ -38,12 +52,11 @@ pub(super) async fn cleanup(mut environments: Vec<String>) -> Result<Cleanup, Er
             }
         };
         match removal {
-            Removal::Removed(record) => removed.push(record),
+            Removal::Removed(record) => removed.push(record.into()),
             // Nothing more is known of it than the ID.
-            Removal::NotFoundOnRepeat => removed.push(EnvironmentRecord {
+            Removal::NotFoundOnRepeat => removed.push(Removed {
                 id: environment,
                 last_known_path: None,
-                last_used: None,
             }),
             Removal::NotFound => not_found.push(environment),
         }
@@ -58,8 +71,8 @@ pub(super) async fn cleanup(mut environments: Vec<String>) -> Result<Cleanup, Er
     }
 }
 
-fn ids(records: Vec<EnvironmentRecord>) -> Vec<String> {
-    records.into_iter().map(|record| record.id).collect()
+fn ids(removed: Vec<Removed>) -> Vec<String> {
+    removed.into_iter().map(|removed| removed.id).collect()
 }
 
 /// Fails when a worktree of the repository the command runs in has one of the
@@ -101,10 +114,9 @@ impl fmt::Display for Cleanup {
             .removed
             .iter()
             .map(
-                |EnvironmentRecord {
+                |Removed {
                      id,
                      last_known_path,
-                     ..
                  }| match last_known_path {
                     Some(path) => format!("removed environment {id}, last known path {path}"),
                     None => format!("removed environment {id}"),

@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EnvironmentRecord {
     pub id: String,
+    pub project: String,
     /// The root of the worktree when it was last attached. It is only for people
     /// to see: the worktree may have been moved or deleted since.
     pub last_known_path: Option<String>,

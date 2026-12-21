@@ -236,7 +236,7 @@ mod tests {
         assert!(start.elapsed() < Duration::from_millis(3500));
 
         other.execute_batch("ROLLBACK").unwrap();
-        let recorded = registry.environments("app".to_owned()).await.unwrap();
+        let recorded = registry.environments(Some("app".to_owned())).await.unwrap();
         assert!(recorded.is_empty(), "{recorded:?}");
     }
 

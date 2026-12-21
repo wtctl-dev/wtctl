@@ -20,7 +20,18 @@ This change belongs to phase 1.
 - `wtctl vault list` says which values come from the environment.
 - Such a value belongs to the environment, and is removed with it, by `detach` and
   by `cleanup`.
+- Such a value is for the project of the config that the worktree uses. When the
+  worktree goes over to the config of another project, that one does not get it.
 - The config does not change: `${vault.STRIPE_KEY}` gives whichever value applies.
+
+The review of the implementation found three faults in the vault as it was before.
+They are put right here:
+
+- An encrypted value that is copied to another row of the database can no longer be
+  decrypted there.
+- `env`, `exec` and `shell` work with any number of long values.
+- `wtctl vault remove` no longer says that there was no value when it has removed it
+  and only the answer of the server was lost.
 
 ### Out of scope
 
@@ -47,7 +58,8 @@ None.
 
 ### Modified Capabilities
 
-- `vault`: gains values of an environment, and the flag for them.
+- `vault`: gains values of an environment, and the flag for them. A value that was
+  copied to another row counts as changed.
 - `variables`: which of two values a reference gives.
 - `environments`: `attach` takes values of the environment into account.
 
@@ -55,7 +67,8 @@ None.
 
 - **Code:** the vault commands gain a flag. `wtctl-registry` gains a table, and
   removes its rows with the environment. The requests about the vault can name an
-  environment.
+  environment. Values are encrypted together with where they are kept, so those that
+  an earlier build of this branch has stored cannot be decrypted any more.
 - **Dependencies:** none.
 - **Public interface:** the flag `--environment`, and `source` in the JSON of
   `vault list`, join the contract.

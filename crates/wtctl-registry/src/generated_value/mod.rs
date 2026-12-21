@@ -17,7 +17,7 @@ use wtctl_model::{
 use crate::vault::Vault;
 use crate::{ChangeError, Registry, environment};
 use handler::{Context, handler};
-use store::{Kept, Store, Stored};
+use store::{Kept, Store, Stored, place};
 
 /// What came of a request for values.
 #[derive(Debug, PartialEq, Eq)]
@@ -138,7 +138,7 @@ impl<'a> Values<'a> {
             if let Some(old) = &old
                 && old.generator == generator
             {
-                if let Some(value) = self.text(&old.value) {
+                if let Some(value) = self.text(&variable, &old.value) {
                     values.push(GeneratedValue {
                         variable,
                         generator,
@@ -204,13 +204,13 @@ impl<'a> Values<'a> {
         let old = replaced
             // To another kind, the old value means nothing.
             .filter(|old| old.generator.kind() == generator.kind())
-            .and_then(|old| self.text(&old.value));
+            .and_then(|old| self.text(name, &old.value));
         let value = match old {
             Some(old) => handler.renew(&context, &old)?,
             None => handler.create(&context)?,
         };
         let kept = if generator.is_secret() {
-            Kept::Sealed(self.vault.seal(&value)?)
+            Kept::Sealed(self.vault.seal(&value, &place(self.environment, name))?)
         } else {
             Kept::Plain(value.clone())
         };
@@ -223,10 +223,10 @@ impl<'a> Values<'a> {
     }
 
     /// There is none when it is a secret that cannot be decrypted.
-    fn text(&self, value: &Kept) -> Option<String> {
+    fn text(&self, name: &VariableName, value: &Kept) -> Option<String> {
         match value {
             Kept::Plain(value) => Some(value.clone()),
-            Kept::Sealed(sealed) => self.vault.unseal(sealed),
+            Kept::Sealed(sealed) => self.vault.unseal(sealed, &place(self.environment, name)),
         }
     }
 

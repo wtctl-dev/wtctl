@@ -18,5 +18,6 @@ pub use generator::{
 pub use id::Id;
 pub use variable_name::{VariableName, is_variable_name};
 pub use vault::{
-    ListedVaultValue, NotAVaultName, NotAVaultValue, StoredVaultValue, VaultName, VaultValue,
+    ListedVaultValue, NotAVaultName, NotAVaultValue, StoredVaultValue, VaultName, VaultScope,
+    VaultSource, VaultValue,
 };

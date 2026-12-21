@@ -75,6 +75,13 @@ pub(super) enum Error {
     )]
     NotAttached { worktree: PathBuf },
 
+    /// Another command removed it while this one was running.
+    #[error(
+        "the environment of this worktree was just removed; run `wtctl attach` to give it a new \
+         one"
+    )]
+    EnvironmentGone,
+
     #[error(
         "{} counts as a copy: its `.wtctl` folder was copied from another worktree, or was \
          recreated, as by `git stash --all`; run `wtctl attach --override` to give it an \
@@ -192,7 +199,7 @@ impl Error {
             Self::ConfigNotFound(_) => ErrorCode::ConfigNotFound,
             Self::ConfigInvalid(_) => ErrorCode::ConfigInvalid,
             Self::NamespaceNotFound(_) => ErrorCode::NamespaceNotFound,
-            Self::NotAttached { .. } => ErrorCode::NotAttached,
+            Self::NotAttached { .. } | Self::EnvironmentGone => ErrorCode::NotAttached,
             Self::WorktreeCopied { .. } => ErrorCode::WorktreeCopied,
             Self::EnvironmentAttached { .. } => ErrorCode::EnvironmentAttached,
             Self::EnvironmentNotFound { .. } => ErrorCode::EnvironmentNotFound,

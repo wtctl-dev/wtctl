@@ -10,8 +10,9 @@
 mod sandbox;
 
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::fd::OwnedFd;
+use std::os::unix::net::UnixListener;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -75,6 +76,12 @@ impl Sandbox {
         answer["data"].take()
     }
 
+    /// Attaches a worktree, and returns the ID of its environment.
+    fn attach(&self, worktree: &Path) -> String {
+        let data = self.data(worktree, &["attach"]);
+        data["environment"].as_str().unwrap().to_owned()
+    }
+
     /// What `wtctl env` gives as the `STRIPE_KEY` of the root.
     fn stripe_key(&self, worktree: &Path) -> Option<String> {
         let data = self.data(worktree, &["env"]);
@@ -120,7 +127,7 @@ stored for project w8n3r6ty: STRIPE_KEY
         )
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"project":"w8n3r6ty","stored":["STRIPE_KEY"]}}
+{"schema_version":1,"data":{"project":"w8n3r6ty","environment":null,"stored":["STRIPE_KEY"]}}
 
 "#]]);
     for worktree in [&project, &linked] {
@@ -167,7 +174,11 @@ fn a_value_that_the_vault_does_not_take_changes_nothing() {
     assert_eq!(sandbox.stripe_key(&project).unwrap(), longest);
 
     // An argument that is wrong can be the secret, so the message does not quote it.
-    for args in [["sk-test-1"].as_slice(), &["STRIPE_KEY", "sk-test-1"]] {
+    for args in [
+        ["sk-test-1"].as_slice(),
+        &["STRIPE_KEY", "sk-test-1"],
+        &["STRIPE_KEY", "--environment=sk-test-1"],
+    ] {
         sandbox
             .set(&project, args, "a")
             .code(2)
@@ -198,10 +209,10 @@ fn the_values_are_listed_and_removed() {
         .wtctl_in(&project, &["vault", "list"])
         .code(0)
         .stdout_eq(str![[r#"
-  NAME        STATE    USED BY THE CONFIG
-  MAIL_TOKEN  missing  yes
-  OLD_KEY     stored   no
-  STRIPE_KEY  stored   yes
+  NAME        STATE    SOURCE   USED BY THE CONFIG
+  MAIL_TOKEN  missing  -        yes
+  OLD_KEY     stored   project  no
+  STRIPE_KEY  stored   project  yes
 
 store what is missing with: wtctl vault set
 
@@ -225,7 +236,7 @@ the vault has no value OLD_KEY for project w8n3r6ty
         .wtctl_in(&project, &["vault", "remove", "OLD_KEY", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"project":"w8n3r6ty","name":"OLD_KEY","removed":false}}
+{"schema_version":1,"data":{"project":"w8n3r6ty","environment":null,"name":"OLD_KEY","removed":false}}
 
 "#]]);
 
@@ -238,10 +249,10 @@ the vault has no value OLD_KEY for project w8n3r6ty
         .wtctl_in(&project, &["vault", "list"])
         .code(0)
         .stdout_eq(str![[r#"
-  NAME        STATE                USED BY THE CONFIG
-  MAIL_TOKEN  missing              yes
-  OLD_KEY     stored               no
-  STRIPE_KEY  cannot be decrypted  yes
+  NAME        STATE                SOURCE   USED BY THE CONFIG
+  MAIL_TOKEN  missing              -        yes
+  OLD_KEY     stored               project  no
+  STRIPE_KEY  cannot be decrypted  project  yes
 
 store what is missing with: wtctl vault set
 
@@ -250,7 +261,7 @@ store what is missing with: wtctl vault set
         .wtctl_in(&project, &["vault", "list", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"project":"w8n3r6ty","values":[{"name":"MAIL_TOKEN","state":"missing","used":true},{"name":"OLD_KEY","state":"stored","used":false},{"name":"STRIPE_KEY","state":"unreadable","used":true}]}}
+{"schema_version":1,"data":{"project":"w8n3r6ty","values":[{"name":"MAIL_TOKEN","state":"missing","source":null,"used":true},{"name":"OLD_KEY","state":"stored","source":"project","used":false},{"name":"STRIPE_KEY","state":"unreadable","source":"project","used":true}]}}
 
 "#]]);
 }
@@ -304,6 +315,269 @@ LOG_LEVEL=debug
 warning: root.STRIPE_KEY is not set, because the vault cannot decrypt its value STRIPE_KEY; store it again with `wtctl vault set STRIPE_KEY`
 
 "#]]);
+}
+
+#[test]
+fn one_worktree_can_have_a_value_of_its_own() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project("app", TWO_APPS);
+    let linked = sandbox.linked_worktree(&project);
+    let [_, own] = [&project, &linked].map(|worktree| sandbox.attach(worktree));
+    let keys = || [&project, &linked].map(|worktree| sandbox.stripe_key(worktree).unwrap());
+    let folder = linked.join("web");
+    fs::create_dir(&folder).unwrap();
+
+    sandbox.set(&project, &["STRIPE_KEY"], "shared").code(0);
+    sandbox
+        .set(&folder, &["STRIPE_KEY", "--environment"], "own")
+        .code(0)
+        .stdout_eq(format!("stored for environment {own}: STRIPE_KEY\n"))
+        .stderr_eq(str![""]);
+    assert_eq!(keys(), ["shared", "own"]);
+    let run = ["exec", "/bin/sh", "-c", "echo $STRIPE_KEY"];
+    sandbox.wtctl_in(&linked, &run).code(0).stdout_eq("own\n");
+
+    // Without the flag, it is the project's, also where the environment has one.
+    sandbox.set(&linked, &["STRIPE_KEY"], "shared-2").code(0);
+    assert_eq!(keys(), ["shared-2", "own"]);
+    sandbox
+        .set(&linked, &["STRIPE_KEY", "--environment", "--json"], "own-2")
+        .code(0)
+        .stdout_eq(format!(
+            "{{\"schema_version\":1,\"data\":{{\"project\":\"w8n3r6ty\",\
+             \"environment\":\"{own}\",\"stored\":[\"STRIPE_KEY\"]}}}}\n"
+        ));
+    assert_eq!(keys(), ["shared-2", "own-2"]);
+
+    let remove = ["vault", "remove", "STRIPE_KEY", "--environment"];
+    for expected in [
+        format!("removed the value STRIPE_KEY of environment {own}\n"),
+        format!("the vault has no value STRIPE_KEY for environment {own}\n"),
+    ] {
+        sandbox
+            .wtctl_in(&linked, &remove)
+            .code(0)
+            .stdout_eq(expected);
+        assert_eq!(keys(), ["shared-2", "shared-2"]);
+    }
+    let removed = sandbox.data(&linked, &remove);
+    let expected = json!({
+        "project": "w8n3r6ty", "environment": own, "name": "STRIPE_KEY", "removed": false,
+    });
+    assert_eq!(removed, expected);
+}
+
+#[test]
+fn a_value_that_only_the_environment_has_goes_with_it() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project("app", TWO_APPS);
+    let linked = sandbox.linked_worktree(&project);
+    for worktree in [&project, &linked] {
+        sandbox.attach(worktree);
+    }
+    sandbox.set(&project, &["MAIL_TOKEN"], "shared").code(0);
+    let own = ["STRIPE_KEY", "--environment"];
+    sandbox.set(&linked, &own, "own").code(0);
+
+    assert_eq!(sandbox.stripe_key(&linked).unwrap(), "own");
+    assert_eq!(sandbox.stripe_key(&project), None);
+    let attach = sandbox.wtctl_in(&linked, &["attach"]).code(0);
+    attach.stderr_eq(str![""]);
+    sandbox
+        .wtctl_in(&linked, &["vault", "list"])
+        .code(0)
+        .stdout_eq(str![[r#"
+  NAME        STATE   SOURCE       USED BY THE CONFIG
+  MAIL_TOKEN  stored  project      yes
+  STRIPE_KEY  stored  environment  yes
+
+"#]]);
+    sandbox
+        .wtctl_in(&linked, &["vault", "list", "--json"])
+        .code(0)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"data":{"project":"w8n3r6ty","values":[{"name":"MAIL_TOKEN","state":"stored","source":"project","used":true},{"name":"STRIPE_KEY","state":"stored","source":"environment","used":true}]}}
+
+"#]]);
+    // The project still has none, which is what is asked for without a name.
+    let missing = sandbox.set(&linked, &[], "").code(1);
+    let message = String::from_utf8(missing.get_output().stderr.clone()).unwrap();
+    assert!(message.contains("does not have: STRIPE_KEY;"), "{message}");
+
+    sandbox.wtctl_in(&linked, &["detach"]).code(0);
+    sandbox.attach(&linked);
+    assert_eq!(sandbox.stripe_key(&linked), None);
+}
+
+#[test]
+fn a_value_of_the_environment_does_not_reach_another_project() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project("app", TWO_APPS);
+    let id = sandbox.attach(&project);
+    let own = ["STRIPE_KEY", "--environment"];
+    sandbox.set(&project, &own, "own").code(0);
+
+    let other = TWO_APPS.replace("w8n3r6ty", "k7m2x9qd");
+    fs::write(project.join("other.yaml"), other).unwrap();
+    let attached = sandbox.data(&project, &["attach", "--config", "other.yaml"]);
+    assert_eq!(attached["environment"], id);
+    assert_eq!(attached["warnings"][1]["name"], "STRIPE_KEY");
+    assert_eq!(sandbox.stripe_key(&project), None);
+
+    let back = ["attach", "--default-config"];
+    sandbox.wtctl_in(&project, &back).code(0);
+    assert_eq!(sandbox.stripe_key(&project).unwrap(), "own");
+}
+
+#[test]
+fn an_app_can_get_many_long_values() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let names = ["A", "B", "C"];
+    let variables = names.map(|name| format!("{name}: '${{vault.{name}}}'"));
+    let project = sandbox.project(
+        "app",
+        &format!(
+            "project: w8n3r6ty\nnamespaces: {{root: {{path: ., variables: {{{}}}}}}}\n",
+            variables.join(", ")
+        ),
+    );
+    sandbox.attach(&project);
+    // JSON writes this character in six bytes, so that they add up to more than 1 MiB.
+    let longest = "\u{1}".repeat(65_536);
+    for name in names {
+        sandbox.set(&project, &[name], &longest).code(0);
+    }
+    let env = sandbox.data(&project, &["env"]);
+    let expected = names.map(|name| json!({"name": name, "value": longest}));
+    assert_eq!(env["variables"], json!(expected));
+}
+
+#[test]
+fn a_removal_whose_answer_was_lost_is_reported() {
+    let sandbox = Sandbox::new();
+    let project = sandbox.project("app", TWO_APPS);
+    fs::create_dir_all(sandbox.socket().parent().unwrap()).unwrap();
+    let listener = UnixListener::bind(sandbox.socket()).unwrap();
+    let server = thread::spawn(move || {
+        // It exits without an answer. The next one no longer has the value.
+        drop(listener.accept().unwrap());
+        let mut stream = BufReader::new(listener.accept().unwrap().0);
+        stream.read_line(&mut String::new()).unwrap();
+        let answer = format!(
+            "{{\"version\":\"{}\",\"ok\":{{}}}}\n",
+            env!("CARGO_PKG_VERSION")
+        );
+        stream.get_mut().write_all(answer.as_bytes()).unwrap();
+    });
+
+    let removed = sandbox.data(&project, &["vault", "remove", "STRIPE_KEY"]);
+    server.join().unwrap();
+    assert_eq!(removed["removed"], true);
+}
+
+#[test]
+fn an_unreadable_value_of_the_environment_is_not_replaced_by_that_of_the_project() {
+    let sandbox = Sandbox::new();
+    let server = sandbox.serve(&[]);
+    let project = sandbox.project("app", TWO_APPS);
+    sandbox.attach(&project);
+    let own = ["STRIPE_KEY", "--environment"];
+    sandbox.set(&project, &own, "own").code(0);
+    sandbox.wtctl(&["server", "stop"]).code(0);
+    server.exited();
+    fs::remove_file(sandbox.key()).unwrap();
+    let _server = sandbox.serve(&[]);
+    for name in ["STRIPE_KEY", "MAIL_TOKEN"] {
+        sandbox.set(&project, &[name], "shared").code(0);
+    }
+
+    sandbox
+        .wtctl_in(&project, &["env"])
+        .code(0)
+        .stdout_eq(str![[r#"
+LOG_LEVEL=debug
+
+"#]])
+        .stderr_eq(str![[r#"
+warning: root.STRIPE_KEY is not set, because the vault cannot decrypt the value STRIPE_KEY of this environment; store it again with `wtctl vault set STRIPE_KEY --environment`, or go back to that of the project with `wtctl vault remove STRIPE_KEY --environment`
+
+"#]]);
+    sandbox
+        .wtctl_in(&project, &["attach"])
+        .code(0)
+        .stderr_eq(str![[r#"
+warning: the vault cannot decrypt the value STRIPE_KEY of this environment; store it again with `wtctl vault set STRIPE_KEY --environment`, or go back to that of the project with `wtctl vault remove STRIPE_KEY --environment`
+
+"#]]);
+    sandbox
+        .wtctl_in(&project, &["vault", "list"])
+        .code(0)
+        .stdout_eq(str![[r#"
+  NAME        STATE                SOURCE       USED BY THE CONFIG
+  MAIL_TOKEN  stored               project      yes
+  STRIPE_KEY  cannot be decrypted  environment  yes
+
+store one of the environment again with: wtctl vault set <name> --environment
+
+"#]]);
+
+    let remove = ["vault", "remove", "STRIPE_KEY", "--environment"];
+    sandbox.wtctl_in(&project, &remove).code(0);
+    assert_eq!(sandbox.stripe_key(&project).unwrap(), "shared");
+}
+
+#[test]
+fn a_value_for_the_environment_needs_one_and_a_name() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project("app", TWO_APPS);
+    let linked = sandbox.linked_worktree(&project);
+    let fails = |worktree: &Path, code: &str| {
+        for command in ["set", "remove"] {
+            let args = ["vault", command, "STRIPE_KEY", "--environment"];
+            let output = sandbox
+                .command(cargo_bin!("wtctl"))
+                .current_dir(worktree)
+                .args(args)
+                .stdin("own")
+                .assert()
+                .code(1)
+                .stdout_eq(str![""]);
+            let message = String::from_utf8(output.get_output().stderr.clone()).unwrap();
+            assert!(message.starts_with(&format!("error[{code}]")), "{message}");
+        }
+    };
+
+    fails(&project, "not_attached");
+    sandbox.attach(&project);
+    // The number of the file tells a copy from the original.
+    fs::create_dir(linked.join(".wtctl")).unwrap();
+    let file = ".wtctl/environment.json";
+    fs::copy(project.join(file), linked.join(file)).unwrap();
+    fails(&linked, "worktree_copied");
+
+    let no_name = sandbox.set(&project, &["--environment", "--json"], "own");
+    let answer: Value = serde_json::from_slice(&no_name.code(2).get_output().stdout).unwrap();
+    assert_eq!(answer["error"]["code"], "usage");
+
+    // The worktree is detached while the command waits for the value.
+    let mut terminal = Terminal::run(&sandbox, &project, "vault set STRIPE_KEY --environment");
+    terminal.wait_for("value for STRIPE_KEY");
+    sandbox.wtctl_in(&project, &["detach"]).code(0);
+    terminal.answer("STRIPE_KEY", "own\r");
+    let (status, screen) = terminal.ended();
+    assert_eq!(status.code(), Some(1));
+    assert!(screen.contains("error[not_attached]"), "{screen}");
+
+    // None of them has stored it for the project.
+    assert_eq!(
+        sandbox.data(&project, &["vault", "list"])["values"][1]["state"],
+        "missing"
+    );
 }
 
 #[test]
@@ -638,7 +912,7 @@ fn everything_that_is_missing_is_asked_for() {
     terminal.answer("STRIPE_KEY", "two\r");
     let (status, screen) = terminal.ended();
     assert!(status.success());
-    let document = r#"{"schema_version":1,"data":{"project":"w8n3r6ty","stored":["STRIPE_KEY"]}}"#;
+    let document = r#"{"schema_version":1,"data":{"project":"w8n3r6ty","environment":null,"stored":["STRIPE_KEY"]}}"#;
     assert!(screen.ends_with(&format!("{document}\r\n")), "{screen}");
     assert_eq!(stored(), [true, true]);
 }

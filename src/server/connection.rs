@@ -32,6 +32,11 @@ pub(super) async fn handle(
                     let kind = ErrorKind::NoFreePort;
                     Answer::Error { kind }
                 }
+                // It is no failure of the server: the worktree was detached.
+                Err(ChangeError::NoEnvironment) => {
+                    let kind = ErrorKind::NoEnvironment;
+                    Answer::Error { kind }
+                }
                 Err(error) => {
                     warn!("could not use the database: {error}");
                     let kind = ErrorKind::DatabaseFailed;
@@ -117,19 +122,17 @@ async fn carry_out(request: Request, registry: &Registry) -> Result<Found, Chang
         Request::ListValues { environment } => {
             found.listed = registry.values(environment).await?;
         }
-        Request::SetVaultValue {
-            project,
-            name,
-            value,
-        } => registry.set_vault_value(project, name, value).await?,
-        Request::RemoveVaultValue { project, name } => {
-            found.vault_value_removed = registry.remove_vault_value(project, name).await?;
+        Request::SetVaultValue { scope, name, value } => {
+            registry.set_vault_value(scope, name, value).await?;
         }
-        Request::ReadVaultValues { project, names } => {
-            found.vault_values = registry.vault_values(project, names).await?;
+        Request::RemoveVaultValue { scope, name } => {
+            found.vault_value_removed = registry.remove_vault_value(scope, name).await?;
         }
-        Request::ListVaultValues { project } => {
-            found.listed_vault_values = registry.list_vault_values(project).await?;
+        Request::ReadVaultValues { scope, names } => {
+            found.vault_values = registry.vault_values(scope, names).await?;
+        }
+        Request::ListVaultValues { scope } => {
+            found.listed_vault_values = registry.list_vault_values(scope).await?;
         }
     }
     Ok(found)

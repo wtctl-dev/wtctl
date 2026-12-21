@@ -16,12 +16,19 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite};
 use wtctl_model::{
     EnvironmentRecord, GeneratedValue, ListedValue, ListedVaultValue, Rotation, Scope,
-    StoredVaultValue, VaultName, VaultValue, WantedValue,
+    StoredVaultValue, VaultName, VaultScope, VaultValue, WantedValue,
 };
 
 pub(crate) use line::Error;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The most bytes that a message can have. The largest request stores one value of the
+/// vault. An answer can hold all that a namespace needs, and JSON can make a value six
+/// times as long. Linux starts no program with more than 6 MiB of variables, so there is
+/// room for whatever a program can get.
+const REQUEST_LIMIT: u64 = 1024 * 1024;
+const REPLY_LIMIT: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "request", rename_all = "snake_case")]
@@ -73,26 +80,27 @@ pub(crate) enum Request {
     ListValues {
         environment: String,
     },
-    /// Stores a value that a developer supplies for the project, in the place of the
-    /// one that is there.
+    /// Stores a value that a developer supplies, in the place of the one that the
+    /// scope has.
     SetVaultValue {
-        project: String,
+        scope: VaultScope,
         name: VaultName,
         value: VaultValue,
     },
-    /// The answer says whether there was one. Sent again, it finds none.
+    /// The answer says whether the scope had one. Sent again, it finds none.
     RemoveVaultValue {
-        project: String,
+        scope: VaultScope,
         name: VaultName,
     },
-    /// The answer holds what the vault has for the project under these names.
+    /// The answer holds the values that apply in the scope, of these names.
     ReadVaultValues {
-        project: String,
+        scope: VaultScope,
         names: Vec<VaultName>,
     },
-    /// The answer names every value that the vault has for the project.
+    /// The answer names every value that applies in the scope. In an environment that
+    /// the server does not know, those are the project's.
     ListVaultValues {
-        project: String,
+        scope: VaultScope,
     },
 }
 
@@ -199,6 +207,9 @@ pub(crate) enum ErrorKind {
     /// The server could not use its database. The reason is in its log.
     DatabaseFailed,
     NoFreePort,
+    /// The server does not know the environment whose value was to be stored, removed
+    /// or read.
+    NoEnvironment,
 }
 
 pub(crate) async fn write_request(
@@ -213,7 +224,7 @@ pub(crate) async fn write_request(
 }
 
 pub(crate) async fn read_request(stream: &mut (impl AsyncRead + Unpin)) -> Result<Incoming, Error> {
-    let line = line::read(stream).await?;
+    let line = line::read(stream, REQUEST_LIMIT).await?;
 
     // The version is checked before the request is understood: a newer CLI may
     // send one this server has never heard of, and the right answer to that is
@@ -240,7 +251,9 @@ pub(crate) async fn write_reply(
 }
 
 pub(crate) async fn read_reply(stream: &mut (impl AsyncRead + Unpin)) -> Result<Reply, Error> {
-    Ok(serde_json::from_slice(&line::read(stream).await?)?)
+    Ok(serde_json::from_slice(
+        &line::read(stream, REPLY_LIMIT).await?,
+    )?)
 }
 
 #[cfg(test)]
@@ -250,7 +263,7 @@ mod tests {
     #[test]
     fn a_request_shows_nothing_of_a_value_of_the_vault() {
         let request = Request::SetVaultValue {
-            project: "w8n3r6ty".to_owned(),
+            scope: VaultScope::Project("w8n3r6ty".to_owned()),
             name: "STRIPE_KEY".parse().unwrap(),
             value: b"sk_test_1".to_vec().try_into().unwrap(),
         };

@@ -1,6 +1,7 @@
 use std::fmt;
 
 use serde::Serialize;
+use wtctl_model::VaultScope;
 
 use super::config;
 use super::error::Error;
@@ -76,7 +77,11 @@ pub(super) async fn env(namespace: Option<String>) -> Result<Env, Error> {
     let vault = if needed.is_empty() {
         Vec::new()
     } else {
-        client::vault_values(config.project.to_string(), needed).await?
+        let scope = VaultScope::Environment {
+            id: environment.clone(),
+            project: config.project.to_string(),
+        };
+        client::vault_values(scope, needed).await?
     };
     let sources = Sources {
         environment: &environment,

@@ -139,8 +139,8 @@ pub(super) enum Command {
     /// Store, list and remove the project's own secrets, such as API keys
     ///
     /// A variable of the config refers to one as `${vault.NAME}`. Every worktree and
-    /// clone whose config has the ID of the project gets the same values. They are
-    /// kept encrypted on this machine.
+    /// clone whose config has the ID of the project gets the same values, unless its
+    /// environment has one of its own. They are kept encrypted on this machine.
     Vault {
         #[command(subcommand)]
         command: VaultCommand,
@@ -187,18 +187,31 @@ pub(super) enum VaultCommand {
     /// a line break at its end. A value of several lines, such as a private key, has to
     /// come from there. A value that is stored already is overwritten.
     Set {
-        /// The name of the value. Without it, wtctl asks for each one that is missing
+        /// The name of the value. Without it, wtctl asks for each one that the project
+        /// does not have
         name: Option<VaultName>,
+
+        /// Store the value only for the environment of the current worktree, where it
+        /// takes the place of the project's. It is removed with the environment, as by
+        /// `wtctl detach`
+        #[arg(long, requires = "name")]
+        environment: bool,
     },
 
-    /// Print the name of every value that is stored or that the config refers to, and
-    /// whether it is missing
+    /// Print the name of every value that is stored or that the config refers to,
+    /// whether it is missing, and whether it is that of the project or of the
+    /// environment of the current worktree
     List,
 
     /// Remove a value
     Remove {
         /// The name of the value
         name: VaultName,
+
+        /// Remove only the value that the environment of the current worktree has of
+        /// its own, and so go back to that of the project
+        #[arg(long)]
+        environment: bool,
     },
 }
 
@@ -274,7 +287,7 @@ pub(super) fn parse(args: &[OsString]) -> Result<Request, Error> {
 fn quotes_arguments(error: &clap::Error) -> bool {
     matches!(
         error.kind(),
-        ErrorKind::UnknownArgument | ErrorKind::ValueValidation
+        ErrorKind::UnknownArgument | ErrorKind::ValueValidation | ErrorKind::TooManyValues
     )
 }
 

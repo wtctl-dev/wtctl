@@ -62,8 +62,8 @@ pub enum NotAVaultValue {
 }
 
 impl VaultValue {
-    /// The most bytes that it can have. A message between the CLI and the server has
-    /// room for a dozen of that length.
+    /// The most bytes that it can have. Whatever they are, a request to the server has
+    /// room for one such value.
     pub const LONGEST: usize = 65_536;
 
     #[must_use]
@@ -99,10 +99,46 @@ impl fmt::Debug for VaultValue {
     }
 }
 
+/// Whom a value of the vault is for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VaultScope {
+    /// The project with this ID, and each of its environments that has no value of its
+    /// own.
+    Project(String),
+    /// Only the environment with this ID, where it takes the place of the project's
+    /// value.
+    Environment {
+        id: String,
+        /// That of the config. An environment can go over to the config of another
+        /// project, which must not get what was stored for the first one.
+        project: String,
+    },
+}
+
+impl VaultScope {
+    #[must_use]
+    pub const fn source(&self) -> VaultSource {
+        match self {
+            Self::Project(_) => VaultSource::Project,
+            Self::Environment { .. } => VaultSource::Environment,
+        }
+    }
+}
+
+/// Which of the two values that a name can have applies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VaultSource {
+    Project,
+    Environment,
+}
+
 /// What the vault has under a name that it was asked for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredVaultValue {
     pub name: VaultName,
+    pub source: VaultSource,
     /// There is none when it cannot be decrypted.
     pub value: Option<VaultValue>,
 }
@@ -111,6 +147,7 @@ pub struct StoredVaultValue {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListedVaultValue {
     pub name: VaultName,
+    pub source: VaultSource,
     /// Whether it can be decrypted.
     pub is_readable: bool,
 }

@@ -178,7 +178,7 @@ impl<S: Fn(&str) -> Option<OsString>> Known<'_, S> {
         let stored = stored.ok_or_else(|| NoVaultValue::Missing(name.clone()))?;
         match &stored.value {
             Some(value) => Ok(value.as_str()),
-            None => Err(NoVaultValue::Unreadable(name.clone())),
+            None => Err(NoVaultValue::unreadable(name.clone(), stored.source)),
         }
     }
 }
@@ -190,7 +190,7 @@ mod tests {
     use std::os::unix::ffi::OsStrExt;
 
     use wtctl_config::{Parts, Source};
-    use wtctl_model::{Generator, PortRange};
+    use wtctl_model::{Generator, PortRange, VaultSource};
 
     use super::*;
 
@@ -242,6 +242,7 @@ mod tests {
     fn vault() -> Vec<StoredVaultValue> {
         let stored = |name: &str, value: Option<&str>| StoredVaultValue {
             name: name.parse().unwrap(),
+            source: VaultSource::Project,
             value: value.map(|value| value.as_bytes().to_vec().try_into().unwrap()),
         };
         vec![stored("TOKEN", Some("a${PORT}")), stored("LOST", None)]

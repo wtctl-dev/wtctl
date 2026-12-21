@@ -6,7 +6,7 @@ use std::fmt::{self, Write};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use chacha20poly1305::aead::{Aead, KeyInit};
+use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{Key, XChaCha20Poly1305, XNonce};
 use wtctl_platform::{read_private_file, write_private_file};
 
@@ -23,6 +23,10 @@ pub(crate) struct Vault {
 /// A value in encrypted form, after its nonce.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Sealed(Vec<u8>);
+
+/// Where a value is kept. It can be decrypted only there: otherwise, somebody who can
+/// write to the database could put one value in the place of another without the key.
+pub(crate) struct Place(Vec<u8>);
 
 /// How the vault came by its key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,19 +82,27 @@ impl Vault {
         }
     }
 
-    pub(crate) fn seal(&self, value: &str) -> Result<Sealed, SealError> {
+    pub(crate) fn seal(&self, value: &str, place: &Place) -> Result<Sealed, SealError> {
         let mut nonce = [0; NONCE_SIZE];
         getrandom::fill(&mut nonce)?;
-        let encrypted = self.cipher.encrypt(&XNonce::from(nonce), value.as_bytes());
+        let payload = Payload {
+            msg: value.as_bytes(),
+            aad: &place.0,
+        };
+        let encrypted = self.cipher.encrypt(&XNonce::from(nonce), payload);
         let encrypted = encrypted.map_err(|_| SealError::TooLong)?;
         Ok(Sealed([&nonce[..], &encrypted].concat()))
     }
 
-    /// There is nothing to return when another key has encrypted the value, or
-    /// when it was changed since.
-    pub(crate) fn unseal(&self, sealed: &Sealed) -> Option<String> {
+    /// There is nothing to return when the value was encrypted with another key or for
+    /// another place, or when it was changed since.
+    pub(crate) fn unseal(&self, sealed: &Sealed, place: &Place) -> Option<String> {
         let (nonce, encrypted) = sealed.0.split_first_chunk::<NONCE_SIZE>()?;
-        let value = self.cipher.decrypt(&XNonce::from(*nonce), encrypted).ok()?;
+        let payload = Payload {
+            msg: encrypted,
+            aad: &place.0,
+        };
+        let value = self.cipher.decrypt(&XNonce::from(*nonce), payload).ok()?;
         String::from_utf8(value).ok()
     }
 }
@@ -99,6 +111,18 @@ impl Vault {
 impl fmt::Debug for Vault {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Vault").finish_non_exhaustive()
+    }
+}
+
+impl Place {
+    /// `parts` are the name of the table and the key of the row.
+    pub(crate) fn new(parts: &[&str]) -> Self {
+        // With its length before it, no part can pass for the end of another.
+        let parts = parts.iter().flat_map(|part| {
+            let length = (part.len() as u64).to_le_bytes();
+            length.into_iter().chain(part.bytes())
+        });
+        Self(parts.collect())
     }
 }
 
@@ -163,22 +187,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_same_key_opens_an_unchanged_value() {
+    fn only_the_same_key_opens_an_unchanged_value_in_its_place() {
         let vault = Vault::new([1; KEY_SIZE]);
-        let sealed = vault.seal("grüße").unwrap();
-        assert_eq!(vault.unseal(&sealed).as_deref(), Some("grüße"));
+        let place = Place::new(&["table", "ab", "c"]);
+        let sealed = vault.seal("grüße", &place).unwrap();
+        assert_eq!(vault.unseal(&sealed, &place).as_deref(), Some("grüße"));
         // Otherwise, somebody could see that two values are the same.
-        assert_ne!(vault.seal("grüße").unwrap(), sealed);
+        assert_ne!(vault.seal("grüße", &place).unwrap(), sealed);
 
-        assert_eq!(Vault::new([2; KEY_SIZE]).unseal(&sealed), None);
+        assert_eq!(Vault::new([2; KEY_SIZE]).unseal(&sealed, &place), None);
+        for other in [["table", "ab", "d"], ["table", "a", "bc"]] {
+            assert_eq!(vault.unseal(&sealed, &Place::new(&other)), None);
+        }
         for i in [0, NONCE_SIZE, sealed.0.len() - 1] {
             let mut changed = sealed.0.clone();
             changed[i] ^= 1;
-            assert_eq!(vault.unseal(&Sealed(changed)), None, "{i}");
+            assert_eq!(vault.unseal(&Sealed(changed), &place), None, "{i}");
         }
         for length in [0, NONCE_SIZE, sealed.0.len() - 1] {
             let cut = Sealed(sealed.0[..length].to_owned());
-            assert_eq!(vault.unseal(&cut), None, "{length}");
+            assert_eq!(vault.unseal(&cut, &place), None, "{length}");
         }
     }
 
@@ -191,12 +219,13 @@ mod tests {
         let (vault, origin) = Vault::load(&path).unwrap();
         assert_eq!((origin, mode()), (KeyOrigin::Made, 0o600));
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
-        let sealed = vault.seal("a").unwrap();
+        let place = Place::new(&["table", "a"]);
+        let sealed = vault.seal("a", &place).unwrap();
 
         fs::set_permissions(&path, Permissions::from_mode(0o644)).unwrap();
         let (vault, origin) = Vault::load(&path).unwrap();
         assert_eq!((origin, mode()), (KeyOrigin::Found, 0o600));
-        assert_eq!(vault.unseal(&sealed).as_deref(), Some("a"));
+        assert_eq!(vault.unseal(&sealed, &place).as_deref(), Some("a"));
 
         // It is closed to others already, and may be where nothing can be changed.
         fs::set_permissions(&path, Permissions::from_mode(0o400)).unwrap();

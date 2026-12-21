@@ -48,7 +48,7 @@ pub(super) async fn attach(
     let in_force = config::in_force(&root, config).await?.config;
     // This comes before anything is made, so that nothing is left behind when it
     // fails.
-    let missing = vault::missing(&in_force).await?;
+    let missing = vault::missing(&in_force, state.environment()).await?;
     let attached = |environment: String, created| Attach {
         worktree: root.display().to_string(),
         environment,

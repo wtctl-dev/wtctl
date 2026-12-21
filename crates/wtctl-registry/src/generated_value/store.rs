@@ -7,7 +7,7 @@ use rusqlite::{Error, Transaction, params};
 use serde_json::{Value, json};
 use wtctl_model::{Generator, VariableName};
 
-use crate::vault::Sealed;
+use crate::vault::{Place, Sealed};
 
 pub(super) struct Stored {
     /// What was asked for, and not what came of it: a port that is in the common
@@ -27,6 +27,11 @@ pub(super) enum Kept {
 pub(super) struct Store<'a> {
     /// It is private, so that a handler cannot pass over the methods.
     transaction: &'a Transaction<'a>,
+}
+
+/// Where the value of a variable is kept.
+pub(super) fn place(environment: &str, name: &VariableName) -> Place {
+    Place::new(&["generated_value", environment, &name.namespace, &name.name])
 }
 
 impl<'a> Store<'a> {

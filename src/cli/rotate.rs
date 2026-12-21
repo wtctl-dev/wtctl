@@ -22,16 +22,7 @@ pub(super) struct Rotate {
 
 pub(super) async fn rotate(args: args::Rotate) -> Result<Rotate, Error> {
     let root = git::root().await?;
-    let (environment, chosen) = match State::of(&root).await? {
-        State::Attached {
-            environment,
-            config,
-        } => (environment, config),
-        State::Copied => return Err(Error::WorktreeCopied { worktree: root }),
-        State::NotAttached | State::Unknown { .. } => {
-            return Err(Error::NotAttached { worktree: root });
-        }
-    };
+    let (environment, chosen) = State::of(&root).await?.attached(&root)?;
     let in_force = config::in_force(&root, chosen.as_deref()).await?;
     let scope = scope(args, &in_force)?;
     let wanted = orchestrator::wanted_values(&in_force.config);

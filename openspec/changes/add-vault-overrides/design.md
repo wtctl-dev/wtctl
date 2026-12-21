@@ -58,8 +58,14 @@ account without a word.
 
 ### 4. The table
 
-A table of its own, `vault_override`, with the environment and the name as its key
-and the encrypted bytes. It refers to `environment` without `ON DELETE CASCADE`,
+A table of its own, `vault_override`, with the environment, the project and the name
+as its key and the encrypted bytes. The project is that of the config in force. It
+can be another one than the environment was made for, because `attach --config` can
+take a config of another project and keeps the environment. Without the project in
+the key, that config would get what was stored for the first one. The value is there
+again when the worktree goes back.
+
+The table refers to `environment` without `ON DELETE CASCADE`,
 as `generated_value` does, and the module that owns it destroys its rows when the
 environment is removed.
 
@@ -69,25 +75,48 @@ database could not keep a name from being there twice.
 
 ### 5. The requests
 
-Those of `add-vault-values` get a scope: the project, or an environment. Reading
-and listing take the project and, if there is one, the environment, and the server
-picks the value. So the rule of decision 3 is in one place, and one answer is one
+Those of `add-vault-values` get a scope: a project, or an environment together with
+the project. For reading and listing, the server picks the value that applies there. So the rule of decision 3 is in one place, and one answer is one
 read.
 
 A request that names an environment counts as a use of it, as every command in its
-own worktree does. When the server does not know the environment, `set` and
-`remove` fail with `not_attached`.
+own worktree does. When the server does not know the environment, `set`, `remove`
+and the reading for `env`, `exec` and `shell` fail with `not_attached`. Otherwise a
+worktree that is detached while `exec` runs could give its program the shared key.
+Only listing goes on, with the values of the project.
 
-### 6. Platforms
+An answer can be up to 64 MiB, and a request 1 MiB as before. One request holds at
+most one value, but an answer holds all that a namespace needs, and JSON can make a
+value six times as long.
+
+*Alternative:* several requests with a few values each. The values would then come
+from different moments.
+
+`remove` can be sent again when the connection is reset. When the second request finds
+nothing, the first one has most likely removed the value, so it counts as removed, as
+`cleanup` does with an environment.
+
+### 6. A value belongs to its row
+
+The name of the table and the key of the row go into the encryption as associated
+data, for generated values too. Whoever can write to the database, but does not have
+the key, can then not put one value in the place of another. An older value of the
+same row can still be put back.
+
+Values that were encrypted without it cannot be decrypted. None was ever released.
+
+### 7. Platforms
 
 Nothing here differs between systems.
 
-### 7. Tests
+### 8. Tests
 
 - **In `wtctl-registry`:** the environment before the project, one that cannot be
-  decrypted, and an environment that is removed.
+  decrypted, one that was copied to another row, one environment with two projects,
+  and an environment that is removed.
 - **Through the binary:** two worktrees with different values, going back, `list`
-  with a snapshot, `detach` and `attach` again, and the errors.
+  with a snapshot, `detach` and `attach` again, a config of another project, many long values,
+  a removal whose answer is lost, and the errors.
 
 ## Risks / Trade-offs
 

@@ -4,17 +4,27 @@ use std::io::{self, IsTerminal, Read};
 use serde::Serialize;
 use tokio::task::block_in_place;
 use wtctl_config::Config;
-use wtctl_model::{VaultName, VaultValue};
+use wtctl_model::{VaultName, VaultScope, VaultSource, VaultValue};
 use wtctl_platform::{AskError, HiddenInput};
 
 use super::error::Error;
+use super::folder::Claim;
 use super::table::table;
-use super::{client, config, folder, git};
+use super::{client, config, folder, git, state};
 use crate::orchestrator::{self, NoVaultValue, Standing, State};
+
+/// Whose values a command works on.
+#[derive(Serialize)]
+struct Owner {
+    project: String,
+    /// Without one, they are those of the project.
+    environment: Option<String>,
+}
 
 #[derive(Serialize)]
 pub(super) struct Set {
-    project: String,
+    #[serde(flatten)]
+    owner: Owner,
     stored: Vec<VaultName>,
     /// Those that were asked for and that nobody gave.
     #[serde(skip)]
@@ -29,30 +39,88 @@ pub(super) struct List {
 
 #[derive(Serialize)]
 pub(super) struct Remove {
-    project: String,
+    #[serde(flatten)]
+    owner: Owner,
     name: VaultName,
     removed: bool,
 }
 
-/// Stores one value, or without a name every one that is missing.
-pub(super) async fn set(name: Option<VaultName>) -> Result<Set, Error> {
-    let config = in_force().await?;
-    let project = config.project.to_string();
+impl Owner {
+    /// The project of the current worktree, or its environment, which it must have
+    /// then.
+    async fn find(is_environment: bool) -> Result<Self, Error> {
+        if !is_environment {
+            return Ok(Self::new(&in_force().await?.config, None));
+        }
+        let root = git::root().await?;
+        let (environment, chosen) = state::State::of(&root).await?.attached(&root)?;
+        let config = config::in_force(&root, chosen.as_deref()).await?.config;
+        Ok(Self::new(&config, Some(environment)))
+    }
+
+    fn new(config: &Config, environment: Option<String>) -> Self {
+        Self {
+            project: config.project.to_string(),
+            environment,
+        }
+    }
+
+    fn scope(&self) -> VaultScope {
+        match &self.environment {
+            Some(environment) => VaultScope::Environment {
+                id: environment.clone(),
+                project: self.project.clone(),
+            },
+            None => VaultScope::Project(self.project.clone()),
+        }
+    }
+
+    /// The command that stores the value `name` for the same owner.
+    fn command(&self, name: &VaultName) -> String {
+        let flag = match self.environment {
+            Some(_) => " --environment",
+            None => "",
+        };
+        format!("wtctl vault set {name}{flag}")
+    }
+
+    async fn store(&self, name: &VaultName, value: Vec<u8>) -> Result<(), Error> {
+        let value = VaultValue::try_from(value).map_err(|error| Error::VaultValueInvalid {
+            name: name.clone(),
+            reason: error.to_string(),
+        })?;
+        client::set_vault_value(self.scope(), name.clone(), value).await
+    }
+}
+
+impl fmt::Display for Owner {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.environment {
+            Some(environment) => write!(f, "environment {environment}"),
+            None => write!(f, "project {}", self.project),
+        }
+    }
+}
+
+/// Stores one value for the environment or for the project. Without a name, which the
+/// command line allows only for the project, it stores every one that is missing.
+pub(super) async fn set(name: Option<VaultName>, is_environment: bool) -> Result<Set, Error> {
     let Some(name) = name else {
-        return set_missing(&config, project).await;
+        return set_missing().await;
     };
+    let owner = Owner::find(is_environment).await?;
     let typed = if io::stdin().is_terminal() {
         let mut terminal = open_terminal()?;
-        ask(&mut terminal, &name, "")?
+        ask(&mut terminal, &owner, &name, "")?
     } else {
         block_in_place(read_input).map_err(|error| Error::VaultValueInvalid {
             name: name.clone(),
             reason: format!("standard input cannot be read: {error}"),
         })?
     };
-    store(&project, &name, typed).await?;
+    owner.store(&name, typed).await?;
     Ok(Set {
-        project,
+        owner,
         stored: vec![name],
         skipped: Vec::new(),
     })
@@ -60,10 +128,14 @@ pub(super) async fn set(name: Option<VaultName>) -> Result<Set, Error> {
 
 /// Each value is stored as soon as it is typed, so that whoever stops halfway keeps
 /// what there is.
-async fn set_missing(config: &Config, project: String) -> Result<Set, Error> {
-    let missing = gaps(&standings(config).await?);
+async fn set_missing() -> Result<Set, Error> {
+    let config = in_force().await?.config;
+    // What the environment of this worktree has does not count, because the values
+    // are stored for the project.
+    let owner = Owner::new(&config, None);
+    let missing = gaps(&standings(&config, &owner).await?);
     let mut set = Set {
-        project,
+        owner,
         stored: Vec::new(),
         skipped: Vec::new(),
     };
@@ -83,11 +155,11 @@ async fn set_missing(config: &Config, project: String) -> Result<Set, Error> {
     let mut terminal = open_terminal()?;
     for missing in &missing {
         let name = missing.name();
-        let typed = ask(&mut terminal, name, ", or nothing to skip it")?;
+        let typed = ask(&mut terminal, &set.owner, name, ", or nothing to skip it")?;
         if typed.is_empty() {
             set.skipped.push(name.clone());
         } else {
-            store(&set.project, name, typed).await?;
+            set.owner.store(name, typed).await?;
             set.stored.push(name.clone());
         }
     }
@@ -95,29 +167,41 @@ async fn set_missing(config: &Config, project: String) -> Result<Set, Error> {
 }
 
 pub(super) async fn list_values() -> Result<List, Error> {
-    let config = in_force().await?;
+    let InForce { claim, config } = in_force().await?;
+    // The server need not know the environment. Then the values are those of the
+    // project.
+    let environment = match claim {
+        Claim::Environment { id, .. } => Some(id),
+        Claim::NoEnvironment | Claim::Copied => None,
+    };
+    let owner = Owner::new(&config, environment);
     Ok(List {
-        project: config.project.to_string(),
-        values: standings(&config).await?,
+        values: standings(&config, &owner).await?,
+        project: owner.project,
     })
 }
 
-pub(super) async fn remove(name: VaultName) -> Result<Remove, Error> {
-    let project = in_force().await?.project.to_string();
-    let removed = client::remove_vault_value(project.clone(), name.clone()).await?;
+pub(super) async fn remove(name: VaultName, is_environment: bool) -> Result<Remove, Error> {
+    let owner = Owner::find(is_environment).await?;
+    let removed = client::remove_vault_value(owner.scope(), name.clone()).await?;
     Ok(Remove {
-        project,
+        owner,
         name,
         removed,
     })
 }
 
-/// The values that the config refers to and does not get, sorted by name. It needs
-/// a server only if the config refers to any.
-pub(super) async fn missing(config: &Config) -> Result<Vec<NoVaultValue>, Error> {
+/// The values that the config refers to and does not get, sorted by name. Those of
+/// `environment` count, if there is one. It needs a server only if the config refers
+/// to any.
+pub(super) async fn missing(
+    config: &Config,
+    environment: Option<&str>,
+) -> Result<Vec<NoVaultValue>, Error> {
     let refers_to_vault = !orchestrator::standings(config, Vec::new()).is_empty();
     Ok(if refers_to_vault {
-        gaps(&standings(config).await?)
+        let owner = Owner::new(config, environment.map(str::to_owned));
+        gaps(&standings(config, &owner).await?)
     } else {
         Vec::new()
     })
@@ -127,24 +211,23 @@ fn gaps(standings: &[Standing]) -> Vec<NoVaultValue> {
     standings.iter().filter_map(Standing::gap).collect()
 }
 
-async fn standings(config: &Config) -> Result<Vec<Standing>, Error> {
-    let listed = client::list_vault_values(config.project.to_string()).await?;
+async fn standings(config: &Config, owner: &Owner) -> Result<Vec<Standing>, Error> {
+    let listed = client::list_vault_values(owner.scope()).await?;
     Ok(orchestrator::standings(config, listed))
 }
 
-/// The config of the current worktree, which does not have to be attached.
-async fn in_force() -> Result<Config, Error> {
-    let root = git::root().await?;
-    let claim = folder::read(&root)?;
-    Ok(config::in_force(&root, claim.config()).await?.config)
+/// What the current worktree says of itself, and the config that it uses. It does not
+/// have to be attached.
+struct InForce {
+    claim: Claim,
+    config: Config,
 }
 
-async fn store(project: &str, name: &VaultName, value: Vec<u8>) -> Result<(), Error> {
-    let value = VaultValue::try_from(value).map_err(|error| Error::VaultValueInvalid {
-        name: name.clone(),
-        reason: error.to_string(),
-    })?;
-    client::set_vault_value(project.to_owned(), name.clone(), value).await
+async fn in_force() -> Result<InForce, Error> {
+    let root = git::root().await?;
+    let claim = folder::read(&root)?;
+    let config = config::in_force(&root, claim.config()).await?.config;
+    Ok(InForce { claim, config })
 }
 
 /// Reads all of standard input, and leaves out a line break at its end.
@@ -167,15 +250,20 @@ fn open_terminal() -> Result<HiddenInput, Error> {
     HiddenInput::open().map_err(|error| no_answer(&error))
 }
 
-fn ask(terminal: &mut HiddenInput, name: &VaultName, hint: &str) -> Result<Vec<u8>, Error> {
+fn ask(
+    terminal: &mut HiddenInput,
+    owner: &Owner,
+    name: &VaultName,
+    hint: &str,
+) -> Result<Vec<u8>, Error> {
     let question = format!("value for {name}{hint}: ");
     block_in_place(|| terminal.ask(&question)).map_err(|error| match error {
         AskError::Terminal(error) => no_answer(&error),
         AskError::SeveralLines | AskError::ControlCharacter => Error::VaultValueInvalid {
             name: name.clone(),
             reason: format!(
-                "{error}; give such a value on standard input, as in \
-                 `<command> | wtctl vault set {name}`"
+                "{error}; give such a value on standard input, as in `<command> | {}`",
+                owner.command(name)
             ),
         },
     })
@@ -193,21 +281,21 @@ fn list<'a>(names: impl IntoIterator<Item = &'a VaultName>) -> String {
 impl fmt::Display for Set {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self {
-            project,
+            owner,
             stored,
             skipped,
         } = self;
         match (stored.is_empty(), skipped.is_empty()) {
             (true, true) => write!(
                 f,
-                "nothing is missing: the vault has every value that the config of project \
-                 {project} refers to"
+                "nothing is missing: the vault has every value that the config of {owner} refers \
+                 to"
             ),
             (true, false) => write!(f, "stored nothing; still missing: {}", list(skipped)),
-            (false, true) => write!(f, "stored for project {project}: {}", list(stored)),
+            (false, true) => write!(f, "stored for {owner}: {}", list(stored)),
             (false, false) => write!(
                 f,
-                "stored for project {project}: {}\nstill missing: {}",
+                "stored for {owner}: {}\nstill missing: {}",
                 list(stored),
                 list(skipped)
             ),
@@ -224,19 +312,38 @@ impl fmt::Display for List {
                 "the vault has no value for project {project}, and the config refers to none"
             );
         }
-        let mut rows = vec![["", "NAME", "STATE", "USED BY THE CONFIG"].map(str::to_owned)];
+        let mut rows =
+            vec![["", "NAME", "STATE", "SOURCE", "USED BY THE CONFIG"].map(str::to_owned)];
         rows.extend(values.iter().map(|value| {
-            let state = match value.state {
-                State::Stored => "stored",
-                State::Missing => "missing",
-                State::Unreadable => "cannot be decrypted",
+            let (state, source) = match value.state {
+                State::Stored(source) => ("stored", Some(source)),
+                State::Missing => ("missing", None),
+                State::Unreadable(source) => ("cannot be decrypted", Some(source)),
+            };
+            let source = match source {
+                Some(VaultSource::Project) => "project",
+                Some(VaultSource::Environment) => "environment",
+                None => "-",
             };
             let used = if value.used { "yes" } else { "no" };
-            ["", value.name.as_str(), state, used].map(str::to_owned)
+            ["", value.name.as_str(), state, source, used].map(str::to_owned)
         }));
         f.write_str(&table(&rows))?;
-        if values.iter().any(|value| value.gap().is_some()) {
-            f.write_str("\n\nstore what is missing with: wtctl vault set")?;
+
+        let gaps = gaps(values);
+        let (own, shared): (Vec<_>, Vec<_>) = gaps
+            .iter()
+            .partition(|gap| matches!(gap, NoVaultValue::OwnUnreadable(_)));
+        if !gaps.is_empty() {
+            f.write_str("\n")?;
+        }
+        if !shared.is_empty() {
+            f.write_str("\nstore what is missing with: wtctl vault set")?;
+        }
+        if !own.is_empty() {
+            f.write_str(
+                "\nstore one of the environment again with: wtctl vault set <name> --environment",
+            )?;
         }
         Ok(())
     }
@@ -245,14 +352,14 @@ impl fmt::Display for List {
 impl fmt::Display for Remove {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self {
-            project,
+            owner,
             name,
             removed,
         } = self;
         if *removed {
-            write!(f, "removed the value {name} of project {project}")
+            write!(f, "removed the value {name} of {owner}")
         } else {
-            write!(f, "the vault has no value {name} for project {project}")
+            write!(f, "the vault has no value {name} for {owner}")
         }
     }
 }

@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use wtctl_config::{Config, Template, Value};
-use wtctl_model::{ListedVaultValue, VaultName};
+use wtctl_model::{ListedVaultValue, VaultName, VaultSource};
 
 /// Why the vault gives no value for a reference.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -11,18 +11,33 @@ pub(crate) enum NoVaultValue {
     Missing(VaultName),
     #[error("the vault cannot decrypt its value {0}; store it again with `wtctl vault set {0}`")]
     Unreadable(VaultName),
+    /// That of the project does not take its place.
+    #[error(
+        "the vault cannot decrypt the value {0} of this environment; store it again with \
+         `wtctl vault set {0} --environment`, or go back to that of the project with \
+         `wtctl vault remove {0} --environment`"
+    )]
+    OwnUnreadable(VaultName),
 }
 
 impl NoVaultValue {
+    /// Why nothing comes of a value that is stored but cannot be decrypted.
+    pub(crate) const fn unreadable(name: VaultName, source: VaultSource) -> Self {
+        match source {
+            VaultSource::Project => Self::Unreadable(name),
+            VaultSource::Environment => Self::OwnUnreadable(name),
+        }
+    }
+
     pub(crate) const fn name(&self) -> &VaultName {
         match self {
-            Self::Missing(name) | Self::Unreadable(name) => name,
+            Self::Missing(name) | Self::Unreadable(name) | Self::OwnUnreadable(name) => name,
         }
     }
 }
 
 /// How the config and the vault stand with a value.
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Standing {
     pub(crate) name: VaultName,
     pub(crate) state: State,
@@ -30,23 +45,49 @@ pub(crate) struct Standing {
     pub(crate) used: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum State {
-    Stored,
+    Stored(VaultSource),
     Missing,
     /// It is stored, but cannot be decrypted.
-    Unreadable,
+    Unreadable(VaultSource),
 }
 
 impl Standing {
     /// There is something when the config refers to the value and does not get it.
     pub(crate) fn gap(&self) -> Option<NoVaultValue> {
-        match self.state {
-            State::Missing if self.used => Some(NoVaultValue::Missing(self.name.clone())),
-            State::Unreadable if self.used => Some(NoVaultValue::Unreadable(self.name.clone())),
-            State::Stored | State::Missing | State::Unreadable => None,
+        let name = || self.name.clone();
+        let gap = match self.state {
+            State::Stored(_) => None,
+            State::Missing => Some(NoVaultValue::Missing(name())),
+            State::Unreadable(source) => Some(NoVaultValue::unreadable(name(), source)),
+        };
+        gap.filter(|_| self.used)
+    }
+}
+
+impl Serialize for Standing {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Fields<'a> {
+            name: &'a VaultName,
+            state: &'static str,
+            source: Option<VaultSource>,
+            used: bool,
         }
+
+        let (state, source) = match self.state {
+            State::Stored(source) => ("stored", Some(source)),
+            State::Missing => ("missing", None),
+            State::Unreadable(source) => ("unreadable", Some(source)),
+        };
+        let fields = Fields {
+            name: &self.name,
+            state,
+            source,
+            used: self.used,
+        };
+        fields.serialize(serializer)
     }
 }
 
@@ -68,15 +109,21 @@ pub(crate) fn standings(config: &Config, listed: Vec<ListedVaultValue>) -> Vec<S
         .collect();
     let mut standings: Vec<_> = listed
         .into_iter()
-        .map(|ListedVaultValue { name, is_readable }| Standing {
-            state: if is_readable {
-                State::Stored
-            } else {
-                State::Unreadable
+        .map(
+            |ListedVaultValue {
+                 name,
+                 source,
+                 is_readable,
+             }| Standing {
+                state: if is_readable {
+                    State::Stored(source)
+                } else {
+                    State::Unreadable(source)
+                },
+                used: used.remove(&name),
+                name,
             },
-            used: used.remove(&name),
-            name,
-        })
+        )
         .collect();
     standings.extend(used.into_iter().map(|name| Standing {
         name: name.clone(),

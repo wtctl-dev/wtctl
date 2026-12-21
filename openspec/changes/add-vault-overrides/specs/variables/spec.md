@@ -36,3 +36,13 @@ environment has none.
 - **WHEN** a value is stored for the project and another one for the environment,
   and `wtctl exec` runs a program in its worktree
 - **THEN** the program has the value of the environment
+
+#### Scenario: Many long values
+- **WHEN** a namespace refers to several values of the greatest length, which are more
+  than 1 MiB together, and `wtctl env` is run
+- **THEN** it prints all of them
+
+#### Scenario: The worktree is detached meanwhile
+- **WHEN** an environment has a value of its own, and is removed while `wtctl exec`
+  reads the values
+- **THEN** the command fails with the error code `not_attached`, and starts no program

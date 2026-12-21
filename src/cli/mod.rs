@@ -86,9 +86,13 @@ pub(crate) async fn run(args: &[OsString]) -> Outcome {
         Command::Shell { namespace } => output::failure(&exec::shell(namespace).await, format),
         Command::Rotate(args) => report(rotate::rotate(args).await, format),
         Command::Vault { command } => match command {
-            VaultCommand::Set { name } => report(vault::set(name).await, format),
+            VaultCommand::Set { name, environment } => {
+                report(vault::set(name, environment).await, format)
+            }
             VaultCommand::List => report(vault::list_values().await, format),
-            VaultCommand::Remove { name } => report(vault::remove(name).await, format),
+            VaultCommand::Remove { name, environment } => {
+                report(vault::remove(name, environment).await, format)
+            }
         },
         Command::Schema => output::success(&schema::Schema, format),
         Command::Validate => report(validate::validate().await, format),

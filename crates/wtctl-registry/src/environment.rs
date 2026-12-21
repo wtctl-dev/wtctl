@@ -4,7 +4,7 @@ use rusqlite::{OptionalExtension, Row, Transaction};
 use wtctl_model::{EnvironmentRecord, Id};
 
 use crate::generated_value::Values;
-use crate::{ChangeError, Registry};
+use crate::{ChangeError, Registry, vault_value};
 
 /// The environments of every project.
 impl Registry {
@@ -91,6 +91,7 @@ impl Registry {
         let vault = Arc::clone(&self.vault);
         self.change(move |transaction| {
             Values::new(transaction, &vault, &id).destroy_all()?;
+            vault_value::destroy_all_of(transaction, &id)?;
             let removed = transaction
                 .query_row(
                     "DELETE FROM environment WHERE id = ?1

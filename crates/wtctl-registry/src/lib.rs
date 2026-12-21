@@ -102,6 +102,8 @@ pub enum ChangeError {
     NoRandomBytes(#[from] getrandom::Error),
     #[error("every port is taken or in use")]
     NoFreePort,
+    #[error("there is no such environment")]
+    NoEnvironment,
     #[error("cannot encrypt a value: {0}")]
     NotSealed(#[from] SealError),
 }
@@ -247,7 +249,7 @@ mod tests {
         let created = fs::read(&path).unwrap();
 
         let registry = testing::open(dir.path()).await;
-        assert_eq!(registry.layout(), 5);
+        assert_eq!(registry.layout(), 6);
         assert_eq!(fs::read(&path).unwrap(), created);
     }
 

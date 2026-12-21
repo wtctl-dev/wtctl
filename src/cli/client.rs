@@ -6,7 +6,7 @@ use tokio::io::AsyncReadExt;
 use tokio::time::{sleep, timeout};
 use wtctl_model::{
     EnvironmentRecord, GeneratedValue, ListedValue, ListedVaultValue, Rotation, Scope,
-    StoredVaultValue, VaultName, VaultValue, WantedValue,
+    StoredVaultValue, VaultName, VaultScope, VaultValue, WantedValue,
 };
 use wtctl_platform::{ConnectError, Directories, Stream};
 
@@ -96,6 +96,9 @@ pub(super) async fn send(socket: &Path, request: Request) -> Result<Answered, Er
         Answer::Error {
             kind: ErrorKind::NoFreePort,
         } => Err(Error::NoFreePort),
+        Answer::Error {
+            kind: ErrorKind::NoEnvironment,
+        } => Err(Error::EnvironmentGone),
     }
 }
 
@@ -188,43 +191,42 @@ pub(super) async fn values(environment: String) -> Result<Vec<ListedValue>, Erro
     Ok(send(&socket, request).await?.found.listed)
 }
 
-/// Stores a value in the vault for `project`, in the place of the one that is there.
+/// Stores a value in the vault, in the place of the one that the scope has.
 pub(super) async fn set_vault_value(
-    project: String,
+    scope: VaultScope,
     name: VaultName,
     value: VaultValue,
 ) -> Result<(), Error> {
     let socket = Directories::from_env()?.socket();
-    let request = Request::SetVaultValue {
-        project,
-        name,
-        value,
-    };
+    let request = Request::SetVaultValue { scope, name, value };
     send(&socket, request).await?;
     Ok(())
 }
 
-/// Removes a value of `project` from the vault, and returns whether there was one.
-pub(super) async fn remove_vault_value(project: String, name: VaultName) -> Result<bool, Error> {
+/// Removes a value of the scope from the vault, and returns whether there was one. When
+/// the request was sent again and there is none, the first one has most likely removed
+/// it, and its answer was lost.
+pub(super) async fn remove_vault_value(scope: VaultScope, name: VaultName) -> Result<bool, Error> {
     let socket = Directories::from_env()?.socket();
-    let request = Request::RemoveVaultValue { project, name };
-    Ok(send(&socket, request).await?.found.vault_value_removed)
+    let request = Request::RemoveVaultValue { scope, name };
+    let answered = send(&socket, request).await?;
+    Ok(answered.found.vault_value_removed || answered.is_repeat)
 }
 
-/// What the vault has for `project` under these names.
+/// The values that apply in the scope, of these names.
 pub(super) async fn vault_values(
-    project: String,
+    scope: VaultScope,
     names: Vec<VaultName>,
 ) -> Result<Vec<StoredVaultValue>, Error> {
     let socket = Directories::from_env()?.socket();
-    let request = Request::ReadVaultValues { project, names };
+    let request = Request::ReadVaultValues { scope, names };
     Ok(send(&socket, request).await?.found.vault_values)
 }
 
-/// The names of all that the vault has for `project`.
-pub(super) async fn list_vault_values(project: String) -> Result<Vec<ListedVaultValue>, Error> {
+/// The names of all values that apply in the scope.
+pub(super) async fn list_vault_values(scope: VaultScope) -> Result<Vec<ListedVaultValue>, Error> {
     let socket = Directories::from_env()?.socket();
-    let request = Request::ListVaultValues { project };
+    let request = Request::ListVaultValues { scope };
     Ok(send(&socket, request).await?.found.listed_vault_values)
 }
 

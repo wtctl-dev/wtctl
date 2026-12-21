@@ -54,6 +54,20 @@ impl State {
         })
     }
 
+    /// The environment and the config that was chosen, for a command that needs an
+    /// attached worktree. `root` is that of the worktree.
+    pub(super) fn attached(self, root: &Path) -> Result<(String, Option<PathBuf>), Error> {
+        let worktree = root.to_owned();
+        match self {
+            Self::Attached {
+                environment,
+                config,
+            } => Ok((environment, config)),
+            Self::Copied => Err(Error::WorktreeCopied { worktree }),
+            Self::NotAttached | Self::Unknown { .. } => Err(Error::NotAttached { worktree }),
+        }
+    }
+
     pub(super) fn environment(&self) -> Option<&str> {
         match self {
             Self::Attached { environment, .. } => Some(environment),

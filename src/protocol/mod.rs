@@ -14,7 +14,7 @@ use std::ops::Not;
 
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite};
-use wtctl_model::{EnvironmentRecord, GeneratedValue, Rotation, Scope, WantedValue};
+use wtctl_model::{EnvironmentRecord, GeneratedValue, ListedValue, Rotation, Scope, WantedValue};
 
 pub(crate) use line::Error;
 
@@ -65,7 +65,8 @@ pub(crate) enum Request {
         wanted: Vec<WantedValue>,
         scope: Scope,
     },
-    /// The answer holds every value that the environment has.
+    /// The answer lists every value that the environment has, a secret without its
+    /// text.
     ListValues {
         environment: String,
     },
@@ -128,9 +129,12 @@ pub(crate) enum Answer {
         /// `Request::ListEnvironments` and `Request::RemoveEnvironment` hold.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         records: Vec<EnvironmentRecord>,
-        /// The values that a request about them asked for.
+        /// Only the answer to `Request::MakeValues` holds them.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         values: Vec<GeneratedValue>,
+        /// Only the answer to `Request::ListValues` holds them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        listed: Vec<ListedValue>,
         /// Only the answer to `Request::RotateValues` holds it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rotation: Option<Rotation>,

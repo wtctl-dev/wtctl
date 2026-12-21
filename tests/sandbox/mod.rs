@@ -72,6 +72,10 @@ impl Sandbox {
         self.path.join("state/wtctl/wtctl.db")
     }
 
+    pub(crate) fn key(&self) -> PathBuf {
+        self.path.join("state/wtctl/vault.key")
+    }
+
     /// Creates a repository without commits, whose current branch is `branch`.
     pub(crate) fn repository(&self, name: &str, branch: &str) -> PathBuf {
         self.git(&self.path, &["init", "--quiet", "-b", branch, name]);
@@ -120,13 +124,15 @@ impl Sandbox {
 
     /// A program whose output can be compared with a snapshot. There, `[SOCKET]`
     /// stands for the path of the socket, `[LOG]` for that of the log file,
-    /// `[DATABASE]` for that of the database, `[DIR]` for that of the sandbox,
-    /// and `[VERSION]` for the package's version.
+    /// `[DATABASE]` for that of the database, `[KEY]` for that of the key of the
+    /// vault, `[DIR]` for that of the sandbox, and `[VERSION]` for the package's
+    /// version.
     pub(crate) fn command(&self, program: impl AsRef<OsStr>) -> Command {
         let mut redactions = Redactions::new();
         redactions.insert("[SOCKET]", self.socket()).unwrap();
         redactions.insert("[LOG]", self.log()).unwrap();
         redactions.insert("[DATABASE]", self.database()).unwrap();
+        redactions.insert("[KEY]", self.key()).unwrap();
         redactions.insert("[DIR]", self.path.clone()).unwrap();
         redactions
             .insert("[VERSION]", env!("CARGO_PKG_VERSION"))
@@ -152,9 +158,11 @@ impl Sandbox {
     /// Runs a server, and returns once it listens.
     pub(crate) fn serve(&self, args: &[&str]) -> Server {
         let mut server = self.spawn(args);
-        let mut line = String::new();
-        server.log.read_line(&mut line).unwrap();
-        assert!(line.contains(" listening on "), "{line}");
+        let mut log = String::new();
+        // A server that finds no key for its vault says first that it made one.
+        while !log.contains(" listening on ") {
+            assert_ne!(server.log.read_line(&mut log).unwrap(), 0, "{log}");
+        }
         server
     }
 

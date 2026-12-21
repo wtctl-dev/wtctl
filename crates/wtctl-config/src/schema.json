@@ -9,7 +9,7 @@
       "namespace": "root",
       "variables": {
         "PORT": { "generate": "port", "range": "web" },
-        "SESSION_KEY": { "generate": "text", "length": 64 },
+        "SESSION_KEY": { "generate": "text", "length": 64, "secret": true },
         "CACHE_PREFIX": "shop-${environment.id}",
         "LOG_LEVEL": "debug"
       }
@@ -216,7 +216,7 @@
       "type": "object",
       "properties": {
         "generate": {
-          "description": "What to make. `port` is a port number that no other environment has. `text` is a random text of lower-case letters and digits. It is stored without encryption.",
+          "description": "What to make. `port` is a port number that no other environment has. `text` is a random text of lower-case letters and digits.",
           "enum": ["port", "text"],
           "examples": ["port"]
         }
@@ -256,6 +256,11 @@
           "maximum": 1024,
           "pattern": "^0*([1-9][0-9]{0,2}|10[01][0-9]|102[0-4])$",
           "examples": [64]
+        },
+        "secret": {
+          "description": "Whether the text is a secret, such as a key. The server then stores it encrypted. It is still given to the app and printed by `wtctl env`. Without it, the text is stored as it is.",
+          "enum": [true, false, "true", "True", "TRUE", "false", "False", "FALSE"],
+          "examples": [true]
         }
       },
       "additionalProperties": false

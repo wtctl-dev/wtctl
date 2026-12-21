@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use rusqlite::{OptionalExtension, Row, Transaction};
 use wtctl_model::{EnvironmentRecord, Id};
 
@@ -86,8 +88,9 @@ impl Registry {
         &self,
         id: String,
     ) -> Result<Option<EnvironmentRecord>, ChangeError> {
+        let vault = Arc::clone(&self.vault);
         self.change(move |transaction| {
-            Values::new(transaction, &id).destroy_all()?;
+            Values::new(transaction, &vault, &id).destroy_all()?;
             let removed = transaction
                 .query_row(
                     "DELETE FROM environment WHERE id = ?1
@@ -147,10 +150,11 @@ pub(crate) fn record_use(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::open;
 
     async fn registry() -> (tempfile::TempDir, Registry) {
         let dir = tempfile::tempdir().unwrap();
-        let registry = Registry::open(dir.path().join("wtctl.db")).await.unwrap();
+        let registry = open(dir.path()).await;
         (dir, registry)
     }
 

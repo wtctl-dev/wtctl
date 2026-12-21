@@ -53,7 +53,7 @@ synced too. A file with a wider mode is closed to others, as the database is.
 | --- | --- |
 | is not there | makes a new key |
 | holds a key | uses it, whether or not it fits the values |
-| cannot be read, or holds something else | does not start |
+| cannot be read, is a link that leads nowhere, or holds something else | does not start |
 
 In the last case the key may still be somewhere, for example in a backup or in a
 file that `sudo` left behind. Replacing it would destroy the chance to get it back.
@@ -97,8 +97,8 @@ too.
    generated_value    the table; stores the bytes that the vault gives
 ```
 
-`Vault::open(path)` returns the vault or why it cannot be used. It has `seal`,
-which gives `Sealed` bytes, and `open`, which gives the text, or nothing when it
+`Vault::load(path)` returns the vault or why it cannot be used. It has `seal`,
+which gives `Sealed` bytes, and `unseal`, which gives the text, or nothing when it
 cannot be decrypted. `Registry::open` takes the path of the key next to that of
 the database, and opens the vault first. A key that cannot be used is one more
 reason why it fails, so the server needs no code of its own for it.
@@ -117,6 +117,10 @@ A step of the layout builds `generated_value` anew. `value` can then be empty,
 and a new column `sealed` holds the encrypted bytes. A constraint says that a row
 has exactly one of the two. In Rust, that is an enum, `Kept::Plain` or
 `Kept::Sealed`, and only the module `store` knows the columns.
+
+SQLite overwrites what is deleted with zeros (`secure_delete`). By default, it
+would leave the encrypted bytes of a removed value in the file, and the key still
+opens them.
 
 The options of the generator, `secret` included, stay readable. The rule that a
 changed option replaces the value then works without a change.

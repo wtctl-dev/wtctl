@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use tokio::io::AsyncReadExt;
 use tokio::time::{sleep, timeout};
-use wtctl_model::{EnvironmentRecord, GeneratedValue, Rotation, Scope, WantedValue};
+use wtctl_model::{EnvironmentRecord, GeneratedValue, ListedValue, Rotation, Scope, WantedValue};
 use wtctl_platform::{ConnectError, Directories, Stream};
 
 use super::error::Error;
@@ -29,8 +29,10 @@ pub(super) struct Answered {
     environments: Vec<String>,
     /// What it keeps of the environments it was asked about.
     records: Vec<EnvironmentRecord>,
-    /// The values it was asked for.
+    /// The values it was asked to make.
     values: Vec<GeneratedValue>,
+    /// The values it was asked to list.
+    listed: Vec<ListedValue>,
     /// The values it has replaced and removed, if it was asked to.
     rotation: Option<Rotation>,
     /// The request was sent again, after a connection that may have carried it
@@ -80,6 +82,7 @@ pub(super) async fn send(socket: &Path, request: Request) -> Result<Answered, Er
             environments,
             records,
             values,
+            listed,
             rotation,
         } => Ok(Answered {
             version: reply.version,
@@ -88,6 +91,7 @@ pub(super) async fn send(socket: &Path, request: Request) -> Result<Answered, Er
             environments,
             records,
             values,
+            listed,
             rotation,
             is_repeat,
             stream,
@@ -190,11 +194,11 @@ pub(super) async fn rotate_values(
     Ok(send(&socket, request).await?.rotation)
 }
 
-/// Asks for every value that the environment has.
-pub(super) async fn values(environment: String) -> Result<Vec<GeneratedValue>, Error> {
+/// Asks for every value that the environment has. A secret comes without its text.
+pub(super) async fn values(environment: String) -> Result<Vec<ListedValue>, Error> {
     let socket = Directories::from_env()?.socket();
     let request = Request::ListValues { environment };
-    Ok(send(&socket, request).await?.values)
+    Ok(send(&socket, request).await?.listed)
 }
 
 /// The server has answered something that cannot be true.

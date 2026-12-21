@@ -22,7 +22,7 @@ use wtctl_model::ErrorCode;
 use wtctl_platform::{
     Caller, ClaimError, Directories, Listener, NoDirectories, ServerLock, StopSignals,
 };
-use wtctl_registry::{OpenError, Reason, Registry};
+use wtctl_registry::{Files, OpenError, Reason, Registry};
 
 /// How long to wait after the system fails to hand over a connection, for
 /// example because too many files are open, so that the server does not spin.
@@ -57,7 +57,7 @@ impl Error {
         match self {
             Self::Claim(ClaimError::AlreadyRunning) => ErrorCode::ServerAlreadyRunning,
             Self::SocketLost(_) => ErrorCode::ServerSocketLost,
-            Self::Registry(OpenError {
+            Self::Registry(OpenError::Database {
                 reason: Reason::TooNew { .. },
                 ..
             }) => ErrorCode::DatabaseTooNew,
@@ -79,7 +79,17 @@ pub(crate) async fn run() -> Result<(), Error> {
     let listener = Listener::bind(lock, &directories)?;
     // Opening the database can take a while. The socket comes first, so that a
     // caller waits for an answer, and does not conclude that no server is there.
-    let registry = Arc::new(Registry::open(directories.database()).await?);
+    let files = Files {
+        database: directories.database(),
+        key: directories.key(),
+    };
+    let registry = Arc::new(Registry::open(files).await?);
+    if registry.has_new_key() {
+        info!(
+            "made a new key for the vault, {}",
+            directories.key().display()
+        );
+    }
     info!("listening on {}", listener.path().display());
 
     let mut connections = JoinSet::new();

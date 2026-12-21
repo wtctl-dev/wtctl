@@ -4,7 +4,8 @@
 //! program independent of whoever started it, how a program takes the place of
 //! this one, how to find out whether a port is in use, and what it takes to have
 //! the server started at login. It also holds the number that tells a file from its
-//! copy, and the form that a path has outside wtctl.
+//! copy, the form that a path has outside wtctl, and files that only their owner
+//! can open.
 //!
 //! It knows nothing about what is said over the endpoint, and it does not
 //! print.
@@ -18,18 +19,20 @@ mod lock;
 mod log_file;
 mod path;
 mod port;
+mod private_file;
 mod replace;
 mod signals;
 
 pub use auto_start::{Content, ContentError, Harmless, Invocation, Registration};
 pub use detach::detach;
-pub use directories::{Directories, NoDirectories, create_private_file};
+pub use directories::{Directories, NoDirectories};
 pub use endpoint::{Caller, ConnectError, Listener, Stream, connect};
 pub use file_number::file_number;
 pub use lock::{AutoStartLock, ServerLock};
 pub use log_file::open_log;
 pub use path::path_from_bytes;
 pub use port::is_port_in_use;
+pub use private_file::{create_private_file, read_private_file, write_private_file};
 pub use replace::replace;
 pub use signals::StopSignals;
 

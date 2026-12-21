@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
 use tracing::warn;
-use wtctl_model::{EnvironmentRecord, GeneratedValue, Rotation};
+use wtctl_model::{EnvironmentRecord, GeneratedValue, ListedValue, Rotation};
 use wtctl_platform::Stream;
-use wtctl_registry::{ChangeError, Registry};
+use wtctl_registry::{ChangeError, MadeValues, Registry};
 
 use crate::protocol::{self, Answer, Asker, Database, ErrorKind, Incoming, Request};
 
@@ -27,6 +27,7 @@ pub(super) async fn handle(
                     environments,
                     records,
                     values,
+                    listed,
                     rotation,
                 }) => Answer::Ok {
                     stopping,
@@ -34,6 +35,7 @@ pub(super) async fn handle(
                     environments,
                     records,
                     values,
+                    listed,
                     rotation,
                 },
                 Err(ChangeError::NoFreePort) => {
@@ -72,6 +74,7 @@ struct Found {
     environments: Vec<String>,
     records: Vec<EnvironmentRecord>,
     values: Vec<GeneratedValue>,
+    listed: Vec<ListedValue>,
     rotation: Option<Rotation>,
 }
 
@@ -114,7 +117,13 @@ async fn carry_out(request: Request, registry: &Registry) -> Result<Found, Chang
             path,
         } => {
             let made = registry.make_values(environment.clone(), wanted, path);
-            if let Some(values) = made.await? {
+            if let Some(MadeValues { values, lost }) = made.await? {
+                if lost > 0 {
+                    warn!(
+                        "replaced {lost} of the secrets of environment {environment}, which could \
+                         not be decrypted"
+                    );
+                }
                 found.environments = vec![environment];
                 found.values = values;
             }
@@ -127,7 +136,7 @@ async fn carry_out(request: Request, registry: &Registry) -> Result<Found, Chang
             found.rotation = registry.rotate_values(environment, wanted, scope).await?;
         }
         Request::ListValues { environment } => {
-            found.values = registry.values(environment).await?;
+            found.listed = registry.values(environment).await?;
         }
     }
     Ok(found)

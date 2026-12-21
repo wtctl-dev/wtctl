@@ -18,7 +18,7 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 use snapbox::str;
 
-use sandbox::Sandbox;
+use sandbox::{Sandbox, Server};
 
 const TWO_PORTS: &str = "project: w8n3r6ty
 namespaces:
@@ -129,6 +129,49 @@ fn every_worktree_has_a_text_of_its_own() {
 }
 
 #[test]
+fn a_secret_stays_until_its_key_is_lost() {
+    let sandbox = Sandbox::new();
+    let server = sandbox.serve(&[]);
+    let secret = "KEY: {generate: text, secret: true}, COOKIE: 'v1:${KEY}', PORT: {generate: port}";
+    let project = sandbox.project(&config(secret));
+    sandbox.wtctl_in(&project, &["attach"]).code(0);
+    let values = || {
+        let args = ["exec", "/bin/sh", "-c", "echo $KEY $COOKIE $PORT"];
+        let output = sandbox.wtctl_in(&project, &args).code(0);
+        let printed = String::from_utf8(output.get_output().stdout.clone()).unwrap();
+        let [key, cookie, port] = printed.split_whitespace().collect::<Vec<_>>()[..] else {
+            panic!("{printed}");
+        };
+        assert_eq!((key.len(), cookie), (32, format!("v1:{key}").as_str()));
+        (key.to_owned(), port.to_owned())
+    };
+    let restart = |server: Server, before: &dyn Fn()| {
+        sandbox.wtctl(&["server", "stop"]).code(0);
+        server.exited();
+        before();
+        sandbox.serve(&[])
+    };
+
+    let made = values();
+    let server = restart(server, &|| {});
+    assert_eq!(values(), made);
+
+    let _server = restart(server, &|| fs::remove_file(sandbox.key()).unwrap());
+    let again = values();
+    assert_ne!(again.0, made.0);
+    assert_eq!(again.1, made.1);
+    assert_eq!(values(), again);
+
+    // Nobody but the app needs to see it, but it is still there.
+    write(&project, &config("A: 1"));
+    let status = sandbox.data(&project, &["status"]);
+    let names: Vec<_> = status["leftovers"].as_array().unwrap().iter().collect();
+    assert_eq!(names.len(), 2, "{status}");
+    assert_eq!(names[0], &json!({"namespace": "app", "name": "KEY"}));
+    assert!(!status.to_string().contains(&again.0));
+}
+
+#[test]
 fn a_port_follows_the_config() {
     let sandbox = Sandbox::new();
     let _server = sandbox.serve(&[]);
@@ -224,6 +267,7 @@ fn without_a_free_port_nothing_is_attached() {
              WITH RECURSIVE port (n) AS
              (SELECT 26000 UNION ALL SELECT n + 1 FROM port WHERE n < 29999)
              INSERT INTO generated_value
+             (environment, namespace, variable, kind, options, value)
              SELECT 'other', 'app', 'P' || n, 'port', '{"range":"common"}', n FROM port;"#,
         )
         .unwrap();

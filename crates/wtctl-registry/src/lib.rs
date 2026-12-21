@@ -1,5 +1,5 @@
-//! The durable record of wtctl: the database, the layout of what is in it, and
-//! the one way to change it.
+//! The durable record of wtctl: the database, the layout of what is in it, the one
+//! way to change it, and the vault for what is secret in it.
 //!
 //! Only the server uses this crate. The CLI asks the server instead, so that no
 //! second process ever has the database open.
@@ -7,6 +7,9 @@
 mod environment;
 mod generated_value;
 mod layout;
+#[cfg(test)]
+mod testing;
+mod vault;
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -18,6 +21,10 @@ use rusqlite_migration::M;
 use tokio::sync::Mutex;
 use tokio::task::{JoinError, spawn_blocking};
 use tokio::time::timeout;
+
+pub use generated_value::MadeValues;
+pub use vault::{KeyError, KeyProblem, SealError};
+use vault::{KeyOrigin, Vault};
 
 /// How long a change waits for those before it, and then for another program that
 /// has the database locked, which it can do once to begin and once to commit.
@@ -32,13 +39,27 @@ pub struct Registry {
     connection: Arc<Mutex<Connection>>,
     path: PathBuf,
     layout: usize,
+    vault: Arc<Vault>,
+    key_origin: KeyOrigin,
 }
 
+/// Where the registry is kept.
+#[derive(Debug, Clone)]
+pub struct Files {
+    pub database: PathBuf,
+    /// The key that its secret values are encrypted with.
+    pub key: PathBuf,
+}
+
+/// Why the registry cannot be opened.
 #[derive(Debug, thiserror::Error)]
-#[error("cannot use the database {}: {reason}", path.display())]
-pub struct OpenError {
-    pub path: PathBuf,
-    pub reason: Reason,
+pub enum OpenError {
+    #[error(transparent)]
+    Key(#[from] KeyError),
+    #[error("cannot use the database {}: {reason}", path.display())]
+    Database { path: PathBuf, reason: Reason },
+    #[error("opening the database was cut short: {0}")]
+    CutShort(#[from] JoinError),
 }
 
 /// Why the database cannot be used.
@@ -55,8 +76,6 @@ pub enum Reason {
          and this one knows no version above {newest}"
     )]
     TooNew { found: usize, newest: usize },
-    #[error("opening it was cut short: {0}")]
-    CutShort(#[from] JoinError),
 }
 
 impl From<rusqlite_migration::Error> for Reason {
@@ -82,24 +101,40 @@ pub enum ChangeError {
     NoRandomBytes(#[from] getrandom::Error),
     #[error("every port is taken or in use")]
     NoFreePort,
+    #[error("cannot encrypt a value: {0}")]
+    NotSealed(#[from] SealError),
 }
 
 impl Registry {
-    /// Opens the database at `path`, or creates it, and brings its layout up to
-    /// date.
-    pub async fn open(path: PathBuf) -> Result<Self, OpenError> {
-        let file = path.clone();
-        let opened = spawn_blocking(move || open(&file, layout::STEPS))
-            .await
-            .unwrap_or_else(|error| Err(error.into()));
-        match opened {
-            Ok((connection, layout)) => Ok(Self {
+    /// Opens the database, or creates it, and brings its layout up to date. The key
+    /// is made too when there is none.
+    pub async fn open(files: Files) -> Result<Self, OpenError> {
+        let Files { database, key } = files;
+        let path = database.clone();
+        let opened = spawn_blocking(move || {
+            // The key comes first, so that nothing is changed when it cannot be used.
+            let (vault, key_origin) = Vault::load(&key)?;
+            let (connection, layout) =
+                open(&database, layout::STEPS).map_err(|reason| OpenError::Database {
+                    path: database,
+                    reason,
+                })?;
+            Ok(Self {
                 connection: Arc::new(Mutex::new(connection)),
                 path,
                 layout,
-            }),
-            Err(reason) => Err(OpenError { path, reason }),
-        }
+                vault: Arc::new(vault),
+                key_origin,
+            })
+        });
+        opened.await?
+    }
+
+    /// Whether the key was made when the registry was opened. A secret from before
+    /// cannot be decrypted then.
+    #[must_use]
+    pub fn has_new_key(&self) -> bool {
+        self.key_origin == KeyOrigin::Made
     }
 
     #[must_use]
@@ -157,6 +192,9 @@ fn open(path: &Path, steps: &[M<'_>]) -> Result<(Connection, usize), Reason> {
     // On macOS, a plain sync leaves the data in the disk's own cache.
     connection.pragma_update(None, "fullfsync", true)?;
     connection.pragma_update(None, "foreign_keys", true)?;
+    // Otherwise a secret that was removed stays in the file until its place is used
+    // again, and the key still opens it.
+    connection.pragma_update(None, "secure_delete", true)?;
 
     let layout = layout::update(&mut connection, found, steps)?;
     // Only now, because a server that starts can wait longer than a caller.
@@ -202,13 +240,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("wtctl.db");
 
-        drop(Registry::open(path.clone()).await.unwrap());
+        drop(testing::open(dir.path()).await);
         let mode = fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
         let created = fs::read(&path).unwrap();
 
-        let registry = Registry::open(path.clone()).await.unwrap();
-        assert_eq!(registry.layout(), 3);
+        let registry = testing::open(dir.path()).await;
+        assert_eq!(registry.layout(), 4);
         assert_eq!(fs::read(&path).unwrap(), created);
     }
 
@@ -217,7 +255,7 @@ mod tests {
     async fn changes_fail_in_time_while_another_program_has(lock: &str) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("wtctl.db");
-        let registry = Arc::new(Registry::open(path.clone()).await.unwrap());
+        let registry = Arc::new(testing::open(dir.path()).await);
         let other = Connection::open(path).unwrap();
         other.execute_batch(lock).unwrap();
 
@@ -254,8 +292,7 @@ mod tests {
     #[tokio::test]
     async fn a_change_is_kept_whole_or_not_at_all() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("wtctl.db");
-        let registry = Registry::open(path.clone()).await.unwrap();
+        let registry = testing::open(dir.path()).await;
 
         registry
             .change(|transaction| {
@@ -275,7 +312,7 @@ mod tests {
         assert_eq!(names(&registry).await, ["kept"]);
 
         drop(registry);
-        let registry = Registry::open(path).await.unwrap();
+        let registry = testing::open(dir.path()).await;
         assert_eq!(names(&registry).await, ["kept"]);
     }
 }

@@ -70,7 +70,8 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::Registry;
-    use crate::generated_value::store::Stored;
+    use crate::generated_value::store::{Kept, Stored};
+    use crate::testing::open;
 
     /// Gives every one of these ports that is free to an environment of its own,
     /// and returns the ID of that.
@@ -92,7 +93,7 @@ pub(crate) mod tests {
                         generator: Generator::Port {
                             range: PortRange::Common,
                         },
-                        value: port.to_string(),
+                        value: Kept::Plain(port.to_string()),
                     };
                     store.insert(&environment, &name, &stored)?;
                 }
@@ -105,7 +106,7 @@ pub(crate) mod tests {
 
     async fn registry() -> (tempfile::TempDir, Registry) {
         let dir = tempfile::tempdir().unwrap();
-        let registry = Registry::open(dir.path().join("wtctl.db")).await.unwrap();
+        let registry = open(dir.path()).await;
         (dir, registry)
     }
 

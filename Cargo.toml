@@ -51,6 +51,8 @@ repository = "https://github.com/wtctl-dev/wtctl"
 # Every dependency's version is written here, once. A crate takes one with
 # `<name>.workspace = true`, and may add features of its own.
 [workspace.dependencies]
+# Encrypts the values of the vault. It is written in Rust.
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
 # Without its `color` feature, clap renders plain text only.
 clap = { version = "4.6", default-features = false, features = ["derive", "error-context", "help", "std", "suggestions", "usage"] }
 close_fds = "0.3"

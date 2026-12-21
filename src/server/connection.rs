@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use tracing::warn;
 use wtctl_platform::Stream;
-use wtctl_registry::{ChangeError, MadeValues, Registry};
+use wtctl_registry::{ChangeError, MadeValues, RecordedResource, Registry};
 
 use crate::protocol::{self, Answer, Asker, Database, ErrorKind, Found, Incoming, Request};
 
@@ -16,12 +16,12 @@ pub(super) async fn handle(
 ) -> Option<Stream> {
     let (answer, wait) = match protocol::read_request(&mut stream).await {
         Ok(Incoming::Request(request)) => {
-            let wait = stopping || request == Request::Stop;
-            let database = (request == Request::Status).then(|| Database {
+            let wait = stopping || *request == Request::Stop;
+            let database = (*request == Request::Status).then(|| Database {
                 path: registry.path().display().to_string(),
                 layout: registry.layout(),
             });
-            let answer = match carry_out(request, &registry).await {
+            let answer = match carry_out(*request, &registry).await {
                 Ok(found) => Answer::Ok {
                     stopping,
                     database,
@@ -35,6 +35,11 @@ pub(super) async fn handle(
                 // It is no failure of the server: the worktree was detached.
                 Err(ChangeError::NoEnvironment) => {
                     let kind = ErrorKind::NoEnvironment;
+                    Answer::Error { kind }
+                }
+                // Nor is this: another command recorded one meanwhile.
+                Err(ChangeError::HasResources) => {
+                    let kind = ErrorKind::HasResources;
                     Answer::Error { kind }
                 }
                 Err(error) => {
@@ -88,12 +93,12 @@ async fn carry_out(request: Request, registry: &Registry) -> Result<Found, Chang
         Request::ListEnvironments { project } => {
             found.records = registry.environments(project).await?;
         }
-        Request::RemoveEnvironment { environment } => {
-            found.records = registry
-                .remove_environment(environment)
-                .await?
-                .into_iter()
-                .collect();
+        Request::RemoveEnvironment {
+            environment,
+            resources,
+        } => {
+            let removed = registry.remove_environment(environment, resources).await?;
+            found.records = removed.into_iter().collect();
         }
         Request::MakeValues {
             environment,
@@ -102,12 +107,7 @@ async fn carry_out(request: Request, registry: &Registry) -> Result<Found, Chang
         } => {
             let made = registry.make_values(environment.clone(), wanted, path);
             if let Some(MadeValues { values, lost }) = made.await? {
-                if lost > 0 {
-                    warn!(
-                        "replaced {lost} of the secrets of environment {environment}, which could \
-                         not be decrypted"
-                    );
-                }
+                warn_of_lost(lost, &environment);
                 found.environments = vec![environment];
                 found.values = values;
             }
@@ -134,6 +134,45 @@ async fn carry_out(request: Request, registry: &Registry) -> Result<Found, Chang
         Request::ListVaultValues { scope } => {
             found.listed_vault_values = registry.list_vault_values(scope).await?;
         }
+        Request::RecordResource {
+            environment,
+            record,
+            wanted,
+            secrets,
+        } => {
+            let recorded = registry.record_resource(environment.clone(), record, wanted, secrets);
+            let RecordedResource { resource, lost } = recorded.await?;
+            warn_of_lost(lost, &environment);
+            found.resources = vec![resource];
+        }
+        Request::FinishResource {
+            environment,
+            resource,
+        } => {
+            found.resource_finished = registry.finish_resource(environment, resource).await?;
+        }
+        Request::ForgetResource {
+            environment,
+            resource,
+        } => {
+            registry.forget_resource(environment, resource).await?;
+        }
+        Request::ListResources { environment } => {
+            found.listed_resources = registry.resources(environment).await?;
+        }
+        Request::ReadResources { environment } => {
+            found.resources = registry.read_resources(environment).await?;
+        }
     }
     Ok(found)
+}
+
+/// Says how many secrets of the environment were made again, if there were any.
+fn warn_of_lost(secrets: usize, environment: &str) {
+    if secrets > 0 {
+        warn!(
+            "replaced {secrets} of the secrets of environment {environment}, which could not be \
+             decrypted"
+        );
+    }
 }

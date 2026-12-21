@@ -390,9 +390,10 @@ and may change until 1.0.
 
 ### Generators
 
-- **GEN-1** (phase 1). The value of a variable can come from a generator. The
-  server makes it once for each environment, and keeps it until it is rotated,
-  its generator is changed in the config, or the environment is removed.
+- **GEN-1** (phase 1). The value of a variable can come from a generator, and so
+  can a value that a resource needs, such as a password. The server makes it once
+  for each environment, and keeps it until it is rotated, its generator is
+  changed in the config, or the resource or the environment is removed.
 - **GEN-2** (phase 1). The CLI tells the server which values the config asks
   for, and the server makes those that are missing and replaces those whose
   generator was changed. So after a change to the config, it is enough to start

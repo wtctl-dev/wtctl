@@ -7,28 +7,33 @@
 mod handler;
 mod store;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use rusqlite::Transaction;
 use wtctl_model::{
-    GeneratedValue, Generator, ListedValue, Rotation, Scope, VariableName, WantedValue,
+    GeneratedValue, Generator, ListedValue, ResourceName, Rotation, Scope, StoredResourceValue,
+    ValueOwner, WantedResourceValue, WantedValue,
 };
 
 use crate::vault::Vault;
 use crate::{ChangeError, Registry, environment};
+#[cfg(test)]
+pub(crate) use handler::take_ports;
 use handler::{Context, handler};
 use store::{Kept, Store, Stored, place};
 
 /// What came of a request for values.
 #[derive(Debug, PartialEq, Eq)]
-pub struct MadeValues {
-    /// All that are wanted.
-    pub values: Vec<GeneratedValue>,
+pub struct MadeValues<T> {
+    /// All that are wanted, in the order in which they were asked for.
+    pub values: Vec<T>,
     /// How many of them were made again, because the secret that was there could not
     /// be decrypted.
     pub lost: usize,
 }
 
+/// The values of variables. It leaves those of resources alone.
 impl Registry {
     /// Makes the values that the environment does not have, replaces those that
     /// another generator has made, and returns all that are wanted. There is
@@ -41,12 +46,12 @@ impl Registry {
         environment: String,
         wanted: Vec<WantedValue>,
         path: Option<String>,
-    ) -> Result<Option<MadeValues>, ChangeError> {
+    ) -> Result<Option<MadeValues<GeneratedValue>>, ChangeError> {
         let vault = Arc::clone(&self.vault);
         self.change(move |transaction| {
             if environment::record_use(transaction, &environment, path.as_deref())? {
                 let values = Values::new(transaction, &vault, &environment);
-                values.make(wanted).map(Some)
+                values.make_for_variables(wanted).map(Some)
             } else {
                 Ok(None)
             }
@@ -85,16 +90,24 @@ impl Registry {
                 Store::new(transaction).read(&environment)
             })
             .await?;
-        let listed = stored.into_iter().map(|(variable, stored)| ListedValue {
-            variable,
-            generator: stored.generator,
-            value: match stored.value {
-                Kept::Plain(value) => Some(value),
-                Kept::Sealed(_) => None,
-            },
+        let listed = stored.into_iter().filter_map(|(owner, stored)| {
+            Some(ListedValue {
+                variable: owner.into_variable()?,
+                generator: stored.generator,
+                value: match stored.value {
+                    Kept::Plain(value) => Some(value),
+                    Kept::Sealed(_) => None,
+                },
+            })
         });
         Ok(listed.collect())
     }
+}
+
+/// A value that is asked for.
+struct Wanted {
+    owner: ValueOwner,
+    generator: Generator,
 }
 
 /// The values of one environment, as one change sees them.
@@ -118,99 +131,193 @@ impl<'a> Values<'a> {
     }
 
     pub(crate) fn destroy_all(&self) -> Result<(), ChangeError> {
-        for (name, stored) in self.store.read(self.environment)? {
-            self.destroy(&name, &stored)?;
+        for (owner, stored) in self.store.read(self.environment)? {
+            self.destroy(&owner, &stored)?;
         }
         Ok(())
     }
 
-    fn make(&self, wanted: Vec<WantedValue>) -> Result<MadeValues, ChangeError> {
+    /// Destroys the values of the resource, but not those that are `kept`.
+    pub(crate) fn destroy_of(
+        &self,
+        resource: &ResourceName,
+        kept: &[WantedResourceValue],
+    ) -> Result<(), ChangeError> {
+        for (owner, stored) in self.store.read(self.environment)? {
+            if let ValueOwner::Resource {
+                resource: of,
+                value,
+            } = &owner
+                && of == resource
+                && kept.iter().all(|kept| kept.name != *value)
+            {
+                self.destroy(&owner, &stored)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The values of each resource that has any.
+    pub(crate) fn of_resources(
+        &self,
+    ) -> Result<BTreeMap<ResourceName, Vec<StoredResourceValue>>, ChangeError> {
+        let mut values = BTreeMap::<_, Vec<_>>::new();
+        for (owner, stored) in self.store.read(self.environment)? {
+            if let ValueOwner::Resource { resource, value } = &owner {
+                let value = StoredResourceValue {
+                    name: value.clone(),
+                    text: self.text(&owner, &stored.value).map(Into::into),
+                };
+                values.entry(resource.clone()).or_default().push(value);
+            }
+        }
+        Ok(values)
+    }
+
+    /// Makes the values of the resource that are missing, and those that the generator
+    /// asked for did not make. Its other values are destroyed.
+    pub(crate) fn make_for_resource(
+        &self,
+        resource: &ResourceName,
+        wanted: Vec<WantedResourceValue>,
+    ) -> Result<MadeValues<StoredResourceValue>, ChangeError> {
+        self.destroy_of(resource, &wanted)?;
+        let asked: Vec<_> = wanted
+            .iter()
+            .map(|WantedResourceValue { name, generator }| Wanted {
+                owner: ValueOwner::Resource {
+                    resource: resource.clone(),
+                    value: name.clone(),
+                },
+                generator: *generator,
+            })
+            .collect();
+        let MadeValues { values, lost } = self.make(&asked)?;
+        let values = wanted.into_iter().zip(values);
+        let values = values.map(|(wanted, text)| StoredResourceValue {
+            name: wanted.name,
+            text: Some(text.into()),
+        });
+        Ok(MadeValues {
+            values: values.collect(),
+            lost,
+        })
+    }
+
+    fn make_for_variables(
+        &self,
+        wanted: Vec<WantedValue>,
+    ) -> Result<MadeValues<GeneratedValue>, ChangeError> {
+        let asked: Vec<_> = wanted
+            .iter()
+            .map(|wanted| Wanted {
+                owner: ValueOwner::Variable(wanted.variable.clone()),
+                generator: wanted.generator,
+            })
+            .collect();
+        let MadeValues { values, lost } = self.make(&asked)?;
+        let values = wanted.into_iter().zip(values);
+        let values = values.map(|(wanted, value)| GeneratedValue {
+            variable: wanted.variable,
+            generator: wanted.generator,
+            value,
+        });
+        Ok(MadeValues {
+            values: values.collect(),
+            lost,
+        })
+    }
+
+    /// Makes the values that are missing, and those that another generator has made or
+    /// that cannot be decrypted.
+    fn make(&self, wanted: &[Wanted]) -> Result<MadeValues<String>, ChangeError> {
+        /// What there is of a value before any is made.
+        enum Found {
+            Usable(String),
+            /// It has to be made. The one that it replaces is destroyed.
+            Missing {
+                replaced: Option<Stored>,
+            },
+        }
+
         let mut stored = self.store.read(self.environment)?;
-        let mut values = Vec::new();
+        let mut found = Vec::new();
         let mut lost = 0;
-        let mut missing = Vec::new();
+        for Wanted { owner, generator } in wanted {
+            let old = stored.remove(owner);
+            if let Some(old) = &old {
+                if old.generator == *generator {
+                    if let Some(text) = self.text(owner, &old.value) {
+                        found.push(Found::Usable(text));
+                        continue;
+                    }
+                    lost += 1;
+                }
+                self.destroy(owner, old)?;
+            }
+            found.push(Found::Missing { replaced: old });
+        }
+
+        // Only now, so that what was given back can be taken again.
+        let values = wanted.iter().zip(found).map(|(wanted, found)| match found {
+            Found::Usable(text) => Ok(text),
+            Found::Missing { replaced } => {
+                self.create(&wanted.owner, wanted.generator, replaced.as_ref())
+            }
+        });
+        Ok(MadeValues {
+            values: values.collect::<Result<_, _>>()?,
+            lost,
+        })
+    }
+
+    fn rotate(&self, wanted: Vec<WantedValue>, scope: &Scope) -> Result<Rotation, ChangeError> {
+        let mut old = self.store.read(self.environment)?;
+        old.retain(|owner, _| matches!(owner, ValueOwner::Variable(name) if scope.holds(name)));
+        // All of them come first, so that what was given back can be taken again.
+        for (owner, stored) in &old {
+            self.destroy(owner, stored)?;
+        }
+
+        let mut rotated = Vec::new();
         for WantedValue {
             variable,
             generator,
         } in wanted
         {
-            let old = stored.remove(&variable);
-            if let Some(old) = &old
-                && old.generator == generator
-            {
-                if let Some(value) = self.text(&variable, &old.value) {
-                    values.push(GeneratedValue {
-                        variable,
-                        generator,
-                        value,
-                    });
-                    continue;
-                }
-                lost += 1;
-            }
-            if let Some(old) = &old {
-                self.destroy(&variable, old)?;
-            }
-            missing.push((variable, generator, old));
-        }
-
-        // Only now, so that what was given back can be taken again.
-        for (variable, generator, old) in missing {
-            let value = self.create(&variable, generator, old.as_ref())?;
-            values.push(GeneratedValue {
-                variable,
-                generator,
-                value,
-            });
-        }
-        Ok(MadeValues { values, lost })
-    }
-
-    fn rotate(&self, wanted: Vec<WantedValue>, scope: &Scope) -> Result<Rotation, ChangeError> {
-        let mut old = self.store.read(self.environment)?;
-        old.retain(|name, _| scope.holds(name));
-        // All of them come first, so that what was given back can be taken again.
-        for (name, stored) in &old {
-            self.destroy(name, stored)?;
-        }
-
-        let mut rotated = Vec::new();
-        for WantedValue {
-            variable: name,
-            generator,
-        } in wanted
-        {
-            if scope.holds(&name) {
-                self.create(&name, generator, old.remove(&name).as_ref())?;
-                rotated.push(name);
+            if scope.holds(&variable) {
+                let owner = ValueOwner::Variable(variable.clone());
+                self.create(&owner, generator, old.remove(&owner).as_ref())?;
+                rotated.push(variable);
             }
         }
+        let removed = old.into_keys().filter_map(ValueOwner::into_variable);
         Ok(Rotation {
             rotated,
-            removed: old.into_keys().collect(),
+            removed: removed.collect(),
         })
     }
 
     /// Makes a value, stores it and returns it. `replaced` is the one that the
-    /// variable had before, which is destroyed by then.
+    /// owner had before, which is destroyed by then.
     fn create(
         &self,
-        name: &VariableName,
+        owner: &ValueOwner,
         generator: Generator,
         replaced: Option<&Stored>,
     ) -> Result<String, ChangeError> {
-        let context = self.context(name);
+        let context = self.context(owner);
         let handler = handler(generator);
         let old = replaced
             // To another kind, the old value means nothing.
             .filter(|old| old.generator.kind() == generator.kind())
-            .and_then(|old| self.text(name, &old.value));
+            .and_then(|old| self.text(owner, &old.value));
         let value = match old {
             Some(old) => handler.renew(&context, &old)?,
             None => handler.create(&context)?,
         };
         let kept = if generator.is_secret() {
-            Kept::Sealed(self.vault.seal(&value, &place(self.environment, name))?)
+            Kept::Sealed(self.vault.seal(&value, &place(self.environment, owner))?)
         } else {
             Kept::Plain(value.clone())
         };
@@ -218,26 +325,26 @@ impl<'a> Values<'a> {
             generator,
             value: kept,
         };
-        self.store.insert(self.environment, name, &made)?;
+        self.store.insert(self.environment, owner, &made)?;
         Ok(value)
     }
 
     /// There is none when it is a secret that cannot be decrypted.
-    fn text(&self, name: &VariableName, value: &Kept) -> Option<String> {
+    fn text(&self, owner: &ValueOwner, value: &Kept) -> Option<String> {
         match value {
             Kept::Plain(value) => Some(value.clone()),
-            Kept::Sealed(sealed) => self.vault.unseal(sealed, &place(self.environment, name)),
+            Kept::Sealed(sealed) => self.vault.unseal(sealed, &place(self.environment, owner)),
         }
     }
 
-    fn destroy(&self, name: &VariableName, stored: &Stored) -> Result<(), ChangeError> {
-        handler(stored.generator).destroy(&self.context(name))
+    fn destroy(&self, owner: &ValueOwner, stored: &Stored) -> Result<(), ChangeError> {
+        handler(stored.generator).destroy(&self.context(owner))
     }
 
-    fn context<'b>(&'b self, name: &'b VariableName) -> Context<'b> {
+    fn context<'b>(&'b self, owner: &'b ValueOwner) -> Context<'b> {
         Context {
             environment: self.environment,
-            name,
+            owner,
             store: &self.store,
         }
     }
@@ -248,9 +355,8 @@ mod tests {
     use std::fs;
     use std::net::TcpListener;
 
-    use wtctl_model::{PortRange, TextLength};
+    use wtctl_model::{PortRange, TextLength, VariableName};
 
-    use super::handler::take_ports;
     use super::*;
     use crate::testing::open;
 
@@ -491,7 +597,7 @@ mod tests {
         let second = sealed().await;
         assert!(!is_in_database(&first) && is_in_database(&second));
 
-        registry.remove_environment(id).await.unwrap();
+        registry.remove_environment(id, Vec::new()).await.unwrap();
         assert!(!is_in_database(&second));
     }
 
@@ -503,7 +609,11 @@ mod tests {
 
         let port = sandbox.make(&id, &[PortRange::Web]).await.unwrap();
         assert!((26000..30000).contains(&port[0]), "{port:?}");
-        sandbox.registry.remove_environment(full).await.unwrap();
+        sandbox
+            .registry
+            .remove_environment(full, Vec::new())
+            .await
+            .unwrap();
         let again = sandbox.make(&id, &[PortRange::Web]).await.unwrap();
         assert_eq!(again, port);
     }
@@ -664,7 +774,7 @@ mod tests {
 
         sandbox
             .registry
-            .remove_environment(id.clone())
+            .remove_environment(id.clone(), Vec::new())
             .await
             .unwrap();
         assert_eq!(sandbox.ports(&id).await, [""; 0]);

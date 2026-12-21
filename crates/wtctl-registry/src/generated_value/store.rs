@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use rusqlite::types::Type;
 use rusqlite::{Error, Transaction, params};
 use serde_json::{Value, json};
-use wtctl_model::{Generator, VariableName};
+use wtctl_model::{Generator, ResourceName, ValueOwner, VariableName};
 
 use crate::vault::{Place, Sealed};
 
@@ -29,9 +29,41 @@ pub(super) struct Store<'a> {
     transaction: &'a Transaction<'a>,
 }
 
-/// Where the value of a variable is kept.
-pub(super) fn place(environment: &str, name: &VariableName) -> Place {
-    Place::new(&["generated_value", environment, &name.namespace, &name.name])
+/// The columns that tell whom a value belongs to.
+struct Key<'a> {
+    namespace: &'a str,
+    resource: Option<&'a str>,
+    name: &'a str,
+}
+
+impl<'a> From<&'a ValueOwner> for Key<'a> {
+    fn from(owner: &'a ValueOwner) -> Self {
+        match owner {
+            ValueOwner::Variable(VariableName { namespace, name }) => Self {
+                namespace,
+                resource: None,
+                name,
+            },
+            ValueOwner::Resource { resource, value } => Self {
+                namespace: &resource.namespace,
+                resource: Some(&resource.name),
+                name: value,
+            },
+        }
+    }
+}
+
+/// Where the value of an owner is kept.
+pub(super) fn place(environment: &str, owner: &ValueOwner) -> Place {
+    let Key {
+        namespace,
+        resource,
+        name,
+    } = owner.into();
+    match resource {
+        None => Place::new(&["generated_value", environment, namespace, name]),
+        Some(resource) => Place::new(&["generated_value", environment, namespace, resource, name]),
+    }
 }
 
 impl<'a> Store<'a> {
@@ -39,28 +71,34 @@ impl<'a> Store<'a> {
         Self { transaction }
     }
 
-    /// The values of an environment, sorted by namespace and variable.
-    pub(super) fn read(
-        &self,
-        environment: &str,
-    ) -> rusqlite::Result<BTreeMap<VariableName, Stored>> {
+    /// The values of an environment: first those of its variables, sorted by namespace
+    /// and name, and then those of its resources.
+    pub(super) fn read(&self, environment: &str) -> rusqlite::Result<BTreeMap<ValueOwner, Stored>> {
         self.transaction
             .prepare(
-                "SELECT namespace, variable, kind, options, value, sealed
+                "SELECT namespace, resource, name, kind, options, value, sealed
                  FROM generated_value WHERE environment = ?1",
             )?
             .query_map([environment], |row| {
-                let name = VariableName {
-                    namespace: row.get(0)?,
-                    name: row.get(1)?,
+                let namespace = row.get(0)?;
+                let name = row.get(2)?;
+                let owner = match row.get(1)? {
+                    None => ValueOwner::Variable(VariableName { namespace, name }),
+                    Some(resource) => ValueOwner::Resource {
+                        resource: ResourceName {
+                            namespace,
+                            name: resource,
+                        },
+                        value: name,
+                    },
                 };
-                let generator = generator(&row.get::<_, String>(2)?, &row.get::<_, String>(3)?)
-                    .map_err(|e| Error::FromSqlConversionFailure(3, Type::Text, e.into()))?;
-                let value = match row.get(5)? {
+                let generator = generator(&row.get::<_, String>(3)?, &row.get::<_, String>(4)?)
+                    .map_err(|e| Error::FromSqlConversionFailure(4, Type::Text, e.into()))?;
+                let value = match row.get(6)? {
                     Some(sealed) => Kept::Sealed(Sealed::from_bytes(sealed)),
-                    None => Kept::Plain(row.get(4)?),
+                    None => Kept::Plain(row.get(5)?),
                 };
-                Ok((name, Stored { generator, value }))
+                Ok((owner, Stored { generator, value }))
             })?
             .collect()
     }
@@ -76,9 +114,10 @@ impl<'a> Store<'a> {
     pub(super) fn insert(
         &self,
         environment: &str,
-        name: &VariableName,
+        owner: &ValueOwner,
         stored: &Stored,
     ) -> rusqlite::Result<()> {
+        let key = Key::from(owner);
         let fields = serde_json::to_value(stored.generator)
             .map_err(|e| Error::ToSqlConversionFailure(e.into()))?;
         let (value, sealed) = match &stored.value {
@@ -87,12 +126,13 @@ impl<'a> Store<'a> {
         };
         self.transaction.execute(
             "INSERT INTO generated_value
-                 (environment, namespace, variable, kind, options, value, sealed)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                 (environment, namespace, resource, name, kind, options, value, sealed)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 environment,
-                name.namespace,
-                name.name,
+                key.namespace,
+                key.resource,
+                key.name,
                 stored.generator.kind(),
                 fields["options"].to_string(),
                 value,
@@ -102,11 +142,12 @@ impl<'a> Store<'a> {
         Ok(())
     }
 
-    pub(super) fn delete(&self, environment: &str, name: &VariableName) -> rusqlite::Result<()> {
+    pub(super) fn delete(&self, environment: &str, owner: &ValueOwner) -> rusqlite::Result<()> {
+        let key = Key::from(owner);
         self.transaction.execute(
             "DELETE FROM generated_value
-             WHERE environment = ?1 AND namespace = ?2 AND variable = ?3",
-            [environment, &name.namespace, &name.name],
+             WHERE environment = ?1 AND namespace = ?2 AND resource IS ?3 AND name = ?4",
+            params![environment, key.namespace, key.resource, key.name],
         )?;
         Ok(())
     }

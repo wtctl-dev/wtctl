@@ -7,6 +7,7 @@
 mod environment;
 mod generated_value;
 mod layout;
+mod resource;
 #[cfg(test)]
 mod testing;
 mod vault;
@@ -24,6 +25,7 @@ use tokio::task::{JoinError, spawn_blocking};
 use tokio::time::timeout;
 
 pub use generated_value::MadeValues;
+pub use resource::RecordedResource;
 pub use vault::{KeyError, KeyProblem, SealError};
 use vault::{KeyOrigin, Vault};
 
@@ -104,6 +106,8 @@ pub enum ChangeError {
     NoFreePort,
     #[error("there is no such environment")]
     NoEnvironment,
+    #[error("the environment has a resource that the caller did not name")]
+    HasResources,
     #[error("cannot encrypt a value: {0}")]
     NotSealed(#[from] SealError),
 }
@@ -249,7 +253,7 @@ mod tests {
         let created = fs::read(&path).unwrap();
 
         let registry = testing::open(dir.path()).await;
-        assert_eq!(registry.layout(), 6);
+        assert_eq!(registry.layout(), 7);
         assert_eq!(fs::read(&path).unwrap(), created);
     }
 

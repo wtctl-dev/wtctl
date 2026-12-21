@@ -4,7 +4,7 @@
 mod port;
 mod text;
 
-use wtctl_model::{Generator, VariableName};
+use wtctl_model::{Generator, ValueOwner};
 
 use super::store::Store;
 use crate::ChangeError;
@@ -14,7 +14,7 @@ use text::Text;
 /// The value that a handler works on, and what it can use for that.
 pub(super) struct Context<'a> {
     pub(super) environment: &'a str,
-    pub(super) name: &'a VariableName,
+    pub(super) owner: &'a ValueOwner,
     pub(super) store: &'a Store<'a>,
 }
 
@@ -30,7 +30,7 @@ pub(super) trait ValueHandler {
     /// Deletes the value. A kind that holds more than its row gives that back
     /// here too.
     fn destroy(&self, context: &Context<'_>) -> Result<(), ChangeError> {
-        context.store.delete(context.environment, context.name)?;
+        context.store.delete(context.environment, context.owner)?;
         Ok(())
     }
 }
@@ -43,4 +43,4 @@ pub(super) fn handler(generator: Generator) -> Box<dyn ValueHandler> {
 }
 
 #[cfg(test)]
-pub(super) use port::tests::take_ports;
+pub(crate) use port::tests::take_ports;

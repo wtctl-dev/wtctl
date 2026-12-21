@@ -267,7 +267,7 @@ fn without_a_free_port_nothing_is_attached() {
              WITH RECURSIVE port (n) AS
              (SELECT 26000 UNION ALL SELECT n + 1 FROM port WHERE n < 29999)
              INSERT INTO generated_value
-             (environment, namespace, variable, kind, options, value)
+             (environment, namespace, name, kind, options, value)
              SELECT 'other', 'app', 'P' || n, 'port', '{"range":"common"}', n FROM port;"#,
         )
         .unwrap();

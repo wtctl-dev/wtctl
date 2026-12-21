@@ -300,7 +300,13 @@ mod tests {
         assert_eq!(app, ["own one", "none"]);
 
         // The database would not let it go with a value of either left.
-        assert!(registry.remove_environment(id).await.unwrap().is_some());
+        assert!(
+            registry
+                .remove_environment(id, Vec::new())
+                .await
+                .unwrap()
+                .is_some()
+        );
     }
 
     #[tokio::test]
@@ -405,7 +411,7 @@ mod tests {
         ];
         assert!(is_in_database(dir.path(), &of_gone));
 
-        let removed = registry.remove_environment(gone).await.unwrap();
+        let removed = registry.remove_environment(gone, Vec::new()).await.unwrap();
         assert!(removed.is_some());
         assert!(!is_in_database(dir.path(), &of_gone));
         assert!(is_in_database(dir.path(), &of_kept));

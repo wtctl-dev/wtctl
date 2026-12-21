@@ -196,8 +196,10 @@ them by hand: the same `PATH`, the same toolchain versions.
   environment IDs, and makes and keeps the other generated values.
 - It holds nothing between requests. Each request from the CLI is one atomic
   change or one read, and is safe to repeat.
-- It records no path of a worktree, because folders are moved, copied and
-  deleted without the server knowing.
+- It records the path of a worktree only as its last known path, to show it
+  to people. Folders are moved, copied and deleted without the server
+  knowing, so it never uses the path to find a worktree or to decide
+  anything.
 - It runs the jobs nobody is present for: suspending and releasing idle
   environments, and reclaiming leases held by dead sessions.
 
@@ -582,7 +584,8 @@ it must achieve.
   no command shows anything of another project.
 - **CLI-4** (phase 1). `wtctl cleanup` removes what deleted worktrees, crashed
   sessions and failed removals left behind. It removes only what a person
-  names.
+  names, by ID, and works in any folder, also outside a repository. It runs
+  no hooks, because the worktree a hook would run in is gone.
 - **CLI-5** (phase 1). Agents use a small set of commands: `status`,
   `attach`, `detach`, `env`, `exec`, `reset`, `rotate`, `schema` and
   `validate`.
@@ -750,7 +753,6 @@ Each is settled in the OpenSpec change named, not before.
 | Question | Settled in |
 | --- | --- |
 | Where does wtctl create worktrees when the project config does not say? | Phase 1 |
-| Where does a destroy hook run when its worktree no longer exists? | Phase 1 |
 | Must two commands in the same worktree be kept from changing its environment at the same time? | Phase 1 |
 | What moves an environment out of "Provisioning" when the command that was setting it up was killed? | Phase 1 |
 | Which sandbox settings do Claude Code and Codex need? | Phase 1 |
@@ -758,5 +760,6 @@ Each is settled in the OpenSpec change named, not before.
 | How does a namespace isolate a service that cannot be cloned, such as a cache or a broker: its own instance, or a name prefix on a shared one? | The adapter's own change |
 | How are Docker and Compose configured, and how is a Compose project copied without editing the file? | Phase 3 |
 | How does the server decide that a session holding a lease is dead? | Phase 4 |
-| How does the server tell whether a worktree is in use, when it records no path? | Phase 4 |
+| Where does a destroy hook run in an unattended removal, when its worktree no longer exists? | Phase 4 |
+| How does the server tell whether a worktree is in use, when the path it records may be out of date? | Phase 4 |
 | What are the default idle periods before an environment is suspended and released? | Phase 4 |

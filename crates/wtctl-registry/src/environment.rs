@@ -1,5 +1,5 @@
-use rusqlite::{OptionalExtension, Transaction};
-use wtctl_model::Id;
+use rusqlite::{OptionalExtension, Row, Transaction};
+use wtctl_model::{EnvironmentRecord, Id};
 
 use crate::generated_value::Values;
 use crate::{ChangeError, Registry};
@@ -8,16 +8,19 @@ use crate::{ChangeError, Registry};
 impl Registry {
     /// Records a new environment of `project`, and returns the ID it made up.
     /// For an `attempt` it has seen before, it returns the ID it gave then.
+    /// `path` is the root of the worktree.
     pub async fn create_environment(
         &self,
         project: &str,
         attempt: &str,
+        path: &str,
     ) -> Result<String, ChangeError> {
         loop {
             let mut bytes = [0; 8];
             getrandom::fill(&mut bytes)?;
             let id = Id::from_random(bytes).to_string();
-            let (project, attempt) = (project.to_owned(), attempt.to_owned());
+            let (project, attempt, path) =
+                (project.to_owned(), attempt.to_owned(), path.to_owned());
 
             let recorded = self
                 .change(move |transaction| {
@@ -26,13 +29,17 @@ impl Registry {
                          ON CONFLICT DO NOTHING",
                         [&id, &project, &attempt],
                     )?;
-                    transaction
+                    let recorded: Option<String> = transaction
                         .query_row(
                             "SELECT id FROM environment WHERE attempt = ?1",
                             [&attempt],
                             |row| row.get(0),
                         )
-                        .optional()
+                        .optional()?;
+                    if let Some(id) = &recorded {
+                        record_use(transaction, id, Some(&path))?;
+                    }
+                    Ok::<_, rusqlite::Error>(recorded)
                 })
                 .await?;
             // There is none when another environment has the ID already.
@@ -42,37 +49,97 @@ impl Registry {
         }
     }
 
+    /// Whether there is such an environment. It does not count as a use.
     pub async fn has_environment(&self, id: String) -> Result<bool, ChangeError> {
         self.change(move |transaction| exists(transaction, &id))
             .await
     }
 
-    /// The IDs of the environments of `project`.
-    pub async fn environments(&self, project: String) -> Result<Vec<String>, ChangeError> {
+    /// Records that a command in its worktree has used the environment, and
+    /// returns whether there is one.
+    pub async fn use_environment(&self, id: String) -> Result<bool, ChangeError> {
+        self.change(move |transaction| record_use(transaction, &id, None))
+            .await
+    }
+
+    /// The environments of `project`, sorted by ID.
+    pub async fn environments(
+        &self,
+        project: String,
+    ) -> Result<Vec<EnvironmentRecord>, ChangeError> {
         self.change(move |transaction| {
             transaction
-                .prepare("SELECT id FROM environment WHERE project = ?1 ORDER BY id")?
-                .query_map([project], |row| row.get(0))?
+                .prepare(
+                    "SELECT id, last_known_path, last_used FROM environment
+                     WHERE project = ?1 ORDER BY id",
+                )?
+                .query_map([project], record)?
                 .collect()
         })
         .await
     }
 
-    /// Removes the environment and all that it has, if it is there.
-    pub async fn remove_environment(&self, id: String) -> Result<(), ChangeError> {
+    /// Removes the environment and all that it has, and returns what it kept of
+    /// it. There is nothing to return when there was no such environment.
+    pub async fn remove_environment(
+        &self,
+        id: String,
+    ) -> Result<Option<EnvironmentRecord>, ChangeError> {
         self.change(move |transaction| {
             Values::new(transaction, &id).destroy_all()?;
-            transaction.execute("DELETE FROM environment WHERE id = ?1", [id])?;
-            Ok::<_, ChangeError>(())
+            let removed = transaction
+                .query_row(
+                    "DELETE FROM environment WHERE id = ?1
+                     RETURNING id, last_known_path, last_used",
+                    [id],
+                    record,
+                )
+                .optional()?;
+            Ok::<_, ChangeError>(removed)
         })
         .await
     }
+}
+
+/// Reads `id`, `last_known_path` and `last_used`, in that order.
+fn record(row: &Row<'_>) -> rusqlite::Result<EnvironmentRecord> {
+    Ok(EnvironmentRecord {
+        id: row.get(0)?,
+        last_known_path: row.get(1)?,
+        last_used: row.get(2)?,
+    })
 }
 
 pub(crate) fn exists(transaction: &Transaction<'_>, id: &str) -> rusqlite::Result<bool> {
     transaction
         .prepare("SELECT 1 FROM environment WHERE id = ?1")?
         .exists([id])
+}
+
+/// Records that a command in the worktree has used the environment, and returns
+/// whether there is one. `path` is the root of the worktree, which only
+/// `attach` gives.
+pub(crate) fn record_use(
+    transaction: &Transaction<'_>,
+    id: &str,
+    path: Option<&str>,
+) -> rusqlite::Result<bool> {
+    // To the minute is enough. An agent can run `exec` many times a minute, and
+    // each would otherwise be a write to disk. A time ahead of the clock was
+    // recorded before the clock was set back.
+    transaction.execute(
+        "UPDATE environment SET last_used = unixepoch()
+         WHERE id = ?1
+           AND (last_used IS NULL OR last_used NOT BETWEEN unixepoch() - 60 AND unixepoch())",
+        [id],
+    )?;
+    if let Some(path) = path {
+        transaction.execute(
+            "UPDATE environment SET last_known_path = ?2 WHERE id = ?1",
+            [id, path],
+        )?;
+    }
+    exists(transaction, id)
 }
 
 #[cfg(test)]
@@ -85,27 +152,50 @@ mod tests {
         (dir, registry)
     }
 
+    async fn listed(registry: &Registry) -> Vec<EnvironmentRecord> {
+        registry.environments("app".to_owned()).await.unwrap()
+    }
+
+    /// Sets when the environments were last used to this many seconds ago.
+    async fn used_ago(registry: &Registry, seconds: i64) -> i64 {
+        registry
+            .change(move |transaction| {
+                transaction.execute(
+                    "UPDATE environment SET last_used = unixepoch() - ?1",
+                    [seconds],
+                )?;
+                transaction.query_row("SELECT max(last_used) FROM environment", [], |row| {
+                    row.get(0)
+                })
+            })
+            .await
+            .unwrap()
+    }
+
     #[tokio::test]
     async fn the_same_attempt_gives_the_same_environment() {
         let (_dir, registry) = registry().await;
-        let first = registry.create_environment("app", "1").await.unwrap();
-        let again = registry.create_environment("app", "1").await.unwrap();
-        let other = registry.create_environment("app", "2").await.unwrap();
+        let first = registry.create_environment("app", "1", "/w").await.unwrap();
+        let again = registry.create_environment("app", "1", "/w").await.unwrap();
+        let other = registry.create_environment("app", "2", "/w").await.unwrap();
 
         assert_eq!(first, again);
         assert_ne!(first, other);
-        let recorded = registry.environments("app".to_owned()).await.unwrap();
-        assert_eq!(recorded.len(), 2);
+        assert_eq!(listed(&registry).await.len(), 2);
     }
 
     #[tokio::test]
     async fn only_the_named_environment_is_removed_and_twice_is_fine() {
         let (_dir, registry) = registry().await;
-        let kept = registry.create_environment("app", "1").await.unwrap();
-        let removed = registry.create_environment("app", "2").await.unwrap();
+        let kept = registry.create_environment("app", "1", "/w").await.unwrap();
+        let removed = registry.create_environment("app", "2", "/w").await.unwrap();
 
-        for _ in 0..2 {
-            registry.remove_environment(removed.clone()).await.unwrap();
+        for was_there in [true, false] {
+            let answer = registry.remove_environment(removed.clone()).await.unwrap();
+            assert_eq!(
+                answer.map(|record| record.id),
+                was_there.then(|| removed.clone())
+            );
             assert!(!registry.has_environment(removed.clone()).await.unwrap());
         }
         assert!(registry.has_environment(kept).await.unwrap());
@@ -114,10 +204,57 @@ mod tests {
     #[tokio::test]
     async fn a_project_has_only_its_own_environments() {
         let (_dir, registry) = registry().await;
-        let own = registry.create_environment("app", "1").await.unwrap();
-        registry.create_environment("other", "2").await.unwrap();
+        let own = registry.create_environment("app", "1", "/w").await.unwrap();
+        registry
+            .create_environment("other", "2", "/w")
+            .await
+            .unwrap();
 
-        let listed = registry.environments("app".to_owned()).await.unwrap();
-        assert_eq!(listed, [own]);
+        let ids: Vec<_> = listed(&registry).await.into_iter().map(|e| e.id).collect();
+        assert_eq!(ids, [own]);
+    }
+
+    #[tokio::test]
+    async fn a_use_is_recorded_once_a_minute() {
+        let (_dir, registry) = registry().await;
+        let id = registry.create_environment("app", "1", "/w").await.unwrap();
+        let last_used = async || listed(&registry).await[0].last_used.unwrap();
+
+        // A minute ago, or set back an hour.
+        for seconds in [61, -3600] {
+            let before = used_ago(&registry, seconds).await;
+            assert!(registry.use_environment(id.clone()).await.unwrap());
+            let after = last_used().await;
+            assert!((before + seconds - 1..=before + seconds + 1).contains(&after));
+        }
+
+        let recent = used_ago(&registry, 30).await;
+        assert!(registry.use_environment(id.clone()).await.unwrap());
+        let made = registry.make_values(id.clone(), Vec::new(), None).await;
+        made.unwrap();
+        assert_eq!(last_used().await, recent);
+
+        let old = used_ago(&registry, 61).await;
+        assert!(registry.has_environment(id.clone()).await.unwrap());
+        registry.environments("app".to_owned()).await.unwrap();
+        assert_eq!(last_used().await, old);
+    }
+
+    #[tokio::test]
+    async fn the_path_is_the_one_attach_gave_last() {
+        let (_dir, registry) = registry().await;
+        let id = registry.create_environment("app", "1", "/a").await.unwrap();
+        let path = async || listed(&registry).await[0].last_known_path.clone();
+        assert_eq!(path().await.as_deref(), Some("/a"));
+
+        registry.use_environment(id.clone()).await.unwrap();
+        let made = registry.make_values(id.clone(), Vec::new(), None).await;
+        made.unwrap();
+        assert_eq!(path().await.as_deref(), Some("/a"));
+
+        let moved = Some("/b".to_owned());
+        let made = registry.make_values(id, Vec::new(), moved.clone()).await;
+        made.unwrap();
+        assert_eq!(path().await, moved);
     }
 }

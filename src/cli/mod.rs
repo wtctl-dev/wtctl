@@ -6,6 +6,7 @@
 mod args;
 mod attach;
 mod auto_start;
+mod cleanup;
 mod client;
 mod config;
 mod detach;
@@ -21,6 +22,7 @@ mod server;
 mod service;
 mod state;
 mod status;
+mod time;
 mod validate;
 mod version;
 
@@ -66,6 +68,7 @@ pub(crate) async fn run(args: &[OsString]) -> Outcome {
             report(attached.await, format)
         }
         Command::Detach => report(detach::detach().await, format),
+        Command::Cleanup { environments } => report(cleanup::cleanup(environments).await, format),
         Command::Status { all: false } => report(status::current().await, format),
         Command::Status { all: true } => report(status::all().await, format),
         Command::Env { namespace } => {

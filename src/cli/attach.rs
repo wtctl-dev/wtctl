@@ -8,7 +8,6 @@ use super::folder::Draft;
 use super::state::State;
 use super::{client, config, git};
 use crate::orchestrator;
-use crate::protocol::Request;
 
 #[derive(Serialize)]
 pub(super) struct Attach {
@@ -52,9 +51,12 @@ pub(super) async fn attach(
     };
 
     let in_force = config::in_force(&root, config).await?.config;
+    // The server only shows it, so a path that is not text can lose a little.
+    let path = root.to_string_lossy().into_owned();
     let make_values = async |environment: &str| {
         let wanted = orchestrator::wanted_values(&in_force);
-        let made = client::make_values(environment.to_owned(), wanted).await?;
+        let path = Some(path.clone());
+        let made = client::make_values(environment.to_owned(), wanted, path).await?;
         // Another command can have detached the worktree since.
         made.ok_or_else(|| Error::NotAttached {
             worktree: root.clone(),
@@ -87,7 +89,8 @@ pub(super) async fn attach(
     let draft = Draft::create(&root)?;
     let attempt = draft.attempt().to_owned();
     let project = in_force.project.to_string();
-    let environment = match client::create_environment(project, attempt).await {
+    let created = client::create_environment(project, attempt, path.clone());
+    let environment = match created.await {
         Ok(environment) => environment,
         Err(error) => {
             draft.discard();
@@ -103,7 +106,7 @@ pub(super) async fn attach(
     };
     if let Err(error) = finished {
         // No worktree has it. If this fails too, `status --all` shows it.
-        let _ = client::environments(Request::RemoveEnvironment { environment }).await;
+        let _ = client::remove_environment(environment).await;
         return Err(error);
     }
     Ok(attached(environment, true))

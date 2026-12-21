@@ -16,6 +16,9 @@ pub(crate) const STEPS: &[M<'_>] = &[
     M::up(include_str!(
         "../migrations/0002_create_generated_value.sql"
     )),
+    M::up(include_str!(
+        "../migrations/0003_add_last_known_path_and_last_used.sql"
+    )),
 ];
 
 /// Returns the version of the layout, unless `steps` do not reach that far.

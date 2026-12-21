@@ -18,13 +18,17 @@ impl Registry {
     /// Makes the values that the environment does not have, replaces those that
     /// another generator has made, and returns all that are wanted. There is
     /// nothing to return when there is no such environment.
+    ///
+    /// It counts as a use of the environment. `path` is the root of the worktree,
+    /// when the command is `attach`.
     pub async fn make_values(
         &self,
         environment: String,
         wanted: Vec<WantedValue>,
+        path: Option<String>,
     ) -> Result<Option<Vec<GeneratedValue>>, ChangeError> {
         self.change(move |transaction| {
-            if environment::exists(transaction, &environment)? {
+            if environment::record_use(transaction, &environment, path.as_deref())? {
                 let values = Values::new(transaction, &environment);
                 values.make(wanted).map(Some)
             } else {
@@ -36,7 +40,8 @@ impl Registry {
 
     /// Destroys the values that the environment has, and makes new ones for those
     /// that are wanted. It does not touch what is outside the scope.
-    /// There is nothing to return when there is no such environment.
+    /// There is nothing to return when there is no such environment. It counts as
+    /// a use of the environment.
     pub async fn rotate_values(
         &self,
         environment: String,
@@ -44,7 +49,7 @@ impl Registry {
         scope: Scope,
     ) -> Result<Option<Rotation>, ChangeError> {
         self.change(move |transaction| {
-            if environment::exists(transaction, &environment)? {
+            if environment::record_use(transaction, &environment, None)? {
                 let values = Values::new(transaction, &environment);
                 values.rotate(wanted, &scope).map(Some)
             } else {
@@ -54,10 +59,14 @@ impl Registry {
         .await
     }
 
-    /// Every value that the environment has, sorted by namespace and variable.
+    /// Every value that the environment has, sorted by namespace and variable. It
+    /// counts as a use of the environment.
     pub async fn values(&self, environment: String) -> Result<Vec<GeneratedValue>, ChangeError> {
         let stored = self
-            .change(move |transaction| Store::new(transaction).read(&environment))
+            .change(move |transaction| {
+                environment::record_use(transaction, &environment, None)?;
+                Store::new(transaction).read(&environment)
+            })
             .await?;
         Ok(stored.into_iter().map(generated).collect())
     }
@@ -207,7 +216,7 @@ mod tests {
         }
 
         async fn environment(&self, attempt: &str) -> String {
-            let created = self.registry.create_environment(APP, attempt).await;
+            let created = self.registry.create_environment(APP, attempt, "/w").await;
             created.unwrap()
         }
 
@@ -218,7 +227,7 @@ mod tests {
         ) -> Result<Vec<u16>, ChangeError> {
             let made = self
                 .registry
-                .make_values(environment.to_owned(), wanted(ranges))
+                .make_values(environment.to_owned(), wanted(ranges), None)
                 .await?;
             let mut made = made.unwrap();
             made.sort_by(|a, b| a.variable.cmp(&b.variable));
@@ -323,7 +332,7 @@ mod tests {
                     length: TextLength::parse(length).unwrap(),
                 },
             };
-            let made = sandbox.registry.make_values(id.clone(), vec![wanted]);
+            let made = sandbox.registry.make_values(id.clone(), vec![wanted], None);
             let [made] = made.await.unwrap().unwrap().try_into().unwrap();
             made.value
         };
@@ -455,7 +464,7 @@ mod tests {
         };
         let mut wanted = vec![port("api", "P"), port("web", "OLD"), port("web", "P")];
         let registry = &sandbox.registry;
-        let made = registry.make_values(id.clone(), wanted.clone()).await;
+        let made = registry.make_values(id.clone(), wanted.clone(), None).await;
         made.unwrap();
         let before = sandbox.ports(&id).await;
         let _used = listen(&before[2]);
@@ -513,7 +522,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(sandbox.ports(&id).await, [""; 0]);
-        let made = sandbox.registry.make_values(id, Vec::new()).await.unwrap();
+        let made = sandbox
+            .registry
+            .make_values(id, Vec::new(), None)
+            .await
+            .unwrap();
         assert_eq!(made, None);
     }
 }

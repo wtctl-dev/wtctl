@@ -80,6 +80,19 @@ pub(super) enum Command {
     /// Remove the environment of the current worktree
     Detach,
 
+    /// Remove environments by their IDs, such as those of deleted worktrees
+    ///
+    /// It works in any folder, also outside a repository. It removes what `wtctl
+    /// detach` would, and changes no file in any worktree. It runs no hooks and
+    /// asks for no confirmation. It refuses an environment that a worktree of the
+    /// repository it runs in still has. `wtctl status --all` lists those that no
+    /// worktree there has.
+    Cleanup {
+        /// The IDs of the environments
+        #[arg(required = true, value_name = "ID")]
+        environments: Vec<String>,
+    },
+
     /// Print the environment of the current worktree
     Status {
         /// Print every worktree of the project, and the environments that none

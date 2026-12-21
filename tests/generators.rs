@@ -220,7 +220,7 @@ fn without_a_free_port_nothing_is_attached() {
     let database = Connection::open(sandbox.database()).unwrap();
     database
         .execute_batch(
-            r#"INSERT INTO environment VALUES ('other', 'other', 'other');
+            r#"INSERT INTO environment (id, project, attempt) VALUES ('other', 'other', 'other');
              WITH RECURSIVE port (n) AS
              (SELECT 26000 UNION ALL SELECT n + 1 FROM port WHERE n < 29999)
              INSERT INTO generated_value

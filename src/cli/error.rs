@@ -83,6 +83,22 @@ pub(super) enum Error {
     )]
     WorktreeCopied { worktree: PathBuf },
 
+    #[error(
+        "{} is attached to environment {environment}; run `wtctl detach` there to remove it",
+        worktree.display()
+    )]
+    EnvironmentAttached {
+        environment: String,
+        worktree: PathBuf,
+    },
+
+    /// At least one was not found. The others were removed.
+    #[error("{}", not_found_message(not_found, removed))]
+    EnvironmentNotFound {
+        not_found: Vec<String>,
+        removed: Vec<String>,
+    },
+
     #[error("cannot {action} {}: {source}", path.display())]
     EnvironmentFileFailed {
         /// What could not be done, such as "read".
@@ -120,6 +136,14 @@ pub(super) enum Error {
     /// The server that this process ran has failed.
     #[error("{message}")]
     Server { code: ErrorCode, message: String },
+
+    /// A command that removes several things failed after it had removed
+    /// these. It reports the failure as its own.
+    #[error("{source}; before that, {}", removed_message(removed))]
+    CutShort {
+        removed: Vec<String>,
+        source: Box<Error>,
+    },
 }
 
 /// What a person is shown about a command line wtctl cannot accept. It is
@@ -164,6 +188,8 @@ impl Error {
             Self::NamespaceNotFound(_) => ErrorCode::NamespaceNotFound,
             Self::NotAttached { .. } => ErrorCode::NotAttached,
             Self::WorktreeCopied { .. } => ErrorCode::WorktreeCopied,
+            Self::EnvironmentAttached { .. } => ErrorCode::EnvironmentAttached,
+            Self::EnvironmentNotFound { .. } => ErrorCode::EnvironmentNotFound,
             Self::EnvironmentFileFailed { .. } => ErrorCode::EnvironmentFileFailed,
             Self::DatabaseFailed { .. } => ErrorCode::DatabaseFailed,
             Self::NoFreePort => ErrorCode::NoFreePort,
@@ -171,6 +197,7 @@ impl Error {
             Self::VariableTooLong(_) => ErrorCode::VariableTooLong,
             Self::ExecFailed { .. } => ErrorCode::ExecFailed,
             Self::Server { code, .. } => *code,
+            Self::CutShort { source, .. } => source.code(),
         }
     }
 }
@@ -183,17 +210,34 @@ impl Serialize for Error {
             message: String,
             #[serde(skip_serializing_if = "Option::is_none")]
             problems: Option<&'a [Problem]>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            removed: Option<&'a [String]>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            not_found: Option<&'a [String]>,
         }
 
-        let problems = match self {
-            Self::ConfigInvalid(problems) => Some(problems.as_slice()),
-            _ => None,
-        };
-        let fields = Fields {
+        let mut fields = Fields {
             code: self.code().as_str(),
             message: self.to_string(),
-            problems,
+            problems: None,
+            removed: None,
+            not_found: None,
         };
+        let failure = match self {
+            Self::CutShort { removed, source } => {
+                fields.removed = Some(removed);
+                source
+            }
+            _ => self,
+        };
+        match failure {
+            Self::ConfigInvalid(problems) => fields.problems = Some(problems),
+            Self::EnvironmentNotFound { not_found, removed } => {
+                fields.removed = Some(removed);
+                fields.not_found = Some(not_found);
+            }
+            _ => {}
+        }
         fields.serialize(serializer)
     }
 }
@@ -214,6 +258,31 @@ fn summary(problems: &[Problem]) -> String {
     format!("the {configs} {files} {have} {} problems", problems.len())
 }
 
+fn not_found_message(not_found: &[String], removed: &[String]) -> String {
+    format!(
+        "the server knows no {}; {}",
+        environments(not_found),
+        removed_message(removed)
+    )
+}
+
+fn removed_message(removed: &[String]) -> String {
+    if removed.is_empty() {
+        "nothing was removed".to_owned()
+    } else {
+        format!("removed {}", environments(removed))
+    }
+}
+
+fn environments(ids: &[String]) -> String {
+    let noun = if ids.len() == 1 {
+        "environment"
+    } else {
+        "environments"
+    };
+    format!("{noun} {}", ids.join(", "))
+}
+
 /// Tells the failure of another program in that program's own words, which are
 /// what it wrote on standard error.
 pub(super) fn program_failure(program: &str, status: ExitStatus, words: &str) -> String {
@@ -222,5 +291,26 @@ pub(super) fn program_failure(program: &str, status: ExitStatus, words: &str) ->
         format!("`{program}` failed with {status}")
     } else {
         format!("`{program}` said: {}", words.join(" "))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A script must learn what was removed, whatever ended the command.
+    #[test]
+    fn a_command_cut_short_names_what_it_had_removed() {
+        let error = Error::CutShort {
+            removed: vec!["k3j9x2ab".to_owned()],
+            source: Box::new(Error::NoFreePort),
+        };
+
+        assert_eq!(error.code(), ErrorCode::NoFreePort);
+        let json = serde_json::to_value(&error).unwrap();
+        assert_eq!(json["code"], "no_free_port");
+        assert_eq!(json["removed"], serde_json::json!(["k3j9x2ab"]));
+        let message = json["message"].as_str().unwrap();
+        assert!(message.ends_with("; before that, removed environment k3j9x2ab"));
     }
 }

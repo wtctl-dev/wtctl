@@ -82,8 +82,21 @@ In JSON, the error document holds `removed` and `not_found`, two lists of IDs,
 beside `code` and `message`, as `config_invalid` holds `problems`. A script
 then knows what happened without reading the message.
 
-`remove_environment` answers whether the environment was there. `detach` does
-not use the answer.
+When a request fails after some environments were removed, such as because the
+server stopped, the command fails with that request's error code, and the
+message and `removed` in JSON name what was removed before. Otherwise a second
+run would report those as not found, and nothing would have said why.
+
+The CLI sends a request again when the connection is reset. If the server had
+removed the environment before the reset, the second request finds nothing. So
+an environment that is not found on a request that was sent again counts as
+removed: most likely, the first request removed it. Without its answer, there is
+no last known path to show.
+
+`remove_environment` answers with what the server kept of the environment, if
+it was there: its ID, last known path and last use. `cleanup` needs no project,
+so it cannot list the environments first, and this is where it learns the last
+known path it shows. `detach` does not use the answer.
 
 ### 4. The last known path
 
@@ -115,6 +128,11 @@ The requests that commands send for their own worktree's environment set it:
 `create_environment`, `find_environment`, `make_values`, `rotate_values` and
 `list_values`. So do `attach`, `status`, `env`, `exec`, `shell` and `rotate`.
 `list_environments`, which `status --all` sends, does not.
+
+`status --all` also sends `find_environment`, for a worktree whose environment
+is not among those of the project, as when it was attached with a config of
+another project. So `find_environment` says who asks: a command for its own
+worktree, which sets the last use, or an onlooker, which does not.
 
 A request changes the field only when it is more than a minute old. `exec` is
 run many times a minute by an agent, and the update must not become a write to

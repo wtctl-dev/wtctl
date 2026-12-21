@@ -1,19 +1,19 @@
 use std::collections::HashSet;
 use std::fmt;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 use wtctl_config::Config;
-use wtctl_model::{GeneratedValue, Generator, VariableName};
+use wtctl_model::{EnvironmentRecord, GeneratedValue, Generator, VariableName};
 
 use super::error::Error;
 use super::folder::Claim;
 use super::state::State;
+use super::time::Time;
 use super::{client, config, folder, git};
 use crate::orchestrator;
-use crate::protocol::Request;
+use crate::protocol::Asker;
 
 pub(super) struct Worktree {
     path: PathBuf,
@@ -101,7 +101,29 @@ pub(super) struct Project {
     worktrees: Vec<Worktree>,
     /// The environments that none of the worktrees has. Others can have them:
     /// a worktree of another clone, or a copy, which git does not list.
-    unmatched: Vec<String>,
+    unmatched: Vec<Unmatched>,
+    /// When the command ran, to tell how long ago each environment was used.
+    #[serde(skip)]
+    now: Time,
+}
+
+#[derive(Serialize)]
+struct Unmatched {
+    environment: String,
+    /// It may be out of date, because folders are moved and deleted without the
+    /// server knowing.
+    last_known_path: Option<String>,
+    last_used: Option<Time>,
+}
+
+impl From<EnvironmentRecord> for Unmatched {
+    fn from(record: EnvironmentRecord) -> Self {
+        Self {
+            environment: record.id,
+            last_known_path: record.last_known_path,
+            last_used: record.last_used.map(Time::from_seconds),
+        }
+    }
 }
 
 pub(super) async fn all() -> Result<Project, Error> {
@@ -112,28 +134,19 @@ pub(super) async fn all() -> Result<Project, Error> {
         .await?
         .config
         .project;
-    let project = project.to_string();
-    let known = client::environments(Request::ListEnvironments { project }).await?;
+    let records = client::list_environments(project.to_string()).await?;
+    let known: Vec<_> = records.iter().map(|record| record.id.clone()).collect();
 
     let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
     let current = real(&root);
     let mut worktrees = Vec::new();
     for (path, branch) in git::worktrees().await? {
-        // Git lists a deleted worktree until it is pruned, and in a submodule,
-        // it lists the folder of the repository as one. A folder that cannot be
-        // entered is still a worktree.
-        let is_worktree = match path.join(".git").symlink_metadata() {
-            Ok(_) => true,
-            Err(error) => !matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory),
-        };
-        if is_worktree {
-            worktrees.push(Worktree {
-                state: state(&path, &known).await?,
-                is_current: real(&path) == current,
-                path,
-                branch,
-            });
-        }
+        worktrees.push(Worktree {
+            state: state(&path, &known).await?,
+            is_current: real(&path) == current,
+            path,
+            branch,
+        });
     }
     if !worktrees.iter().any(|worktree| worktree.is_current) {
         worktrees.push(Worktree {
@@ -144,15 +157,16 @@ pub(super) async fn all() -> Result<Project, Error> {
         });
     }
 
-    let is_unmatched = |id: &String| {
+    let is_unmatched = |record: &EnvironmentRecord| {
         worktrees
             .iter()
-            .all(|worktree| worktree.environment() != Some(id))
+            .all(|worktree| worktree.environment() != Some(&record.id))
     };
-    let unmatched = known.into_iter().filter(is_unmatched).collect();
+    let unmatched = records.into_iter().filter(is_unmatched);
     Ok(Project {
+        unmatched: unmatched.map(Unmatched::from).collect(),
         worktrees,
-        unmatched,
+        now: Time::now(),
     })
 }
 
@@ -161,7 +175,7 @@ async fn state(path: &Path, known: &[String]) -> Result<Result<State, Error>, Er
     match folder::read(path) {
         // It can belong to another project than the one of the config, when the
         // worktree was attached with another config than it uses now.
-        Ok(claim) => State::of_claim(claim, known).await.map(Ok),
+        Ok(claim) => State::of_claim(claim, known, Asker::Onlooker).await.map(Ok),
         Err(error) => Ok(Err(error)),
     }
 }
@@ -269,21 +283,49 @@ impl fmt::Display for Project {
                 worktree.config().unwrap_or_default(),
             ]);
         }
-        for id in &self.unmatched {
-            rows.push([" ", "no worktree here", "-", id, ""].map(str::to_owned));
+        f.write_str(&table(&rows))?;
+        if self.unmatched.is_empty() {
+            return Ok(());
         }
 
-        let width = |column: usize| rows.iter().map(|row| row[column].chars().count()).max();
-        let [paths, branches, states] = [1, 2, 3].map(|column| width(column).unwrap_or(0));
-        let lines: Vec<_> = rows
-            .iter()
-            .map(|[mark, path, branch, state, config]| {
-                let line = format!(
-                    "{mark} {path:<paths$}  {branch:<branches$}  {state:<states$}  {config}"
-                );
-                line.trim_end().to_owned()
-            })
-            .collect();
-        f.write_str(&lines.join("\n"))
+        f.write_str("\n\nno worktree here has these environments:\n")?;
+        let mut rows = vec![["", "ENVIRONMENT", "LAST USED", "LAST KNOWN PATH"].map(str::to_owned)];
+        for unmatched in &self.unmatched {
+            let last_used = unmatched
+                .last_used
+                .map(|time| time.ago(self.now).to_string());
+            rows.push([
+                String::new(),
+                unmatched.environment.clone(),
+                last_used.unwrap_or_else(|| "-".to_owned()),
+                unmatched
+                    .last_known_path
+                    .clone()
+                    .unwrap_or_else(|| "-".to_owned()),
+            ]);
+        }
+        f.write_str(&table(&rows))
     }
+}
+
+/// Lines up the columns of `rows`. The first column is a mark of one character,
+/// and the last one is not padded.
+fn table<const N: usize>(rows: &[[String; N]]) -> String {
+    let width = |column: usize| rows.iter().map(|row| row[column].chars().count()).max();
+    let lines: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            let cells = row.iter().enumerate().skip(1).map(|(column, cell)| {
+                let width = if column + 1 == N {
+                    0
+                } else {
+                    width(column).unwrap_or(0)
+                };
+                format!("{cell:<width$}")
+            });
+            let line = format!("{:<1} {}", row[0], cells.collect::<Vec<_>>().join("  "));
+            line.trim_end().to_owned()
+        })
+        .collect();
+    lines.join("\n")
 }

@@ -36,14 +36,15 @@ pub trait Adapter {
     fn is_secret(&self, setting: &SettingPath) -> bool;
     fn parse(&self, written: &Setting) -> Result<Self::Settings, Vec<SettingProblem>>;
     fn output_names(&self, settings: &Self::Settings) -> Vec<OutputName>;
-    fn outputs(&self, record: &Self::Record, values: &Values) -> Outputs;
+    fn outputs(&self, record: &Self::Record, values: &Values) -> Result<Outputs, Failure>;
+    fn describe(&self, record: &Self::Record) -> String;
 
     async fn check(&self, settings: &Self::Settings, values: &Values) -> Result<(), Failure>;
     async fn plan(&self, settings: &Self::Settings, values: &Values, name: &str)
         -> Result<Plan<Self::Record>, Failure>;
     async fn create(&self, record: &Self::Record, values: &Values) -> Result<(), Failure>;
     async fn remove(&self, record: &Self::Record, values: &Values)
-        -> Result<LeftBehind, Failure>;
+        -> Result<Vec<LeftBehind>, Failure>;
 }
 ```
 
@@ -56,6 +57,10 @@ change while this is built.
 - `check` runs for every resource that is to be created, before the first change. When a
   setting comes from a resource that does not exist yet, it checks only the tool.
 - `create` finishes what is there. `remove` succeeds when nothing is there.
+- `describe` says what the resource is and where, because the warning about one that cannot be
+  removed has to name that. Only the adapter knows it.
+- `outputs` fails when a value that it needs cannot be decrypted.
+- A `LeftBehind` names the part that stays and what it stays for.
 
 There is no `renew` yet, because nothing would call it. `add-resource-renewal` adds it.
 
@@ -64,10 +69,13 @@ There is no `renew` yet, because nothing would call it. `add-resource-renewal` a
 `Adapters` holds them by kind, and hides `Settings` and `Record` behind a private trait
 that takes and returns JSON. This is the one place with `Box<dyn ...>`, because the kind
 is known only at run time. `Adapters::built_in()` is the lookup, and is empty for now.
-`Adapters::new` takes any list, which the tests use.
+`Adapters::with` adds one, which the tests use.
 
 A record that the adapter cannot read is a `Failure`, and so a resource that cannot be
 removed.
+
+`Adapters` offers `check`, `plan`, `create`, `remove` and `describe`. The rest of the trait is not
+reached through it before `add-resource-config` asks for it.
 
 ### 3. A setting, and where its value comes from
 
@@ -77,7 +85,7 @@ is one of these:
 | Text | What it is | What a record holds |
 | --- | --- | --- |
 | `Plain` | Written in the config, or filled in from the shell or a variable | The text |
-| `Named` | A secret, a generated value or an output of another resource | The path of the setting, such as `server.password` |
+| `Named` | A secret, a generated value or an output of another resource. The adapter does not see what the config says | The path of the setting, such as `server.password` |
 | `Open` | A reference that is not filled in. Only `validate` has these | Nothing, because nothing is planned |
 
 So a record can say "what `server.password` stands for" and the adapter never learns
@@ -104,8 +112,9 @@ the vault and the shell are.
    -> remove what changed or is gone, in the reverse order, and forget each at once
    -> for each in order:
         new or removed above:  fill in -> plan -> record -> create -> ready
-        unfinished:            create -> ready, from the record that is there
-        ready:                 nothing
+        unfinished:            store its secrets -> create -> ready, from the record
+                               that is there
+        ready:                 store its secrets
 ```
 
 `detach` and `cleanup`:
@@ -129,8 +138,22 @@ ports. Programs get them when they are started again.
 *Alternative:* keeping the row until the new record takes its place. The values would stay,
 but the row would need a third state, `removing`.
 
-An unfinished resource is not planned again. Planning can look at the shell, and could lead
+An unfinished resource is not checked and not planned again. A check, too, would ask the server
+that the settings lead to now. Planning can look at the shell, and could lead
 to another server. The new record would then hide what was begun on the first one.
+
+The secrets of a resource that stays are sent to the server when they are not those that it
+has, together with the hash. Otherwise a `create` that failed because of a wrong password would
+fail each time, although the password was corrected: the hash holds only the reference. The
+request changes nothing else of the resource.
+
+When `create` fails, `attach` looks whether the record is still there. If not, somebody has
+removed the environment meanwhile and could not see the parts that came later, so `attach`
+removes them.
+
+`detach` gives the server the whole records of what it leaves behind, and not only the names.
+Another `attach` can have created one of the names anew, on another server than the one that
+the warning names.
 
 `attach` runs these steps from now on, after `.wtctl` is written, with an empty list of
 resources from the config. So the code is in use, and `add-resource-config` only has to
@@ -145,8 +168,16 @@ server apply.
 
 The text that is hashed is made from the kind and the tree. Maps are sorted. Each part is
 written with its type and its length in front, so two different trees never give the same
-text. `Plain` goes in as its text, and `Named` as it is written in the config. The number of
-the form is 1.
+text. `Plain` goes in as its text, and `Named` as a mark. What the config says in the place of each
+`Named` text follows after the tree, with its path. When the adapter calls the setting secret,
+that is only its references: the hash is not encrypted, and a weak password that the config
+holds could be guessed from it. The number of the form is 1.
+
+Hashes of two forms cannot be compared. A resource whose hash has another form is left alone,
+and gets the new hash.
+
+A dot in a key is written as `\.` in the path of a setting, so that `a.b` and `b` in `a` have
+different paths.
 
 `sha2` does the hashing. Rust's own hash may differ between versions, and writing SHA-256
 by hand is not worth the risk.
@@ -168,6 +199,13 @@ The rule is a pure function in `wtctl-model`.
 `warnings` has the form that `attach` and `env` have. In human form they are lines on
 standard error, as the capability `cli` says.
 
+When a command fails after something was left behind, or after `attach` removed a resource, nothing
+else knows of it any more. The document of a failure has no `warnings`, so they are then printed on
+standard error, with `--json` too.
+
+`attach` names what it rebuilt or removed in its human form. In JSON, `add-resource-config` adds
+that.
+
 ### 8. Platforms
 
 Nothing here differs between Linux and macOS. `wtctl-adapters` uses nothing that Windows
@@ -184,10 +222,12 @@ the orchestrator is tested for:
 - a setting that is changed back after the removal, and `attach` after half a `detach`;
 - an unfinished resource that is not planned again;
 - a removal that fails in `attach` and in `detach`, and something left behind;
-- an environment that is removed meanwhile, and a resource that appears meanwhile.
+- an environment that is removed meanwhile, also when the adapter fails, and a resource that
+  appears meanwhile, also under the name of one that was left behind;
+- a secret that is corrected, and a hash of another form.
 
-The hash and the name each get a table of examples. Through the binary, only the empty list
-of warnings can be seen for now.
+The hash and the name each get a table of examples. Through the binary, a resource of a kind that
+wtctl does not know is recorded by the test itself, which shows the warnings and the error code.
 
 ## Risks / Trade-offs
 

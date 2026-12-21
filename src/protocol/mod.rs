@@ -16,8 +16,8 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite};
 use wtctl_model::{
     EnvironmentRecord, GeneratedValue, ListedResource, ListedValue, ListedVaultValue, ResourceName,
-    ResourceRecord, ResourceSecret, Rotation, Scope, StoredResource, StoredVaultValue, VaultName,
-    VaultScope, VaultValue, WantedResourceValue, WantedValue,
+    ResourceRecord, ResourceSecret, Rotation, Scope, SettingsHash, StoredResource,
+    StoredVaultValue, VaultName, VaultScope, VaultValue, WantedResourceValue, WantedValue,
 };
 
 pub(crate) use line::Error;
@@ -60,7 +60,7 @@ pub(crate) enum Request {
     RemoveEnvironment {
         environment: String,
         #[serde(default)]
-        resources: Vec<ResourceName>,
+        resources: Vec<ResourceRecord>,
     },
     /// Makes the values that are missing or that another generator has made.
     /// The answer holds all that are wanted, and the ID if the server knows the
@@ -113,6 +113,15 @@ pub(crate) enum Request {
         environment: String,
         record: ResourceRecord,
         wanted: Vec<WantedResourceValue>,
+        secrets: Vec<ResourceSecret>,
+    },
+    /// Stores the hash and the secrets that the config gives by now, and leaves alone all
+    /// else that is stored of the resource. The answer says whether there is a record of
+    /// it.
+    UpdateResource {
+        environment: String,
+        resource: ResourceName,
+        settings: SettingsHash,
         secrets: Vec<ResourceSecret>,
     },
     /// Calls a resource ready. The answer says whether there is a record of it.
@@ -230,9 +239,10 @@ pub(crate) struct Found {
     /// Only the answer to `Request::ListResources` holds them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) listed_resources: Vec<ListedResource>,
-    /// `Request::FinishResource` found the record of the resource.
+    /// `Request::UpdateResource` or `Request::FinishResource` found the record of the
+    /// resource.
     #[serde(default, skip_serializing_if = "Not::not")]
-    pub(crate) resource_finished: bool,
+    pub(crate) resource_recorded: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -253,8 +263,7 @@ pub(crate) enum ErrorKind {
     /// The server does not know the environment whose value was to be stored, removed
     /// or read, or whose resource was to be recorded.
     NoEnvironment,
-    /// The environment that was to be removed has a resource that the request does not
-    /// name.
+    /// The environment that was to be removed has a resource that is not in the request.
     HasResources,
 }
 

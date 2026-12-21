@@ -260,6 +260,8 @@ this:
   were still recorded as ready, a config that is changed back would find it there
   and leave it alone.
 - An unfinished resource is finished from its record, and is not planned again.
+- The secrets of a resource that stays are stored again when they have changed. So a
+  password that was wrong can be corrected, and `cleanup` has the current one.
 - A database that was rebuilt is empty, and `attach` says so. How it is filled
   again is settled with the hooks.
 - Bringing a resource down uses its record, so a database is removed from the
@@ -373,7 +375,9 @@ created with. `attach` makes the hash again and compares the two.
   filled in. Spaces, comments, quotes, the order of settings and the file they
   are in make no difference. The order of a list does.
 - Three kinds of value go in as they are written, such as `${vault.PG_ADMIN}`:
-  secrets, generated values, and outputs of other resources. A new admin password
+  secrets, generated values, and outputs of other resources. Of a secret setting,
+  only the references go in. A password that the config itself holds is left out,
+  because a weak one could be guessed from the hash. A new admin password
   does not rebuild a database, and neither does `rotate`. When a generated value
   or an output changes, the graph says which resources to renew.
 - A value of the shell that is not secret goes in as the value. An `attach` from a

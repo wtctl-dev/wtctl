@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use rusqlite::Transaction;
 use wtctl_model::{
-    ListedResource, ResourceName, ResourceRecord, ResourceSecret, ResourceState, StoredResource,
-    StoredResourceValue, WantedResourceValue,
+    ListedResource, ResourceName, ResourceRecord, ResourceSecret, ResourceState, SettingsHash,
+    StoredResource, StoredResourceValue, WantedResourceValue,
 };
 
 use crate::generated_value::{MadeValues, Values};
@@ -48,6 +48,23 @@ impl Registry {
             } else {
                 Err(ChangeError::NoEnvironment)
             }
+        })
+        .await
+    }
+
+    /// Stores the hash and the secrets that the config gives by now, and returns whether
+    /// there is a record of the resource. All else that is stored of it stays, also a
+    /// secret that is not among these.
+    pub async fn update_resource(
+        &self,
+        environment: String,
+        resource: ResourceName,
+        settings: SettingsHash,
+        secrets: Vec<ResourceSecret>,
+    ) -> Result<bool, ChangeError> {
+        let vault = Arc::clone(&self.vault);
+        self.change(move |transaction| {
+            Resources::new(transaction, &vault, &environment).update(&resource, &settings, &secrets)
         })
         .await
     }
@@ -118,12 +135,13 @@ impl<'a> Resources<'a> {
     }
 
     /// Forgets every resource, for an environment that is about to be removed. It fails
-    /// when one of them is not among the `settled`, whose fate the caller knows.
-    pub(crate) fn forget_all(&self, settled: &[ResourceName]) -> Result<(), ChangeError> {
+    /// when the record of one is not among the `settled`, whose fate the caller knows. One
+    /// that was recorded anew under the same name can be somewhere else.
+    pub(crate) fn forget_all(&self, settled: &[ResourceRecord]) -> Result<(), ChangeError> {
         let resources = self.store.read(self.environment)?;
         if resources
             .iter()
-            .any(|resource| !settled.contains(&resource.record.name))
+            .any(|resource| !settled.contains(&resource.record))
         {
             return Err(ChangeError::HasResources);
         }
@@ -144,12 +162,7 @@ impl<'a> Resources<'a> {
         let MadeValues { values, lost } = self.values.make_for_resource(&record.name, wanted)?;
 
         self.store.delete_secrets(self.environment, &record.name)?;
-        for ResourceSecret { name, text } in &secrets {
-            let place = place(self.environment, &record.name, name);
-            let sealed = self.vault.seal(text.as_str(), &place)?;
-            self.store
-                .insert_secret(self.environment, &record.name, name, &sealed)?;
-        }
+        self.store_secrets(&record.name, &secrets)?;
         let secrets = secrets.into_iter().map(|secret| StoredResourceValue {
             name: secret.name,
             text: Some(secret.text),
@@ -163,6 +176,35 @@ impl<'a> Resources<'a> {
             },
             lost,
         })
+    }
+
+    fn update(
+        &self,
+        resource: &ResourceName,
+        settings: &SettingsHash,
+        secrets: &[ResourceSecret],
+    ) -> Result<bool, ChangeError> {
+        let is_recorded = self
+            .store
+            .set_settings(self.environment, resource, settings)?;
+        if is_recorded {
+            self.store_secrets(resource, secrets)?;
+        }
+        Ok(is_recorded)
+    }
+
+    fn store_secrets(
+        &self,
+        resource: &ResourceName,
+        secrets: &[ResourceSecret],
+    ) -> Result<(), ChangeError> {
+        for ResourceSecret { name, text } in secrets {
+            let place = place(self.environment, resource, name);
+            let sealed = self.vault.seal(text.as_str(), &place)?;
+            self.store
+                .insert_secret(self.environment, resource, name, &sealed)?;
+        }
+        Ok(())
     }
 
     fn read(&self) -> Result<Vec<StoredResource>, ChangeError> {
@@ -198,9 +240,7 @@ mod tests {
     use std::fs;
 
     use serde_json::json;
-    use wtctl_model::{
-        Generator, PortRange, Scope, SettingsHash, TextLength, Uses, VariableName, WantedValue,
-    };
+    use wtctl_model::{Generator, PortRange, Scope, TextLength, Uses, VariableName, WantedValue};
 
     use super::*;
     use crate::generated_value::take_ports;
@@ -409,6 +449,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_update_changes_the_hash_and_the_named_secrets_only() {
+        let sandbox = Sandbox::new().await;
+        let old = vec![secret("admin", "one"), secret("other", "two")];
+        let mut expected = sandbox
+            .record(record("api.dev", "a"), vec![password()], old)
+            .await
+            .resource;
+        sandbox.finish("api.dev").await;
+        let update = async |resource: &str| {
+            let environment = sandbox.environment.clone();
+            let settings = SettingsHash {
+                form: 2,
+                hash: "b".to_owned(),
+            };
+            let secrets = vec![secret("admin", "three")];
+            let updated =
+                sandbox
+                    .registry
+                    .update_resource(environment, name(resource), settings, secrets);
+            updated.await.unwrap()
+        };
+
+        assert!(update("api.dev").await);
+        expected.state = ResourceState::Ready;
+        expected.record.settings.form = 2;
+        expected.record.settings.hash = "b".to_owned();
+        expected.secrets[0].text = Some("three".to_owned().into());
+        assert_eq!(sandbox.read().await, [expected.clone()]);
+
+        assert!(!update("api.gone").await);
+        assert_eq!(sandbox.read().await, [expected]);
+    }
+
+    #[tokio::test]
     async fn without_a_free_port_nothing_is_recorded() {
         let sandbox = Sandbox::new().await;
         take_ports(&sandbox.registry, 26000..30000).await;
@@ -479,9 +553,7 @@ mod tests {
         let dev = record("api.dev", "a");
         sandbox.record(dev.clone(), Vec::new(), Vec::new()).await;
         let id = || sandbox.environment.clone();
-        let removed = sandbox
-            .registry
-            .remove_environment(id(), vec![name("api.dev")]);
+        let removed = sandbox.registry.remove_environment(id(), vec![dev.clone()]);
         assert!(removed.await.unwrap().is_some());
 
         assert!(!sandbox.finish("api.dev").await);
@@ -586,7 +658,7 @@ mod tests {
             recorded.await;
         };
         let remove = async |named: &[&str]| {
-            let named = named.iter().map(|resource| name(resource)).collect();
+            let named = named.iter().map(|resource| record(resource, "a")).collect();
             let id = sandbox.environment.clone();
             sandbox.registry.remove_environment(id, named).await
         };
@@ -603,6 +675,15 @@ mod tests {
         );
         assert_eq!(sandbox.read().await, before);
         assert_eq!(sandbox.rows("generated_value").await, 3);
+
+        // The caller knows an earlier `web.dev`, and not where this one is.
+        let earlier = vec![record("api.dev", "a"), record("web.dev", "b")];
+        let id = sandbox.environment.clone();
+        let failed = sandbox.registry.remove_environment(id, earlier).await;
+        assert!(
+            matches!(failed, Err(ChangeError::HasResources)),
+            "{failed:?}"
+        );
 
         // One that was forgotten in between can be named too.
         let removed = remove(&["api.dev", "web.dev", "web.gone"]).await;

@@ -110,6 +110,27 @@ impl<'a> Store<'a> {
         Ok(changed > 0)
     }
 
+    /// Returns whether there is such a resource.
+    pub(super) fn set_settings(
+        &self,
+        environment: &str,
+        resource: &ResourceName,
+        settings: &SettingsHash,
+    ) -> rusqlite::Result<bool> {
+        let changed = self.transaction.execute(
+            "UPDATE resource SET settings_form = ?4, settings_hash = ?5
+             WHERE environment = ?1 AND namespace = ?2 AND name = ?3",
+            params![
+                environment,
+                resource.namespace,
+                resource.name,
+                settings.form,
+                settings.hash,
+            ],
+        )?;
+        Ok(changed > 0)
+    }
+
     pub(super) fn delete(
         &self,
         environment: &str,
@@ -143,6 +164,7 @@ impl<'a> Store<'a> {
             .collect()
     }
 
+    /// Takes the place of the secret with this name.
     pub(super) fn insert_secret(
         &self,
         environment: &str,
@@ -152,7 +174,8 @@ impl<'a> Store<'a> {
     ) -> rusqlite::Result<()> {
         self.transaction.execute(
             "INSERT INTO resource_secret (environment, namespace, resource, name, sealed)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT DO UPDATE SET sealed = excluded.sealed",
             params![
                 environment,
                 resource.namespace,

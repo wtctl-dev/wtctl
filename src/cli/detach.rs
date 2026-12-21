@@ -3,14 +3,23 @@ use std::fmt;
 use serde::Serialize;
 
 use super::error::Error;
+use super::output::Warning;
 use super::state::State;
-use super::{client, folder, git};
+use super::{folder, git, resources};
 
 #[derive(Serialize)]
 pub(super) struct Detach {
     worktree: String,
     /// The one that was removed.
     environment: Option<String>,
+    /// One for each thing that was left behind.
+    warnings: Vec<Warning>,
+}
+
+impl Detach {
+    pub(super) fn warnings(&self) -> &[Warning] {
+        &self.warnings
+    }
 }
 
 pub(super) async fn detach() -> Result<Detach, Error> {
@@ -22,13 +31,20 @@ pub(super) async fn detach() -> Result<Detach, Error> {
     };
     // The folder goes last. If this is cut short, it is still there to say that
     // there is something left to do.
-    if let Some(environment) = environment.clone() {
-        client::remove_environment(environment).await?;
+    let mut warnings = Vec::new();
+    let removed = async {
+        if let Some(environment) = &environment {
+            resources::take_down(environment, &mut warnings).await?;
+        }
+        folder::remove(&root)
+    };
+    if let Err(error) = removed.await {
+        return Err(error.after(warnings));
     }
-    folder::remove(&root)?;
     Ok(Detach {
         worktree: root.display().to_string(),
         environment,
+        warnings,
     })
 }
 

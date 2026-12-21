@@ -33,7 +33,7 @@ stack.
   shell. The environment of a deleted worktree stays listed until you remove it,
   because the server cannot tell a deleted worktree from one that was moved.
 - **Built-in adapters.** Each kind of resource has an adapter that can create,
-  clone, reset and remove it. Postgres comes first.
+  clone and remove it. Postgres comes first.
 - **One project config.** A committed `wtctl.toml` or `wtctl.yaml` declares
   resources, variables and hooks. In a monorepo, each app is a namespace with
   its own resources and variables, and can keep them in a config in its own

@@ -484,7 +484,7 @@ detached [DIR]/app and removed its environment [..]
         .wtctl_in(&project, &["detach", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktree":"[DIR]/app","environment":null}}
+{"schema_version":1,"data":{"worktree":"[DIR]/app","environment":null,"warnings":[]}}
 
 "#]]);
 
@@ -879,7 +879,7 @@ fn cleanup_removes_several_environments() {
         .wtctl_in(&project, &["cleanup", &ids[1], &ids[0], &ids[1], "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"removed":["[..]","[..]"]}}
+{"schema_version":1,"data":{"removed":["[..]","[..]"],"warnings":[]}}
 
 "#]]);
     assert_eq!(sandbox.unmatched(&project), json!([]));
@@ -976,6 +976,93 @@ fn cleanup_removes_what_it_finds_and_names_the_rest() {
 error[environment_not_found]: the server knows no environments zz9zz9zz, aa1aa1aa; nothing was removed
 
 "#]]);
+}
+
+/// Records a resource whose kind no wtctl knows, as a newer one could have done.
+fn record_unknown_resource(sandbox: &Sandbox, environment: &str) {
+    let request = json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "request": "record_resource",
+        "environment": environment,
+        "record": {
+            "name": {"namespace": "api", "name": "dev"},
+            "kind": "newer",
+            "details": {"record": {"host": "db.local"}, "stands_for": {}},
+            "uses": {"resources": [], "variables": []},
+            "settings": {"form": 1, "hash": "a"},
+        },
+        "wanted": [],
+        "secrets": [],
+    });
+    let answer = sandbox.exchange(&format!("{request}\n"));
+    assert!(answer.contains("\"creating\""), "{answer}");
+}
+
+#[test]
+fn a_resource_that_cannot_be_removed_is_a_warning_and_goes_with_its_environment() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project("app");
+
+    let id = sandbox.attach(&project, &[]);
+    record_unknown_resource(&sandbox, &id);
+    sandbox
+        .wtctl_in(&project, &["detach"])
+        .code(0)
+        .stdout_eq(str![[r#"
+detached [DIR]/app and removed its environment [..]
+
+"#]])
+        .stderr_eq(str![[r#"
+warning: the resource api.dev was left behind, a resource of the kind `newer` with the record {"host":"db.local"}, because this wtctl knows no kind `newer`
+
+"#]]);
+    assert_eq!(sandbox.unmatched(&project), json!([]));
+
+    let gone = sandbox.linked_worktree(&project, "gone");
+    let ids = [(); 2].map(|()| {
+        let id = sandbox.attach(&gone, &[]);
+        record_unknown_resource(&sandbox, &id);
+        fs::remove_dir_all(gone.join(".wtctl")).unwrap();
+        id
+    });
+    let removed = sandbox.json(&project, &["cleanup", &ids[0]]);
+    assert_eq!(removed["data"]["removed"], json!([ids[0]]));
+    let warnings = removed["data"]["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0]["name"], "api.dev");
+
+    // The document of a failure does not hold it, and nothing else knows of it.
+    sandbox
+        .wtctl_in(&project, &["cleanup", &ids[1], "zz9zz9zz", "--json"])
+        .code(1)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"error":{"code":"environment_not_found","message":"the server knows no environment zz9zz9zz; removed environment [..]","removed":["[..]"],"not_found":["zz9zz9zz"]}}
+
+"#]])
+        .stderr_eq(str![[r#"
+warning: the resource api.dev was left behind, [..]
+
+"#]]);
+}
+
+#[test]
+fn attach_fails_at_a_resource_that_it_cannot_remove() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project("app");
+    let id = sandbox.attach(&project, &[]);
+    record_unknown_resource(&sandbox, &id);
+
+    sandbox
+        .wtctl_in(&project, &["attach"])
+        .code(1)
+        .stdout_eq(str![""])
+        .stderr_eq(str![[r#"
+error[resource_failed]: the resource api.dev, a resource of the kind `newer` with the record {"host":"db.local"}, cannot be removed: this wtctl knows no kind `newer`
+
+"#]]);
+    assert_eq!(sandbox.state(&project), attached_to(&id));
 }
 
 #[test]

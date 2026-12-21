@@ -53,6 +53,11 @@ was recorded, and SHALL NOT decide anew where the resource goes.
   in which the program would reach another server
 - **THEN** the resource is finished on the server on which it was begun
 
+#### Scenario: A password is corrected
+- **WHEN** a resource cannot be created because the value of `${vault.PG_ADMIN}` is wrong,
+  the right one is stored, and `attach` is run again
+- **THEN** the resource is created with the right one
+
 ### Requirement: Changed settings
 When the kind or the settings of a resource are not those that it was created with,
 `attach` SHALL remove it and create it from scratch, without asking. It SHALL say which
@@ -71,7 +76,7 @@ resources it rebuilt, and why.
 ### Requirement: What counts as a change
 A setting SHALL count as changed when its text is another one after references are
 filled in. For a secret, a generated value and an output of another resource, only the
-reference SHALL count. Comments, spaces, quotes, the order of settings and the file that
+reference SHALL count, and nothing of a secret that the config itself holds. Comments, spaces, quotes, the order of settings and the file that
 they are in SHALL NOT count. The order of a list SHALL.
 
 #### Scenario: Only the form is changed
@@ -82,6 +87,12 @@ they are in SHALL NOT count. The order of a list SHALL.
 #### Scenario: A secret has another value
 - **WHEN** a setting holds `${vault.PG_ADMIN}`, that value is stored anew, and `attach`
   is run
+- **THEN** the resource is left alone
+- **AND** the server has the new value for its removal
+
+#### Scenario: A newer wtctl
+- **WHEN** a wtctl that forms the hash in another way runs `attach`, and the config is as
+  before
 - **THEN** the resource is left alone
 
 #### Scenario: A variable has another text
@@ -159,12 +170,17 @@ warn and name both. This SHALL hold for `attach` too.
 - **THEN** `attach` succeeds, and a warning names that part
 
 ### Requirement: A worktree that is detached meanwhile
-When `attach` has created a resource and there is no record of it any more, `attach` SHALL
-remove it again, and SHALL fail with the error code `not_attached`.
+When `attach` has created a resource or a part of it, and there is no record of it any more,
+`attach` SHALL remove it again, and SHALL fail with the error code `not_attached`.
 
 #### Scenario: Detach during attach
 - **WHEN** the environment is removed while `attach` creates a resource
 - **THEN** the resource does not stay behind
+
+#### Scenario: Creating it fails too
+- **WHEN** the environment is removed while `attach` creates a resource, and that fails
+  half-way
+- **THEN** no part of the resource stays behind
 
 ### Requirement: The name of what is created
 What a resource is called outside of wtctl SHALL be made from the ID of the project, the
@@ -192,3 +208,20 @@ between them, and `message`. It is empty when there is nothing to warn about.
 #### Scenario: Nothing to warn about
 - **WHEN** `wtctl detach --json` is run in a worktree without resources
 - **THEN** `data.warnings` is an empty list
+
+## MODIFIED Requirements
+
+### Requirement: No resource is forgotten
+The server SHALL remove an environment only when the request holds the record of every
+resource that is recorded for it. A record of the same name that differs SHALL NOT do.
+Otherwise the server SHALL change nothing, and SHALL say so.
+
+#### Scenario: A resource that the caller does not know
+- **WHEN** a command read the resources of an environment, another command records
+  one more, and the first asks to remove the environment
+- **THEN** the environment and all of its records are there as before
+
+#### Scenario: One that was recorded anew
+- **WHEN** a command read the resource `api.dev`, another command records `api.dev` on
+  another server, and the first asks to remove the environment
+- **THEN** the environment and all of its records are there as before

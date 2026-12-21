@@ -2,8 +2,9 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
-use crate::{Generator, VariableName};
+use crate::{Generator, Id, VariableName};
 
 /// What tells a resource from all others of an environment.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -11,6 +12,31 @@ pub struct ResourceName {
     pub namespace: String,
     /// Its name in that namespace.
     pub name: String,
+}
+
+impl ResourceName {
+    /// What the resource is called outside of wtctl, such as the name of a database. It
+    /// has at most 48 characters. Postgres cuts a name at 63 bytes, and frameworks add to
+    /// it.
+    #[must_use]
+    pub fn outside(&self, project: &Id, environment: &Id) -> String {
+        /// What is left after both IDs, which have one length.
+        const ROOM: usize = 24;
+        /// Three bytes in hexadecimal.
+        const HASH: usize = 6;
+
+        // Hyphens stay as they are. Otherwise `a-b` with `c` and `a` with `b-c` would
+        // have the same name.
+        let own = format!("{}_{}", self.namespace, self.name);
+        let own = if own.chars().count() <= ROOM {
+            own
+        } else {
+            let start: String = own.chars().take(ROOM - 1 - HASH).collect();
+            let [a, b, c, ..]: [u8; 32] = Sha256::digest(&own).into();
+            format!("{start}_{a:02x}{b:02x}{c:02x}")
+        };
+        format!("wtctl_{project}_{environment}_{own}")
+    }
 }
 
 impl fmt::Display for ResourceName {
@@ -42,6 +68,15 @@ pub struct SettingsHash {
     /// The form of the text that was hashed. Hashes of two forms cannot be compared.
     pub form: u32,
     pub hash: String,
+}
+
+impl SettingsHash {
+    /// Whether the settings are known to be others than the `earlier` ones. When the form
+    /// is another one, nobody can tell, and nothing is rebuilt for that.
+    #[must_use]
+    pub fn is_change_from(&self, earlier: &Self) -> bool {
+        self.form == earlier.form && self.hash != earlier.hash
+    }
 }
 
 /// What is known of a resource without its secrets. It is enough to find the resource
@@ -121,5 +156,37 @@ impl From<String> for ResourceText {
 impl fmt::Debug for ResourceText {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ResourceText").finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_outside_of_wtctl_is_short_and_differs_from_any_other() {
+        let [project, environment] = ["w8n3r6ty", "k7m2x9qd"].map(|id| Id::parse(id).unwrap());
+        let outside = |namespace: &str, name: &str| {
+            let resource = ResourceName {
+                namespace: namespace.to_owned(),
+                name: name.to_owned(),
+            };
+            resource.outside(&project, &environment)
+        };
+        let longest = "a".repeat(32);
+        for (namespace, name, expected) in [
+            ("api", "dev", "api_dev"),
+            ("a-b", "c", "a-b_c"),
+            ("a", "b-c", "a_b-c"),
+            // Exactly 48 characters, and one more.
+            ("storefront", "development-1", "storefront_development-1"),
+            ("storefront", "development-10", "storefront_develo_6a212c"),
+            ("storefront", "development-11", "storefront_develo_432a77"),
+            (&longest, &longest, "aaaaaaaaaaaaaaaaa_9d2c78"),
+        ] {
+            let made = outside(namespace, name);
+            assert_eq!(made, format!("wtctl_w8n3r6ty_k7m2x9qd_{expected}"));
+            assert!(made.len() <= 48, "{made}");
+        }
     }
 }

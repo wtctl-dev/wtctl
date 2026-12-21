@@ -1,0 +1,544 @@
+use std::collections::BTreeMap;
+
+use wtctl_adapters::{Failure, Plan};
+use wtctl_model::{
+    Id, ResourceName, ResourceRecord, ResourceSecret, ResourceState, SettingsHash, StoredResource,
+    StoredResourceValue, Uses,
+};
+
+use super::order::{Linked, sorted};
+use super::{Declared, Details, Leftover, NotSetUp, Reason, Records, Removed, Report, Resources};
+
+/// What there is to do for a resource that the config asks for.
+enum Step {
+    Create(Declared),
+    /// The resource was begun or is ready, with the same settings.
+    Keep {
+        stored: StoredResource,
+        settings: SettingsHash,
+        secrets: Vec<ResourceSecret>,
+    },
+}
+
+/// A resource that is not what the config asks for.
+struct Stale {
+    stored: StoredResource,
+    reason: Reason,
+}
+
+impl Linked for Stale {
+    fn name(&self) -> &ResourceName {
+        self.stored.name()
+    }
+
+    fn uses(&self) -> &Uses {
+        self.stored.uses()
+    }
+}
+
+impl<R: Records> Resources<R> {
+    /// Brings the resources of the environment in line with those that the config asks
+    /// for. When it is cut short, the next run goes on from there. What is done is added to
+    /// `report`, also when this fails.
+    pub(crate) async fn set_up(
+        &self,
+        project: &Id,
+        environment: &Id,
+        declared: Vec<Declared>,
+        report: &mut Report,
+    ) -> Result<(), NotSetUp<R::Error>> {
+        let recorded = self.records.read().await.map_err(NotSetUp::Records)?;
+        let (steps, stale) = compare(declared, recorded);
+
+        // One that is recorded is not checked. Its server was chosen when it was begun,
+        // and the settings could lead to another one by now.
+        for step in &steps {
+            if let Step::Create(declared) = step {
+                let Declared { kind, settings, .. } = declared;
+                let values = declared.values();
+                let checked = self.adapters.check(kind, settings, &values);
+                checked.await.map_err(not_created(&declared.name))?;
+            }
+        }
+
+        for Stale { stored, reason } in stale {
+            let parts = self.remove(&stored).await.map_err(NotSetUp::NotRemoved)?;
+            let resource = stored.record.name;
+            report.leftovers.extend(parts);
+            report.removed.push(Removed {
+                resource: resource.clone(),
+                reason,
+            });
+            // The server must not call it ready any longer. If the config were changed
+            // back, nobody would create it again.
+            let forgotten = self.records.forget(&resource).await;
+            forgotten.map_err(NotSetUp::Records)?;
+        }
+
+        for step in steps {
+            let stored = match step {
+                Step::Create(declared) => {
+                    let name = declared.name.outside(project, environment);
+                    self.record(declared, &name).await?
+                }
+                Step::Keep {
+                    mut stored,
+                    settings,
+                    secrets,
+                } => {
+                    self.update(&mut stored, settings, secrets).await?;
+                    match stored.state {
+                        ResourceState::Ready => continue,
+                        ResourceState::Creating => stored,
+                    }
+                }
+            };
+            self.create(&stored, report).await?;
+        }
+        Ok(())
+    }
+
+    /// Plans the resource, and records it before anything of it is there.
+    async fn record(
+        &self,
+        declared: Declared,
+        name: &str,
+    ) -> Result<StoredResource, NotSetUp<R::Error>> {
+        let not_created = not_created(&declared.name);
+        let (kind, values) = (&declared.kind, declared.values());
+        let planned = self.adapters.plan(kind, &declared.settings, &values, name);
+        let Plan { record, wanted } = planned.await.map_err(&not_created)?;
+        let details = Details::new(record, &declared).to_json();
+        let details = details.map_err(&not_created)?;
+
+        let secrets = declared.secrets();
+        let record = ResourceRecord {
+            settings: declared.settings_hash(),
+            name: declared.name,
+            kind: declared.kind,
+            details,
+            uses: declared.uses,
+        };
+        let recorded = self.records.record(record, wanted, secrets).await;
+        recorded.map_err(NotSetUp::Records)
+    }
+
+    /// Stores the secrets as they are by now, so that a corrected password gets to
+    /// whatever is done with the resource next. The record stays as it is.
+    async fn update(
+        &self,
+        stored: &mut StoredResource,
+        settings: SettingsHash,
+        secrets: Vec<ResourceSecret>,
+    ) -> Result<(), NotSetUp<R::Error>> {
+        let is_stored = |ResourceSecret { name, text }: &ResourceSecret| {
+            let mut stored = stored.secrets.iter();
+            stored.any(|known| known.name == *name && known.text.as_ref() == Some(text))
+        };
+        if stored.record.settings == settings && secrets.iter().all(is_stored) {
+            return Ok(());
+        }
+
+        let name = &stored.record.name;
+        let updated = self.records.update(name, settings.clone(), secrets.clone());
+        if !updated.await.map_err(NotSetUp::Records)? {
+            return Err(NotSetUp::EnvironmentGone);
+        }
+        stored.record.settings = settings;
+        for ResourceSecret { name, text } in secrets {
+            stored.secrets.retain(|known| known.name != name);
+            let text = Some(text);
+            stored.secrets.push(StoredResourceValue { name, text });
+        }
+        Ok(())
+    }
+
+    /// Creates what is missing of the resource, from what is stored of it alone.
+    async fn create(
+        &self,
+        stored: &StoredResource,
+        report: &mut Report,
+    ) -> Result<(), NotSetUp<R::Error>> {
+        let ResourceRecord { name, kind, .. } = &stored.record;
+        let created = async {
+            let details = Details::read(&stored.record)?;
+            let values = details.values(stored);
+            self.adapters.create(kind, &details.record, &values).await
+        };
+        match created.await {
+            Ok(()) => {
+                let finished = self.records.finish(name).await;
+                if finished.map_err(NotSetUp::Records)? {
+                    return Ok(());
+                }
+            }
+            Err(reason) => {
+                // When the server does not answer, the reason is still worth more.
+                let recorded = self.records.read().await;
+                if recorded.map_or(true, |all| all.iter().any(|r| r.record.name == *name)) {
+                    return Err(not_created(name)(reason));
+                }
+            }
+        }
+        // Whoever removed the environment can have come before the resource, or a part of
+        // it, was there.
+        match self.remove(stored).await {
+            Ok(parts) => report.leftovers.extend(parts),
+            Err(whole) => report.leftovers.push(Leftover::Whole(whole)),
+        }
+        Err(NotSetUp::EnvironmentGone)
+    }
+}
+
+fn not_created<E>(resource: &ResourceName) -> impl Fn(Failure) -> NotSetUp<E> + use<E> {
+    let resource = resource.clone();
+    move |reason| NotSetUp::NotCreated {
+        resource: resource.clone(),
+        reason,
+    }
+}
+
+/// What there is to do, and before that, what there is to remove. Each is in its order.
+fn compare(declared: Vec<Declared>, recorded: Vec<StoredResource>) -> (Vec<Step>, Vec<Stale>) {
+    let recorded = recorded.into_iter();
+    let mut recorded: BTreeMap<_, _> = recorded
+        .map(|stored| (stored.record.name.clone(), stored))
+        .collect();
+    let mut steps = Vec::new();
+    let mut stale = Vec::new();
+    for declared in sorted(declared) {
+        let Some(stored) = recorded.remove(&declared.name) else {
+            steps.push(Step::Create(declared));
+            continue;
+        };
+        let settings = declared.settings_hash();
+        if settings.is_change_from(&stored.record.settings) {
+            let reason = Reason::SettingsChanged;
+            stale.push(Stale { stored, reason });
+            steps.push(Step::Create(declared));
+        } else {
+            let secrets = declared.secrets();
+            steps.push(Step::Keep {
+                stored,
+                settings,
+                secrets,
+            });
+        }
+    }
+    stale.extend(recorded.into_values().map(|stored| Stale {
+        stored,
+        reason: Reason::NotInConfig,
+    }));
+    let mut stale = sorted(stale);
+    stale.reverse();
+    (steps, stale)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::super::testing::{Event, FakeStep, World, declared, name};
+    use super::*;
+
+    const NOTHING: [&str; 0] = [];
+
+    /// `api.pg` is created first, and `web.dev` last.
+    fn three() -> Vec<Declared> {
+        vec![
+            declared("web.dev", json!({}), &["api.pg", "api.dev"]),
+            declared("api.dev", json!({}), &["api.pg"]),
+            declared("api.pg", json!({}), &[]),
+        ]
+    }
+
+    fn dev(size: &str) -> Vec<Declared> {
+        vec![declared("api.dev", json!({ "size": size }), &[])]
+    }
+
+    fn removed(resource: &str, reason: Reason) -> Report {
+        let resource = name(resource);
+        Report {
+            removed: vec![Removed { resource, reason }],
+            leftovers: Vec::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn resources_are_created_once_and_in_order() {
+        let world = World::new().await;
+        assert_eq!(world.set_up(three()).await.unwrap(), Report::default());
+        assert_eq!(
+            world.take_log(),
+            [
+                "plan api_pg",
+                "create api_pg",
+                "plan api_dev",
+                "create api_dev",
+                "plan web_dev",
+                "create web_dev",
+            ]
+        );
+        let ready = ["api.dev ready", "api.pg ready", "web.dev ready"];
+        assert_eq!(world.recorded().await, ready);
+
+        assert_eq!(world.set_up(three()).await.unwrap(), Report::default());
+        assert_eq!(world.take_log(), NOTHING);
+    }
+
+    #[tokio::test]
+    async fn a_failed_check_changes_nothing() {
+        let world = World::new().await;
+        world.set_up(dev("1")).await.unwrap();
+        let before = (world.recorded().await, world.files());
+        world.take_log();
+
+        let mut wanted = dev("2");
+        wanted.push(declared("web.dev", json!({"size": "web"}), &[]));
+        world.fail(FakeStep::Check, "web");
+        let (report, error) = *world.set_up(wanted).await.unwrap_err();
+        assert_eq!(report, Report::default());
+        assert!(
+            matches!(&error, NotSetUp::NotCreated { resource, reason }
+                if *resource == name("web.dev") && reason.to_string() == "no Check"),
+            "{error:?}"
+        );
+        assert_eq!(world.take_log(), NOTHING);
+        assert_eq!((world.recorded().await, world.files()), before);
+    }
+
+    #[tokio::test]
+    async fn the_next_run_goes_on_where_one_failed() {
+        for (step, recorded, log) in [
+            (
+                FakeStep::Plan,
+                ["api.pg ready"].as_slice(),
+                ["plan api_dev", "create api_dev"].as_slice(),
+            ),
+            (
+                FakeStep::Create,
+                &["api.dev unfinished", "api.pg ready"],
+                &["create api_dev"],
+            ),
+            (
+                FakeStep::CreateHalf,
+                &["api.dev unfinished", "api.pg ready"],
+                &["create api_dev"],
+            ),
+        ] {
+            let world = World::new().await;
+            world.fail(step, "api_dev");
+            let (_, error) = *world.set_up(three()).await.unwrap_err();
+            assert!(
+                matches!(&error, NotSetUp::NotCreated { resource, .. }
+                    if *resource == name("api.dev")),
+                "{error:?}"
+            );
+            assert_eq!(world.recorded().await, recorded, "{step:?}");
+            world.take_log();
+
+            world.set_up(three()).await.unwrap();
+            let expected = [log, &["plan web_dev", "create web_dev"]].concat();
+            assert_eq!(world.take_log(), expected, "{step:?}");
+            let ready = ["api.dev ready", "api.pg ready", "web.dev ready"];
+            assert_eq!(world.recorded().await, ready);
+            assert_eq!(world.files().len(), 3, "{:?}", world.files());
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unfinished_resource_is_finished_where_it_was_begun() {
+        let world = World::new().await;
+        // The command dies after the server has recorded the resource.
+        world.meanwhile("record api.dev", Event::LoseAnswer);
+        assert!(world.set_up(dev("1")).await.is_err());
+        assert_eq!(world.recorded().await, ["api.dev unfinished"]);
+
+        // In this shell, the settings lead to a server that cannot be used.
+        world.use_server("other");
+        world.fail(FakeStep::Check, "");
+        world.set_up(dev("1")).await.unwrap();
+        assert_eq!(world.files(), ["local/api_dev"]);
+    }
+
+    #[tokio::test]
+    async fn a_secret_gets_to_the_adapter_and_into_no_record() {
+        let world = World::new().await;
+        let settings = json!({"server": {"password": "${vault.PG_ADMIN}"}});
+        let dev = || vec![declared("api.dev", settings.clone(), &[])];
+        world.fail(FakeStep::Create, "api_dev");
+        assert!(world.set_up(dev()).await.is_err());
+        // The second run has only what the server kept.
+        world.set_up(dev()).await.unwrap();
+
+        let [stored] = world.stored().await.try_into().unwrap();
+        let details = stored.record.details.to_string();
+        assert!(details.contains("server.password"), "{details}");
+        let token = stored.values[0].text.as_ref().unwrap().as_str();
+        let content = world.content("local/api_dev");
+        for secret in ["the secret of ${vault.PG_ADMIN}", token] {
+            assert!(content.contains(secret), "{content}");
+            assert!(!details.contains(secret), "{details}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_corrected_secret_is_used_and_kept() {
+        let with = |password: &str| {
+            let settings = json!({"server": {"password": password}});
+            vec![declared("api.dev", settings, &[])]
+        };
+        let world = World::new().await;
+        world.fail(FakeStep::Create, "api_dev");
+        assert!(world.set_up(with("wrong")).await.is_err());
+        world.take_log();
+
+        // The second one is ready by then, and is left alone.
+        for (password, log) in [("right", ["create api_dev"].as_slice()), ("newer", &[])] {
+            assert_eq!(
+                world.set_up(with(password)).await.unwrap(),
+                Report::default()
+            );
+            assert_eq!(world.take_log(), log);
+            let [stored] = world.stored().await.try_into().unwrap();
+            let secret = stored.secrets[0].text.as_ref().unwrap();
+            assert_eq!(secret.as_str(), password);
+            assert!(world.content("local/api_dev").contains("password right"));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_hash_of_another_form_is_replaced_and_rebuilds_nothing() {
+        let world = World::new().await;
+        world.set_up(dev("1")).await.unwrap();
+        let [stored] = world.stored().await.try_into().unwrap();
+        let current = stored.record.settings.clone();
+        let mut record = stored.record;
+        record.settings.form = 0;
+        record.settings.hash = "another".to_owned();
+        world.record(record).await;
+        let records = &world.resources.records;
+        assert!(records.finish(&name("api.dev")).await.unwrap());
+        world.take_log();
+
+        assert_eq!(world.set_up(dev("1")).await.unwrap(), Report::default());
+        assert_eq!(world.take_log(), NOTHING);
+        assert_eq!(world.stored().await[0].record.settings, current);
+    }
+
+    #[tokio::test]
+    async fn a_resource_with_other_settings_is_created_from_scratch() {
+        let world = World::new().await;
+        world.set_up(dev("1")).await.unwrap();
+        let before = world.content("local/api_dev");
+        world.take_log();
+
+        let report = world.set_up(dev("2")).await.unwrap();
+        assert_eq!(report, removed("api.dev", Reason::SettingsChanged));
+        assert_eq!(
+            world.take_log(),
+            ["remove api_dev", "plan api_dev", "create api_dev"]
+        );
+        // It has another size, and its token is new.
+        let after = world.content("local/api_dev");
+        let lines = before.lines().zip(after.lines());
+        assert!(lines.clone().count() >= 2);
+        assert!(lines.clone().all(|(old, new)| old != new), "{after}");
+    }
+
+    #[tokio::test]
+    async fn settings_that_are_changed_back_after_the_removal_create_the_resource() {
+        let world = World::new().await;
+        world.set_up(dev("1")).await.unwrap();
+        world.fail(FakeStep::Plan, "api_dev");
+        let (report, _) = *world.set_up(dev("2")).await.unwrap_err();
+        assert_eq!(report, removed("api.dev", Reason::SettingsChanged));
+        assert_eq!(world.files(), NOTHING);
+
+        world.set_up(dev("1")).await.unwrap();
+        assert_eq!(world.files(), ["local/api_dev"]);
+        assert_eq!(world.recorded().await, ["api.dev ready"]);
+    }
+
+    #[tokio::test]
+    async fn what_the_config_no_longer_has_is_removed_in_the_reverse_order() {
+        let world = World::new().await;
+        world.set_up(three()).await.unwrap();
+        world.take_log();
+
+        let report = world.set_up(Vec::new()).await.unwrap();
+        let gone = report.removed.iter();
+        let gone: Vec<_> = gone.map(|r| (r.resource.to_string(), r.reason)).collect();
+        let expected = ["web.dev", "api.dev", "api.pg"];
+        let expected = expected.map(|name| (name.to_owned(), Reason::NotInConfig));
+        assert_eq!(gone, expected);
+        assert_eq!(
+            world.take_log(),
+            ["remove web_dev", "remove api_dev", "remove api_pg"]
+        );
+        assert_eq!(world.recorded().await, NOTHING);
+    }
+
+    #[tokio::test]
+    async fn a_resource_that_cannot_be_removed_keeps_its_record() {
+        let world = World::new().await;
+        world.set_up(dev("1")).await.unwrap();
+        let before = world.stored().await;
+
+        for wanted in [dev("2"), Vec::new()] {
+            world.fail(FakeStep::Remove, "api_dev");
+            let (_, error) = *world.set_up(wanted).await.unwrap_err();
+            let NotSetUp::NotRemoved(unremovable) = error else {
+                panic!("{error:?}");
+            };
+            assert_eq!(unremovable.resource, name("api.dev"));
+            assert!(unremovable.description.ends_with("_api_dev on local"));
+            assert_eq!(world.stored().await, before);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_part_that_has_to_stay_does_not_stop_a_rebuild() {
+        let world = World::new().await;
+        world.set_up(dev("1")).await.unwrap();
+        world.use_by_the_app("local/api_dev");
+
+        let report = world.set_up(dev("2")).await.unwrap();
+        let [leftover] = report.leftovers.try_into().unwrap();
+        assert_eq!(leftover.resource(), &name("api.dev"));
+        let shown = leftover.to_string();
+        assert!(shown.contains("api_dev on local, because of the file"));
+        assert_eq!(world.recorded().await, ["api.dev ready"]);
+    }
+
+    #[tokio::test]
+    async fn nothing_stays_when_the_environment_is_removed_meanwhile() {
+        let world = World::new().await;
+        world.meanwhile("finish api.dev", Event::RemoveEnvironment);
+        let (report, error) = *world.set_up(dev("1")).await.unwrap_err();
+        assert!(matches!(error, NotSetUp::EnvironmentGone));
+        assert_eq!(world.files(), NOTHING);
+        assert_eq!(report, Report::default());
+
+        // One that then cannot be removed is known to nobody else.
+        let world = World::new().await;
+        world.meanwhile("finish api.dev", Event::RemoveEnvironment);
+        world.fail(FakeStep::Remove, "api_dev");
+        let (report, error) = *world.set_up(dev("1")).await.unwrap_err();
+        assert!(matches!(error, NotSetUp::EnvironmentGone));
+        assert!(matches!(report.leftovers.as_slice(), [Leftover::Whole(_)]));
+
+        // The adapter fails, and a part is there that the other command did not find.
+        let world = World::new().await;
+        world.fail(FakeStep::CreateHalf, "api_dev");
+        assert!(world.set_up(dev("1")).await.is_err());
+        let [stored] = world.stored().await.try_into().unwrap();
+        world.fail(FakeStep::CreateHalf, "api_dev");
+        world.meanwhile("read", Event::RemoveEnvironment);
+        let mut report = Report::default();
+        let created = world.resources.create(&stored, &mut report).await;
+        assert!(matches!(created, Err(NotSetUp::EnvironmentGone)));
+        assert_eq!(world.files(), NOTHING);
+        assert_eq!(report, Report::default());
+    }
+}

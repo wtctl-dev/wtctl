@@ -8,6 +8,8 @@ use wtctl_config::Problem;
 use wtctl_model::{ErrorCode, VaultName};
 use wtctl_platform::NoDirectories;
 
+use super::output::Warning;
+
 /// Any failure a command can report.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum Error {
@@ -129,6 +131,9 @@ pub(super) enum Error {
     NoFreePort,
 
     #[error("{0}")]
+    ResourceFailed(String),
+
+    #[error("{0}")]
     NotGenerated(String),
 
     #[error("{0}")]
@@ -157,6 +162,14 @@ pub(super) enum Error {
         removed: Vec<String>,
         source: Box<Error>,
     },
+
+    /// A command failed after it had something to warn about. It reports the failure as
+    /// its own.
+    #[error("{source}")]
+    AfterWarnings {
+        warnings: Vec<Warning>,
+        source: Box<Error>,
+    },
 }
 
 /// What a person is shown about a command line wtctl cannot accept. It is
@@ -170,6 +183,24 @@ pub(super) enum Advice {
 }
 
 impl Error {
+    /// The same failure, with what a person has to know of what came before it.
+    pub(super) fn after(self, warnings: Vec<Warning>) -> Self {
+        if warnings.is_empty() {
+            return self;
+        }
+        Self::AfterWarnings {
+            warnings,
+            source: Box::new(self),
+        }
+    }
+
+    pub(super) fn warnings(&self) -> &[Warning] {
+        match self {
+            Self::AfterWarnings { warnings, .. } => warnings,
+            _ => &[],
+        }
+    }
+
     /// The message, and every problem on a line of its own.
     pub(super) fn in_full(&self) -> String {
         let mut lines = vec![self.to_string()];
@@ -206,13 +237,14 @@ impl Error {
             Self::EnvironmentFileFailed { .. } => ErrorCode::EnvironmentFileFailed,
             Self::DatabaseFailed { .. } => ErrorCode::DatabaseFailed,
             Self::NoFreePort => ErrorCode::NoFreePort,
+            Self::ResourceFailed(_) => ErrorCode::ResourceFailed,
             Self::NotGenerated(_) => ErrorCode::NotGenerated,
             Self::VariableTooLong(_) => ErrorCode::VariableTooLong,
             Self::VaultValueInvalid { .. } => ErrorCode::VaultValueInvalid,
             Self::NoTerminal(_) => ErrorCode::NoTerminal,
             Self::ExecFailed { .. } => ErrorCode::ExecFailed,
             Self::Server { code, .. } => *code,
-            Self::CutShort { source, .. } => source.code(),
+            Self::CutShort { source, .. } | Self::AfterWarnings { source, .. } => source.code(),
         }
     }
 }
@@ -229,6 +261,10 @@ impl Serialize for Error {
             removed: Option<&'a [String]>,
             #[serde(skip_serializing_if = "Option::is_none")]
             not_found: Option<&'a [String]>,
+        }
+
+        if let Self::AfterWarnings { source, .. } = self {
+            return source.serialize(serializer);
         }
 
         let mut fields = Fields {

@@ -18,6 +18,7 @@ mod folder;
 mod git;
 mod init;
 mod output;
+mod resources;
 mod rotate;
 mod schema;
 mod server;
@@ -39,6 +40,8 @@ use wtctl_model::ErrorCode;
 
 use args::{Command, Request, ServerCommand, Switch, VaultCommand};
 use attach::Attach;
+use cleanup::Cleanup;
+use detach::Detach;
 use env::Env;
 use error::Error;
 use output::{Format, Warning};
@@ -73,8 +76,11 @@ pub(crate) async fn run(args: &[OsString]) -> Outcome {
             let attached = attach::attach(even_a_copy, config.as_deref(), default_config);
             report_with_warnings(attached.await, Attach::warnings, format)
         }
-        Command::Detach => report(detach::detach().await, format),
-        Command::Cleanup { environments } => report(cleanup::cleanup(environments).await, format),
+        Command::Detach => report_with_warnings(detach::detach().await, Detach::warnings, format),
+        Command::Cleanup { environments } => {
+            let cleaned_up = cleanup::cleanup(environments);
+            report_with_warnings(cleaned_up.await, Cleanup::warnings, format)
+        }
         Command::Status { all: false } => report(status::current().await, format),
         Command::Status { all: true } => report(status::all().await, format),
         Command::Env { namespace } => {

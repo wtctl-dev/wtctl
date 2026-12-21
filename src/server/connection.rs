@@ -68,6 +68,10 @@ pub(super) async fn handle(
 }
 
 /// Does what a request asks of the registry.
+#[expect(
+    clippy::too_many_lines,
+    reason = "it has one short arm for each request, and nothing else"
+)]
 async fn carry_out(request: Request, registry: &Registry) -> Result<Found, ChangeError> {
     let mut found = Found::default();
     match request {
@@ -145,11 +149,20 @@ async fn carry_out(request: Request, registry: &Registry) -> Result<Found, Chang
             warn_of_lost(lost, &environment);
             found.resources = vec![resource];
         }
+        Request::UpdateResource {
+            environment,
+            resource,
+            settings,
+            secrets,
+        } => {
+            let updated = registry.update_resource(environment, resource, settings, secrets);
+            found.resource_recorded = updated.await?;
+        }
         Request::FinishResource {
             environment,
             resource,
         } => {
-            found.resource_finished = registry.finish_resource(environment, resource).await?;
+            found.resource_recorded = registry.finish_resource(environment, resource).await?;
         }
         Request::ForgetResource {
             environment,

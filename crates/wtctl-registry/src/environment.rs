@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use rusqlite::{OptionalExtension, Row, Transaction};
-use wtctl_model::{EnvironmentRecord, Id, ResourceName};
+use wtctl_model::{EnvironmentRecord, Id, ResourceRecord};
 
 use crate::generated_value::Values;
 use crate::resource::Resources;
@@ -86,12 +86,12 @@ impl Registry {
     /// Removes the environment and all that it has, and returns what it kept of
     /// it. There is nothing to return when there was no such environment.
     ///
-    /// `settled` names the resources that the caller has removed or left behind. It
+    /// `settled` are the resources that the caller has removed or left behind. It
     /// fails when the environment has another one, which nobody could find again.
     pub async fn remove_environment(
         &self,
         id: String,
-        settled: Vec<ResourceName>,
+        settled: Vec<ResourceRecord>,
     ) -> Result<Option<EnvironmentRecord>, ChangeError> {
         let vault = Arc::clone(&self.vault);
         self.change(move |transaction| {

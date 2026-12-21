@@ -85,10 +85,11 @@ keeps for each text whether it is `Plain` or `Named`:
 - For a `Named` text, the orchestrator stores the text of the config with every variable
   replaced by what it stands for, until only references to the vault, generated values and
   outputs are left. A part that comes from the shell or is written in the config is stored as
-  part of it, unless the setting is secret. Then the whole text is a secret of the resource.
+  part of it, unless the setting is secret. Then the whole text is a secret of the resource,
+  and only its references are given for the hash.
 
-`attach` stores those secrets again each time, also for a resource that it leaves alone, so
-that a password that was changed in the shell is there for `cleanup`.
+`attach` already stores those secrets again when they have changed, also for a resource that it
+leaves alone, so that a password that was changed in the shell is there for `cleanup`.
 
 A reference to the vault is stored with the ID of the project, because `cleanup` has no config.
 

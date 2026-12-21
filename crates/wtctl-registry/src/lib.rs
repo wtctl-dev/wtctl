@@ -10,6 +10,7 @@ mod layout;
 #[cfg(test)]
 mod testing;
 mod vault;
+mod vault_value;
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -246,7 +247,7 @@ mod tests {
         let created = fs::read(&path).unwrap();
 
         let registry = testing::open(dir.path()).await;
-        assert_eq!(registry.layout(), 4);
+        assert_eq!(registry.layout(), 5);
         assert_eq!(fs::read(&path).unwrap(), created);
     }
 

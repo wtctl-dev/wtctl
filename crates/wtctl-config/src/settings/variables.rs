@@ -1,13 +1,12 @@
 use std::collections::BTreeMap;
 
 use serde::de::MapAccess;
-use wtctl_model::VariableName;
+use wtctl_model::{VariableName, is_variable_name};
 
 use super::generator::generator;
 use super::report::{Place, Report};
 use super::section::Section;
 use crate::Value;
-use crate::name::is_variable_name;
 
 /// A variable as a config declares it.
 pub(crate) struct DeclaredVariable {

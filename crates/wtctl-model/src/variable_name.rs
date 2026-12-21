@@ -17,3 +17,12 @@ impl fmt::Display for VariableName {
         write!(f, "{}.{}", self.namespace, self.name)
     }
 }
+
+/// Whether the characters of `name` are those of an environment variable that every
+/// shell can use.
+#[must_use]
+pub fn is_variable_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with(|c: char| c.is_ascii_digit())
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}

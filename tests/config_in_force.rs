@@ -286,7 +286,7 @@ fn one_worktree_can_use_another_config() {
     );
     assert_eq!(
         attached,
-        json!({"worktree": trial, "environment": id, "created": false, "config": file})
+        json!({"worktree": trial, "environment": id, "created": false, "config": file, "warnings": []})
     );
     sandbox.assert_env(&trial, "A=2");
     sandbox.assert_env(&project, "A=1");

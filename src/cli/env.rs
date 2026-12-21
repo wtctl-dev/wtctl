@@ -5,8 +5,9 @@ use serde::Serialize;
 use super::config;
 use super::error::Error;
 use super::folder::{self, Claim};
+use super::output::Warning;
 use super::{client, git};
-use crate::orchestrator::{self, Resolved, VariablesError};
+use crate::orchestrator::{self, Resolved, Sources, VariablesError};
 use crate::protocol::Asker;
 
 #[derive(Serialize)]
@@ -14,22 +15,15 @@ pub(super) struct Env {
     environment: String,
     namespace: String,
     variables: Vec<Variable>,
+    /// One for each variable that the config declares and that has no value.
     #[serde(rename = "warnings")]
-    not_set: Vec<NotSet>,
+    not_set: Vec<Warning>,
 }
 
 #[derive(Serialize)]
 struct Variable {
     name: String,
     value: String,
-}
-
-/// A variable that the config declares and that has no value, with the warning
-/// about it.
-#[derive(Serialize)]
-pub(super) struct NotSet {
-    name: String,
-    message: String,
 }
 
 impl Env {
@@ -41,7 +35,7 @@ impl Env {
         set.chain(not_set.map(|variable| (variable.name.as_str(), None)))
     }
 
-    pub(super) fn warnings(&self) -> &[NotSet] {
+    pub(super) fn warnings(&self) -> &[Warning] {
         &self.not_set
     }
 }
@@ -78,8 +72,19 @@ pub(super) async fn env(namespace: Option<String>) -> Result<Env, Error> {
         Some(name) if config.namespaces.contains_key(name) => name,
         Some(name) => return Err(in_force.no_such_namespace(name)),
     };
-    let shell = |name: &str| std::env::var_os(name);
-    let resolved = orchestrator::variables(config, name, &environment, generated, shell);
+    let needed = orchestrator::needed_from_vault(config, name);
+    let vault = if needed.is_empty() {
+        Vec::new()
+    } else {
+        client::vault_values(config.project.to_string(), needed).await?
+    };
+    let sources = Sources {
+        environment: &environment,
+        generated,
+        vault,
+        shell: |name: &str| std::env::var_os(name),
+    };
+    let resolved = orchestrator::variables(config, name, sources);
     let resolved = resolved.map_err(|error| match error {
         VariablesError::NoValue(_) => client::wrong_answer(&error.to_string()),
         VariablesError::TooLong(_) => Error::VariableTooLong(error.to_string()),
@@ -95,17 +100,11 @@ pub(super) async fn env(namespace: Option<String>) -> Result<Env, Error> {
             Resolved::Value(value) => env.variables.push(Variable { name, value }),
             Resolved::Missing(reason) => {
                 let message = format!("{}.{name} is not set, because {reason}", env.namespace);
-                env.not_set.push(NotSet { name, message });
+                env.not_set.push(Warning { name, message });
             }
         }
     }
     Ok(env)
-}
-
-impl fmt::Display for NotSet {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message)
-    }
 }
 
 impl fmt::Display for Env {

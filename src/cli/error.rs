@@ -5,7 +5,7 @@ use std::process::ExitStatus;
 
 use serde::{Serialize, Serializer};
 use wtctl_config::Problem;
-use wtctl_model::ErrorCode;
+use wtctl_model::{ErrorCode, VaultName};
 use wtctl_platform::NoDirectories;
 
 /// Any failure a command can report.
@@ -127,6 +127,12 @@ pub(super) enum Error {
     #[error("{0}")]
     VariableTooLong(String),
 
+    #[error("the value for {name} was not stored: {reason}")]
+    VaultValueInvalid { name: VaultName, reason: String },
+
+    #[error("{0}")]
+    NoTerminal(String),
+
     #[error("cannot run `{}`: {source}", program.display())]
     ExecFailed {
         program: OsString,
@@ -195,6 +201,8 @@ impl Error {
             Self::NoFreePort => ErrorCode::NoFreePort,
             Self::NotGenerated(_) => ErrorCode::NotGenerated,
             Self::VariableTooLong(_) => ErrorCode::VariableTooLong,
+            Self::VaultValueInvalid { .. } => ErrorCode::VaultValueInvalid,
+            Self::NoTerminal(_) => ErrorCode::NoTerminal,
             Self::ExecFailed { .. } => ErrorCode::ExecFailed,
             Self::Server { code, .. } => *code,
             Self::CutShort { source, .. } => source.code(),

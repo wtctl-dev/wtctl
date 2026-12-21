@@ -50,7 +50,8 @@ as its key and the encrypted bytes. A module of the registry owns the table.
 ### 3. Reading a value
 
 The value is never on the command line, because it would then be in the history of
-the shell and in the list of processes.
+the shell and in the list of processes. When it is there by mistake, the error does
+not quote it, because the output of a command is often kept too.
 
 | Standard input | What `set NAME` does |
 | --- | --- |
@@ -69,12 +70,27 @@ below the limit of a message, 1 MiB, for a dozen of the longest values.
 ask, so that standard output and standard error hold nothing but the result and
 warnings.
 
-It turns off three things while it reads: showing what is typed, waiting for whole
-lines, and the signals of keys. In a mode with whole lines, macOS cuts a line at
-1,024 bytes and Linux at 4,096, and a long token would be cut without a word.
-Without the signals of keys, Ctrl-C arrives as a character. The command then puts
-the terminal back and ends as if it had got the signal. `Drop` puts the terminal
-back in every other case.
+It turns off two things for as long as it asks: showing what is typed, and waiting
+for whole lines. In a mode with whole lines, macOS cuts a line at 1,024 bytes and
+Linux at 4,096, and a long token would be cut without a word. Ctrl-Z does nothing,
+because a suspended command would leave the terminal to the shell as it is.
+
+Ctrl-C stays a signal, so it also works while a value is being stored. The command
+catches the signals that end a program, puts the terminal back, and then ends with
+the same signal. `Drop` puts the terminal back in every other case. Ending with a
+signal that was caught takes `unsafe`, which wtctl does not have, so the crate
+`signal-hook` does it. Its core, `signal-hook-registry`, already comes with Tokio.
+
+The keys that a terminal handles itself in a mode with whole lines, such as
+backspace, Ctrl-U and Ctrl-W, are then up to wtctl, which takes them from the
+settings of the terminal. Nobody sees what is typed, so nobody would notice that
+another key, such as an arrow, has become part of the value. A value with a control
+character is refused, and has to come from standard input.
+
+So is a pasted text of several lines, because the first line alone would overwrite a
+good value with a wrong one. After the end of a line, the command waits a tenth of a
+second for more. What is still to be read is thrown away before each question and at
+the end, so that it does not answer the next question and is not run by the shell.
 
 *Alternative:* the crate `rpassword`. It reads a whole line, so a long token would
 be cut there too. `rustix`, which wtctl has, offers what is needed.
@@ -113,7 +129,7 @@ a command that sometimes asks is hard to use in a script.
 | --- | --- |
 | store a value of a project | nothing |
 | remove a value of a project | whether there was one |
-| read values of a project by name | those that are there and can be decrypted |
+| read values of a project by name | those that are there, each with its value or that it cannot be decrypted |
 | list the values of a project | each name, and whether it can be decrypted |
 
 Each is one change or one read, and is safe to send again. `remove` says that
@@ -124,7 +140,7 @@ already has to deal with. The value has the type that prints nothing of itself.
 
 The terminal is the only part that differs between systems, and it is in
 `wtctl-platform`. `rustix` has the calls for Linux and macOS. Native Windows has
-other calls for the same three settings, and `CONIN$` and `CONOUT$` in place of
+other calls for the same settings, and `CONIN$` and `CONOUT$` in place of
 `/dev/tty`.
 
 ### 10. Tests
@@ -136,8 +152,8 @@ other calls for the same three settings, and `CONIN$` and `CONOUT$` in place of
 - **Through the binary:** `set` from standard input with each value that is
   refused, `list` and `remove` with snapshots, `set` without a terminal, two
   worktrees that get one value, and the warnings of `attach`.
-- **The terminal:** a test with a pseudo-terminal, for a typed value and Ctrl-C,
-  which looks at the settings afterwards.
+- **The terminal:** tests with a pseudo-terminal, for a typed value, one that is
+  refused, Ctrl-C and another signal, which look at the settings afterwards.
 
 ## Risks / Trade-offs
 

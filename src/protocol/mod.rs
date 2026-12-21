@@ -14,7 +14,10 @@ use std::ops::Not;
 
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite};
-use wtctl_model::{EnvironmentRecord, GeneratedValue, ListedValue, Rotation, Scope, WantedValue};
+use wtctl_model::{
+    EnvironmentRecord, GeneratedValue, ListedValue, ListedVaultValue, Rotation, Scope,
+    StoredVaultValue, VaultName, VaultValue, WantedValue,
+};
 
 pub(crate) use line::Error;
 
@@ -70,6 +73,27 @@ pub(crate) enum Request {
     ListValues {
         environment: String,
     },
+    /// Stores a value that a developer supplies for the project, in the place of the
+    /// one that is there.
+    SetVaultValue {
+        project: String,
+        name: VaultName,
+        value: VaultValue,
+    },
+    /// The answer says whether there was one. Sent again, it finds none.
+    RemoveVaultValue {
+        project: String,
+        name: VaultName,
+    },
+    /// The answer holds what the vault has for the project under these names.
+    ReadVaultValues {
+        project: String,
+        names: Vec<VaultName>,
+    },
+    /// The answer names every value that the vault has for the project.
+    ListVaultValues {
+        project: String,
+    },
 }
 
 /// Who asks about an environment. The server records when each environment was
@@ -122,26 +146,42 @@ pub(crate) enum Answer {
         /// Only the answer to `Request::Status` holds it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         database: Option<Database>,
-        /// The IDs that a request about environments asked for.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        environments: Vec<String>,
-        /// What the server keeps of environments, which the answers to
-        /// `Request::ListEnvironments` and `Request::RemoveEnvironment` hold.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        records: Vec<EnvironmentRecord>,
-        /// Only the answer to `Request::MakeValues` holds them.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        values: Vec<GeneratedValue>,
-        /// Only the answer to `Request::ListValues` holds them.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        listed: Vec<ListedValue>,
-        /// Only the answer to `Request::RotateValues` holds it.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        rotation: Option<Rotation>,
+        #[serde(flatten)]
+        found: Box<Found>,
     },
     Error {
         kind: ErrorKind,
     },
+}
+
+/// What the answer to a request about the registry holds.
+#[derive(Default, Serialize, Deserialize)]
+pub(crate) struct Found {
+    /// The IDs that a request about environments asked for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) environments: Vec<String>,
+    /// What the server keeps of environments, which the answers to
+    /// `Request::ListEnvironments` and `Request::RemoveEnvironment` hold.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) records: Vec<EnvironmentRecord>,
+    /// Only the answer to `Request::MakeValues` holds them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) values: Vec<GeneratedValue>,
+    /// Only the answer to `Request::ListValues` holds them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) listed: Vec<ListedValue>,
+    /// Only the answer to `Request::RotateValues` holds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) rotation: Option<Rotation>,
+    /// Only the answer to `Request::ReadVaultValues` holds them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) vault_values: Vec<StoredVaultValue>,
+    /// Only the answer to `Request::ListVaultValues` holds them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) listed_vault_values: Vec<ListedVaultValue>,
+    /// `Request::RemoveVaultValue` found a value to remove.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub(crate) vault_value_removed: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -206,6 +246,17 @@ pub(crate) async fn read_reply(stream: &mut (impl AsyncRead + Unpin)) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_shows_nothing_of_a_value_of_the_vault() {
+        let request = Request::SetVaultValue {
+            project: "w8n3r6ty".to_owned(),
+            name: "STRIPE_KEY".parse().unwrap(),
+            value: b"sk_test_1".to_vec().try_into().unwrap(),
+        };
+        let shown = format!("{request:?}");
+        assert!(shown.contains("STRIPE_KEY") && !shown.contains("sk_test"));
+    }
 
     /// If this fails, the change breaks `stop` or `status` between a CLI and a
     /// server of different versions. Change the code, not the test.

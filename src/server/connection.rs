@@ -1,11 +1,10 @@
 use std::sync::Arc;
 
 use tracing::warn;
-use wtctl_model::{EnvironmentRecord, GeneratedValue, ListedValue, Rotation};
 use wtctl_platform::Stream;
 use wtctl_registry::{ChangeError, MadeValues, Registry};
 
-use crate::protocol::{self, Answer, Asker, Database, ErrorKind, Incoming, Request};
+use crate::protocol::{self, Answer, Asker, Database, ErrorKind, Found, Incoming, Request};
 
 /// Answers the one request a connection carries. Gives the connection back
 /// when the caller may wait for the server to exit, because it asked for that
@@ -23,20 +22,10 @@ pub(super) async fn handle(
                 layout: registry.layout(),
             });
             let answer = match carry_out(request, &registry).await {
-                Ok(Found {
-                    environments,
-                    records,
-                    values,
-                    listed,
-                    rotation,
-                }) => Answer::Ok {
+                Ok(found) => Answer::Ok {
                     stopping,
                     database,
-                    environments,
-                    records,
-                    values,
-                    listed,
-                    rotation,
+                    found: Box::new(found),
                 },
                 Err(ChangeError::NoFreePort) => {
                     warn!("there is no free port left to give");
@@ -66,16 +55,6 @@ pub(super) async fn handle(
         warn!("could not answer a request: {error}");
     }
     wait.then_some(stream)
-}
-
-/// What the answer to a request holds.
-#[derive(Default)]
-struct Found {
-    environments: Vec<String>,
-    records: Vec<EnvironmentRecord>,
-    values: Vec<GeneratedValue>,
-    listed: Vec<ListedValue>,
-    rotation: Option<Rotation>,
 }
 
 /// Does what a request asks of the registry.
@@ -137,6 +116,20 @@ async fn carry_out(request: Request, registry: &Registry) -> Result<Found, Chang
         }
         Request::ListValues { environment } => {
             found.listed = registry.values(environment).await?;
+        }
+        Request::SetVaultValue {
+            project,
+            name,
+            value,
+        } => registry.set_vault_value(project, name, value).await?,
+        Request::RemoveVaultValue { project, name } => {
+            found.vault_value_removed = registry.remove_vault_value(project, name).await?;
+        }
+        Request::ReadVaultValues { project, names } => {
+            found.vault_values = registry.vault_values(project, names).await?;
+        }
+        Request::ListVaultValues { project } => {
+            found.listed_vault_values = registry.list_vault_values(project).await?;
         }
     }
     Ok(found)

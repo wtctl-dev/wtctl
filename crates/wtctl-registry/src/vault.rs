@@ -197,6 +197,11 @@ mod tests {
         let (vault, origin) = Vault::load(&path).unwrap();
         assert_eq!((origin, mode()), (KeyOrigin::Found, 0o600));
         assert_eq!(vault.unseal(&sealed).as_deref(), Some("a"));
+
+        // It is closed to others already, and may be where nothing can be changed.
+        fs::set_permissions(&path, Permissions::from_mode(0o400)).unwrap();
+        Vault::load(&path).unwrap();
+        assert_eq!(mode(), 0o400);
     }
 
     #[test]

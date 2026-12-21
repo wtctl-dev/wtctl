@@ -5,5 +5,7 @@
 //! does not print.
 
 mod variables;
+mod vault;
 
-pub(crate) use variables::{Resolved, VariablesError, variables, wanted_values};
+pub(crate) use variables::{Resolved, Sources, VariablesError, variables, wanted_values};
+pub(crate) use vault::{NoVaultValue, Standing, State, needed_from_vault, standings};

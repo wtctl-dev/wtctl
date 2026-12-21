@@ -38,9 +38,3 @@ pub(crate) fn is_kept(name: &str) -> bool {
 pub(crate) fn misuses_root(name: &str, folder: &str) -> bool {
     name == ROOT && folder != "."
 }
-
-pub(crate) fn is_variable_name(name: &str) -> bool {
-    !name.is_empty()
-        && !name.starts_with(|c: char| c.is_ascii_digit())
-        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-}

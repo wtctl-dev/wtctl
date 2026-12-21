@@ -71,13 +71,21 @@ pub(super) fn nothing(format: Format) -> ExitCode {
     }
 }
 
+/// Something that a command could not do, although it succeeded.
+#[derive(Serialize)]
+pub(super) struct Warning {
+    /// What it is about, such as a variable.
+    pub(super) name: String,
+    pub(super) message: String,
+}
+
 /// Prints warnings where they do not mix with the result. A command whose JSON
 /// document holds them does not print them too.
-pub(super) fn warnings(warnings: &[impl Display]) {
+pub(super) fn warnings(warnings: &[Warning]) {
     let mut lines = String::new();
     for warning in warnings {
         lines.push_str("warning: ");
-        for c in warning.to_string().chars() {
+        for c in warning.message.chars() {
             if c.is_control() {
                 lines.extend(c.escape_default());
             } else {

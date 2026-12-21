@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 use clap::error::ErrorKind;
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
+use wtctl_model::{NotAVaultName, VaultName};
 
 use super::error::{Advice, Error};
 use super::output::Format;
@@ -135,6 +136,16 @@ pub(super) enum Command {
     /// read data that was made with an old one.
     Rotate(Rotate),
 
+    /// Store, list and remove the project's own secrets, such as API keys
+    ///
+    /// A variable of the config refers to one as `${vault.NAME}`. Every worktree and
+    /// clone whose config has the ID of the project gets the same values. They are
+    /// kept encrypted on this machine.
+    Vault {
+        #[command(subcommand)]
+        command: VaultCommand,
+    },
+
     /// Print the JSON Schema of the project config, which describes every setting
     ///
     /// It works in any folder, and belongs to this version of wtctl. `wtctl
@@ -165,6 +176,30 @@ pub(super) struct Rotate {
     /// longer has
     #[arg(long, conflicts_with_all = ["name", "namespace"])]
     pub(super) all: bool,
+}
+
+#[derive(Subcommand)]
+pub(super) enum VaultCommand {
+    /// Store a value, or every one that the config refers to and that is missing
+    ///
+    /// It asks for the value on the terminal, and shows nothing of what is typed. When
+    /// standard input is not a terminal, the value is all that comes from there, without
+    /// a line break at its end. A value of several lines, such as a private key, has to
+    /// come from there. A value that is stored already is overwritten.
+    Set {
+        /// The name of the value. Without it, wtctl asks for each one that is missing
+        name: Option<VaultName>,
+    },
+
+    /// Print the name of every value that is stored or that the config refers to, and
+    /// whether it is missing
+    List,
+
+    /// Remove a value
+    Remove {
+        /// The name of the value
+        name: VaultName,
+    },
 }
 
 #[derive(Subcommand)]
@@ -209,6 +244,9 @@ pub(super) fn parse(args: &[OsString]) -> Result<Request, Error> {
         Err(error) if error.kind() == ErrorKind::DisplayHelp => {
             return Ok(Request::Help(error.render().to_string()));
         }
+        Err(error) if quotes_arguments(&error) && is_vault_set(args) => {
+            return Err(vault_set_usage());
+        }
         Err(error) => return Err(usage(&error)),
     };
 
@@ -230,6 +268,35 @@ pub(super) fn parse(args: &[OsString]) -> Result<Request, Error> {
             message: "no command was given".to_owned(),
             advice: Advice::Help(Cli::command().render_help().to_string()),
         }),
+    }
+}
+
+fn quotes_arguments(error: &clap::Error) -> bool {
+    matches!(
+        error.kind(),
+        ErrorKind::UnknownArgument | ErrorKind::ValueValidation
+    )
+}
+
+fn is_vault_set(args: &[OsString]) -> bool {
+    // No flag of these commands takes a value.
+    let words = args.iter().skip(1).filter_map(|arg| arg.to_str());
+    let mut words = words.filter(|arg| !arg.starts_with('-'));
+    words.next() == Some("vault") && words.next() == Some("set")
+}
+
+/// What clap says quotes the argument that is wrong, and here that is easily the
+/// secret itself.
+fn vault_set_usage() -> Error {
+    Error::Usage {
+        message: format!(
+            "`wtctl vault set` takes only the name of a value, and asks for the value itself or \
+             reads it from standard input; {NotAVaultName}"
+        ),
+        advice: Advice::Hint(
+            "Usage: wtctl vault set [OPTIONS] [NAME]\n\nFor more information, try '--help'.\n"
+                .to_owned(),
+        ),
     }
 }
 

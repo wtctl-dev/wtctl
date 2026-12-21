@@ -152,7 +152,7 @@ attached [DIR]/app to new environment [..]
         .wtctl_in(&linked, &["attach", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktree":"[DIR]/linked","environment":"[..]","created":true,"config":null}}
+{"schema_version":1,"data":{"worktree":"[DIR]/linked","environment":"[..]","created":true,"config":null,"warnings":[]}}
 
 "#]]);
     let (_, environment) = sandbox.state(&linked);

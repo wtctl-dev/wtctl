@@ -4,11 +4,14 @@ use std::time::Duration;
 
 use tokio::io::AsyncReadExt;
 use tokio::time::{sleep, timeout};
-use wtctl_model::{EnvironmentRecord, GeneratedValue, ListedValue, Rotation, Scope, WantedValue};
+use wtctl_model::{
+    EnvironmentRecord, GeneratedValue, ListedValue, ListedVaultValue, Rotation, Scope,
+    StoredVaultValue, VaultName, VaultValue, WantedValue,
+};
 use wtctl_platform::{ConnectError, Directories, Stream};
 
 use super::error::Error;
-use crate::protocol::{self, Answer, Asker, Database, ErrorKind, Reply, Request};
+use crate::protocol::{self, Answer, Asker, Database, ErrorKind, Found, Reply, Request};
 
 /// How often a request is sent when the connection is reset.
 const ATTEMPTS: usize = 3;
@@ -25,16 +28,8 @@ pub(super) struct Answered {
     pub(super) stopping: bool,
     /// What it said of its database, if that was asked.
     pub(super) database: Option<Database>,
-    /// The environments it was asked for.
-    environments: Vec<String>,
-    /// What it keeps of the environments it was asked about.
-    records: Vec<EnvironmentRecord>,
-    /// The values it was asked to make.
-    values: Vec<GeneratedValue>,
-    /// The values it was asked to list.
-    listed: Vec<ListedValue>,
-    /// The values it has replaced and removed, if it was asked to.
-    rotation: Option<Rotation>,
+    /// What it found or made in its registry.
+    found: Found,
     /// The request was sent again, after a connection that may have carried it
     /// was reset. A server may have carried it out then, and its answer was lost.
     is_repeat: bool,
@@ -79,20 +74,12 @@ pub(super) async fn send(socket: &Path, request: Request) -> Result<Answered, Er
         Answer::Ok {
             stopping,
             database,
-            environments,
-            records,
-            values,
-            listed,
-            rotation,
+            found,
         } => Ok(Answered {
             version: reply.version,
             stopping,
             database,
-            environments,
-            records,
-            values,
-            listed,
-            rotation,
+            found: *found,
             is_repeat,
             stream,
         }),
@@ -116,7 +103,7 @@ pub(super) async fn send(socket: &Path, request: Request) -> Result<Answered, Er
 pub(super) async fn find_environment(environment: String, asker: Asker) -> Result<bool, Error> {
     let socket = Directories::from_env()?.socket();
     let request = Request::FindEnvironment { environment, asker };
-    Ok(!send(&socket, request).await?.environments.is_empty())
+    Ok(!send(&socket, request).await?.found.environments.is_empty())
 }
 
 /// What the server keeps of every environment of `project`, or of every project
@@ -126,7 +113,7 @@ pub(super) async fn list_environments(
 ) -> Result<Vec<EnvironmentRecord>, Error> {
     let socket = Directories::from_env()?.socket();
     let request = Request::ListEnvironments { project };
-    Ok(send(&socket, request).await?.records)
+    Ok(send(&socket, request).await?.found.records)
 }
 
 /// Asks to remove the environment. When it was there, the answer holds what the
@@ -135,7 +122,7 @@ pub(super) async fn remove_environment(environment: String) -> Result<Removal, E
     let socket = Directories::from_env()?.socket();
     let request = Request::RemoveEnvironment { environment };
     let mut answered = send(&socket, request).await?;
-    Ok(match answered.records.pop() {
+    Ok(match answered.found.records.pop() {
         Some(record) => Removal::Removed(record),
         None if answered.is_repeat => Removal::NotFoundOnRepeat,
         None => Removal::NotFound,
@@ -155,7 +142,7 @@ pub(super) async fn create_environment(
         attempt,
         path,
     };
-    let created = send(&socket, request).await?.environments.pop();
+    let created = send(&socket, request).await?.found.environments.pop();
     created.ok_or_else(|| unreachable(&socket, "its answer names no environment"))
 }
 
@@ -173,8 +160,8 @@ pub(super) async fn make_values(
         wanted,
         path,
     };
-    let answered = send(&socket, request).await?;
-    Ok((!answered.environments.is_empty()).then_some(answered.values))
+    let found = send(&socket, request).await?.found;
+    Ok((!found.environments.is_empty()).then_some(found.values))
 }
 
 /// Asks to replace the values in the scope that are wanted, and to remove the
@@ -191,14 +178,54 @@ pub(super) async fn rotate_values(
         wanted,
         scope,
     };
-    Ok(send(&socket, request).await?.rotation)
+    Ok(send(&socket, request).await?.found.rotation)
 }
 
 /// Asks for every value that the environment has. A secret comes without its text.
 pub(super) async fn values(environment: String) -> Result<Vec<ListedValue>, Error> {
     let socket = Directories::from_env()?.socket();
     let request = Request::ListValues { environment };
-    Ok(send(&socket, request).await?.listed)
+    Ok(send(&socket, request).await?.found.listed)
+}
+
+/// Stores a value in the vault for `project`, in the place of the one that is there.
+pub(super) async fn set_vault_value(
+    project: String,
+    name: VaultName,
+    value: VaultValue,
+) -> Result<(), Error> {
+    let socket = Directories::from_env()?.socket();
+    let request = Request::SetVaultValue {
+        project,
+        name,
+        value,
+    };
+    send(&socket, request).await?;
+    Ok(())
+}
+
+/// Removes a value of `project` from the vault, and returns whether there was one.
+pub(super) async fn remove_vault_value(project: String, name: VaultName) -> Result<bool, Error> {
+    let socket = Directories::from_env()?.socket();
+    let request = Request::RemoveVaultValue { project, name };
+    Ok(send(&socket, request).await?.found.vault_value_removed)
+}
+
+/// What the vault has for `project` under these names.
+pub(super) async fn vault_values(
+    project: String,
+    names: Vec<VaultName>,
+) -> Result<Vec<StoredVaultValue>, Error> {
+    let socket = Directories::from_env()?.socket();
+    let request = Request::ReadVaultValues { project, names };
+    Ok(send(&socket, request).await?.found.vault_values)
+}
+
+/// The names of all that the vault has for `project`.
+pub(super) async fn list_vault_values(project: String) -> Result<Vec<ListedVaultValue>, Error> {
+    let socket = Directories::from_env()?.socket();
+    let request = Request::ListVaultValues { project };
+    Ok(send(&socket, request).await?.found.listed_vault_values)
 }
 
 /// The server has answered something that cannot be true.

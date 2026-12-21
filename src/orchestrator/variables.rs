@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 
 use wtctl_config::{Config, Part, Reference, Template, Value};
-use wtctl_model::{GeneratedValue, VariableName, WantedValue};
+use wtctl_model::{GeneratedValue, StoredVaultValue, VariableName, VaultName, WantedValue};
+
+use super::vault::NoVaultValue;
 
 /// The most bytes that the name and the value of a variable with references can
 /// have together. Linux accepts 128 KiB for one variable, with the `=` and the
@@ -52,30 +54,41 @@ pub(crate) enum Resolved {
     Missing(Missing),
 }
 
-/// Why the shell has no value for a reference, with the name of its variable.
+/// Why there is no value for a reference.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum Missing {
     #[error("the shell has no variable {0}")]
     NotSet(String),
     #[error("the value of the variable {0} of the shell is not valid UTF-8")]
     NotUtf8(String),
+    #[error(transparent)]
+    Vault(#[from] NoVaultValue),
 }
 
-/// What the app of a namespace gets in an environment. `generated` holds the
-/// values that the server made there, for every namespace. `shell` looks up a
-/// variable of the caller's shell.
+/// Where the values of an environment come from, apart from the config.
+pub(crate) struct Sources<'a, S> {
+    /// The ID of the environment.
+    pub(crate) environment: &'a str,
+    /// What the server made there, for every namespace.
+    pub(crate) generated: Vec<GeneratedValue>,
+    /// What the vault has of the values that the namespace needs.
+    pub(crate) vault: Vec<StoredVaultValue>,
+    /// Looks up a variable of the caller's shell.
+    pub(crate) shell: S,
+}
+
+/// What the app of a namespace gets in an environment.
 pub(crate) fn variables(
     config: &Config,
     namespace: &str,
-    environment: &str,
-    generated: Vec<GeneratedValue>,
-    shell: impl Fn(&str) -> Option<OsString>,
+    sources: Sources<'_, impl Fn(&str) -> Option<OsString>>,
 ) -> Result<BTreeMap<String, Resolved>, VariablesError> {
-    let generated = generated.into_iter();
+    let generated = sources.generated.into_iter();
     let mut made: BTreeMap<_, _> = generated.map(|made| (made.variable, made.value)).collect();
     let mut known = Known {
-        environment,
-        shell,
+        environment: sources.environment,
+        vault: sources.vault,
+        shell: sources.shell,
         variables: BTreeMap::new(),
     };
     for (name, value) in config.needed_by(namespace) {
@@ -98,6 +111,7 @@ pub(crate) fn variables(
 /// What references can stand for.
 struct Known<'a, S> {
     environment: &'a str,
+    vault: Vec<StoredVaultValue>,
     shell: S,
     variables: BTreeMap<&'a VariableName, Resolved>,
 }
@@ -115,6 +129,10 @@ impl<S: Fn(&str) -> Option<OsString>> Known<'_, S> {
                 Part::Reference(Reference::Shell(variable)) => match self.in_shell(variable) {
                     Ok(value) => value.into(),
                     Err(missing) => return Ok(Resolved::Missing(missing)),
+                },
+                Part::Reference(Reference::Vault(name)) => match self.in_vault(name) {
+                    Ok(value) => value.into(),
+                    Err(missing) => return Ok(Resolved::Missing(missing.into())),
                 },
                 Part::Reference(Reference::Variable(other)) => {
                     let other = other.seen_from(&name.namespace);
@@ -154,6 +172,15 @@ impl<S: Fn(&str) -> Option<OsString>> Known<'_, S> {
             .into_string()
             .map_err(|_| Missing::NotUtf8(variable.to_owned()))
     }
+
+    fn in_vault(&self, name: &VaultName) -> Result<&str, NoVaultValue> {
+        let stored = self.vault.iter().find(|stored| stored.name == *name);
+        let stored = stored.ok_or_else(|| NoVaultValue::Missing(name.clone()))?;
+        match &stored.value {
+            Some(value) => Ok(value.as_str()),
+            None => Err(NoVaultValue::Unreadable(name.clone())),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -170,10 +197,11 @@ mod tests {
     const ENVIRONMENT: &str = "k7m2x9qd";
 
     /// A config whose namespace `app` has the variables on these lines. Its
-    /// namespace `api` has a generated port, and refers to the shell.
+    /// namespace `api` has a generated port, and refers to the shell and the vault.
     fn config(variables: &str) -> Config {
         let mut text = "project: w8n3r6ty\nnamespaces:\n  \
-            api: {path: api, variables: {PORT: {generate: port}, KEY: '${shell.API_KEY}'}}\n  \
+            api: {path: api, variables: {PORT: {generate: port}, KEY: '${shell.API_KEY}', \
+            MAIL_KEY: '${vault.MAIL}'}}\n  \
             app:\n    path: .\n    variables:\n"
             .to_owned();
         for line in variables.lines() {
@@ -210,9 +238,23 @@ mod tests {
         Some(OsStr::from_bytes(value).to_owned())
     }
 
+    /// The vault has `TOKEN`, and cannot decrypt `LOST`.
+    fn vault() -> Vec<StoredVaultValue> {
+        let stored = |name: &str, value: Option<&str>| StoredVaultValue {
+            name: name.parse().unwrap(),
+            value: value.map(|value| value.as_bytes().to_vec().try_into().unwrap()),
+        };
+        vec![stored("TOKEN", Some("a${PORT}")), stored("LOST", None)]
+    }
+
     fn of_app(variables_of_app: &str) -> Result<BTreeMap<String, Resolved>, VariablesError> {
-        let config = config(variables_of_app);
-        variables(&config, "app", ENVIRONMENT, vec![port()], shell)
+        let sources = Sources {
+            environment: ENVIRONMENT,
+            generated: vec![port()],
+            vault: vault(),
+            shell,
+        };
+        variables(&config(variables_of_app), "app", sources)
     }
 
     fn value(value: impl Into<String>) -> Resolved {
@@ -234,7 +276,8 @@ HOST: localhost:${api.PORT}
 NAME: shop-${environment.id}
 TEXT: $${NAME}
 COPY: ${TEXT}
-DATA_DIR: ${shell.HOME}/${shell.EMPTY}data",
+DATA_DIR: ${shell.HOME}/${shell.EMPTY}data
+LOGIN: user:${vault.TOKEN}",
         );
         let expected = [
             ("BASE_URL", "http://localhost:21374/"),
@@ -243,6 +286,8 @@ DATA_DIR: ${shell.HOME}/${shell.EMPTY}data",
             ("TEXT", "${NAME}"),
             ("COPY", "${NAME}"),
             ("DATA_DIR", "/home/ada/data"),
+            // A value is not searched for references.
+            ("LOGIN", "user:a${PORT}"),
         ];
         let expected = expected.map(|(name, text)| (name.to_owned(), value(text)));
         assert_eq!(found, Ok(BTreeMap::from(expected)));
@@ -273,9 +318,33 @@ PORT: ${api.PORT}",
     }
 
     #[test]
+    fn what_depends_on_a_missing_value_of_the_vault_is_missing_too() {
+        let found = of_app(
+            "MAIL_URL: smtp://${api.MAIL_KEY}@localhost
+MAIL: ${MAIL_URL}
+OLD: ${vault.LOST}",
+        );
+        let not_stored = NoVaultValue::Missing("MAIL".parse().unwrap());
+        let lost = NoVaultValue::Unreadable("LOST".parse().unwrap());
+        let expected = [
+            ("MAIL_URL", not_stored.clone()),
+            ("MAIL", not_stored),
+            ("OLD", lost),
+        ];
+        let expected =
+            expected.map(|(name, reason)| (name.to_owned(), Resolved::Missing(reason.into())));
+        assert_eq!(found, Ok(BTreeMap::from(expected)));
+    }
+
+    #[test]
     fn a_value_that_the_server_did_not_make_is_an_error() {
-        let config = config("URL: ${api.PORT}");
-        let found = variables(&config, "app", ENVIRONMENT, Vec::new(), shell);
+        let sources = Sources {
+            environment: ENVIRONMENT,
+            generated: Vec::new(),
+            vault: Vec::new(),
+            shell,
+        };
+        let found = variables(&config("URL: ${api.PORT}"), "app", sources);
         assert_eq!(found, Err(VariablesError::NoValue(port().variable)));
     }
 

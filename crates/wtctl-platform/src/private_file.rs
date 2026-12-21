@@ -24,7 +24,11 @@ pub fn read_private_file(path: &Path) -> io::Result<Vec<u8>> {
     let mut content = Vec::new();
     // This comes first, because it fails for a folder, which is then left alone.
     file.read_to_end(&mut content)?;
-    file.set_permissions(Permissions::from_mode(MODE))?;
+    // A file system that is read-only refuses this even when it would change nothing.
+    let is_open_to_others = file.metadata()?.permissions().mode() & 0o077 != 0;
+    if is_open_to_others {
+        file.set_permissions(Permissions::from_mode(MODE))?;
+    }
     Ok(content)
 }
 

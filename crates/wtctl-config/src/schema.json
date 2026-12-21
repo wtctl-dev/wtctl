@@ -10,6 +10,7 @@
       "variables": {
         "PORT": { "generate": "port", "range": "web" },
         "SESSION_KEY": { "generate": "text", "length": 64, "secret": true },
+        "STRIPE_KEY": "${vault.STRIPE_KEY}",
         "CACHE_PREFIX": "shop-${environment.id}",
         "LOG_LEVEL": "debug"
       }
@@ -199,7 +200,7 @@
       "additionalProperties": { "$ref": "#/definitions/value" }
     },
     "value": {
-      "description": "A text, number or boolean, which is taken as it is written, or a generator. `\"\"` is the empty value. A text can hold references: `${NAME}` is another variable of the same app, `${web.NAME}` one of the app `web`, `${environment.id}` the ID of the environment, which differs in each worktree, and `${shell.NAME}` a variable of the shell that wtctl is run in. For the text `${`, write `$${`.",
+      "description": "A text, number or boolean, which is taken as it is written, or a generator. `\"\"` is the empty value. A text can hold references: `${NAME}` is another variable of the same app, `${web.NAME}` one of the app `web`, `${environment.id}` the ID of the environment, which differs in each worktree, `${shell.NAME}` a variable of the shell that wtctl is run in, and `${vault.NAME}` a secret, such as an API key, that each developer stores once for the project with `wtctl vault set NAME`. For the text `${`, write `$${`.",
       "if": { "type": "object" },
       "then": { "$ref": "#/definitions/generator" },
       "else": { "type": ["string", "number", "boolean"] },
@@ -207,6 +208,7 @@
         "debug",
         "http://localhost:${root.PORT}",
         "shop-${environment.id}",
+        "${vault.STRIPE_KEY}",
         { "generate": "port", "range": "web" },
         { "generate": "text" }
       ]

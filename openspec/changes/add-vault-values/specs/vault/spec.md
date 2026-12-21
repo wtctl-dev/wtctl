@@ -41,14 +41,16 @@ started afterwards.
 #### Scenario: The value is an argument
 - **WHEN** `wtctl vault set STRIPE_KEY sk_test_1` is run
 - **THEN** the command fails with the error code `usage`
+- **AND** the output does not hold `sk_test_1`
 
 #### Scenario: The config does not refer to it
 - **WHEN** the config does not refer to `NEW_KEY` and a value is stored for it
 - **THEN** the command succeeds
 
 ### Requirement: The name of a value
-The name of a value SHALL follow the rules for the name of a variable. A command
-that is given another name SHALL fail with the error code `usage`.
+The name of a value SHALL follow the rules for the characters in the name of a
+variable. A command that is given another name SHALL fail with the error code
+`usage`.
 
 #### Scenario: A name with a hyphen
 - **WHEN** `wtctl vault set stripe-key` is run
@@ -56,7 +58,8 @@ that is given another name SHALL fail with the error code `usage`.
 
 ### Requirement: Where the value comes from
 When standard input is a terminal, `set` SHALL ask for the value there, and SHALL
-NOT show what is typed. Otherwise it SHALL read all of standard input, and SHALL
+NOT show what is typed. The terminal SHALL be set as before when the command ends,
+also when a signal ends it. Otherwise it SHALL read all of standard input, and SHALL
 leave out one line break at its end.
 
 #### Scenario: On a terminal
@@ -69,6 +72,10 @@ leave out one line break at its end.
 - **THEN** nothing is stored
 - **AND** the terminal shows what is typed again
 
+#### Scenario: The command is ended from outside
+- **WHEN** the command asks for a value and gets the terminate signal
+- **THEN** it ends, and the terminal shows what is typed again
+
 #### Scenario: From a script
 - **WHEN** `echo sk_test_1 | wtctl vault set STRIPE_KEY` is run
 - **THEN** the value is `sk_test_1`
@@ -80,11 +87,19 @@ leave out one line break at its end.
 ### Requirement: A value the vault does not take
 `set` SHALL fail with the error code `vault_value_invalid` when the value is
 empty, is not valid UTF-8, holds a NUL character, or is longer than 65,536 bytes.
+On a terminal, it SHALL also fail with that code when the value has several lines or
+holds a control character, and the message SHALL say how to store such a value.
 What was stored before SHALL stay. The message SHALL NOT hold the value.
 
 #### Scenario: The script before it failed
 - **WHEN** `false | wtctl vault set STRIPE_KEY` is run and a value is stored under
   that name
+- **THEN** the command fails with the error code `vault_value_invalid`
+- **AND** the value is the same as before
+
+#### Scenario: A private key is pasted
+- **WHEN** `wtctl vault set TLS_KEY` asks on a terminal and a text of several lines
+  is pasted
 - **THEN** the command fails with the error code `vault_value_invalid`
 - **AND** the value is the same as before
 

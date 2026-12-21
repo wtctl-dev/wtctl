@@ -619,8 +619,8 @@ with `--config`.
 The value of a variable MAY be a generator in place of a text: settings that
 hold the kind of the generator as `generate`, and the options of that kind. The
 kind SHALL be `port`, whose one option is `range`, the name of a range, or
-`text`, whose one option is `length`. A generator SHALL have the same meaning in
-both forms of the config.
+`text`, whose options are `length` and `secret`. A generator SHALL have the same
+meaning in both forms of the config.
 
 #### Scenario: A port
 - **WHEN** a namespace declares `PORT: { generate: port }`
@@ -903,3 +903,15 @@ A root config MAY hold `namespace`, and `variables`, without `include` and witho
 - **WHEN** `include: [apps/web]` is added to such a config, and
   `apps/web/wtctl.yaml` holds `namespace: web`
 - **THEN** the project has both namespaces
+
+### Requirement: The option secret
+`secret` SHALL be `true` or `false`. Anything else SHALL make the config invalid.
+
+#### Scenario: A secret text
+- **WHEN** a variable holds `{ generate: text, length: 64, secret: true }`
+- **THEN** the config is valid
+
+#### Scenario: Another word
+- **WHEN** a variable holds `{ generate: text, secret: yes }`
+- **THEN** the config is not valid
+- **AND** the message names the line, `true` and `false`

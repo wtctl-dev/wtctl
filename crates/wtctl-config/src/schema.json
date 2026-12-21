@@ -1,21 +1,17 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "The project config of wtctl",
-  "description": "The file `wtctl.yaml` or `wtctl.yml`, which is committed. There is one at the root of the repository, the root config, in one of two forms. Either it declares every app under `namespaces`, or it lists the folders of the apps in `include`, and each of those folders holds a config of its own that has only `namespace` and `variables`. The examples are, in this order: a root config with one app, a root config with two apps, a root config with `include`, and the config in the folder that it includes. After a change, run `wtctl validate`. It also checks what this schema cannot, such as whether a folder exists, whether a name is there twice and whether a reference names a variable that exists.",
+  "description": "The file `wtctl.yaml` or `wtctl.yml`, which is committed. There is one at the root of the repository, the root config, in one of two forms. Either it declares every app under `namespaces`, or it describes the app at the root with `namespace` and `variables`, and lists the folders of the other apps in `include`. Each of those folders holds a config of its own that has only `namespace` and `variables`. A project with a single app needs no `include`, and one without an app at the root no `namespace`. The examples are, in this order: a root config with one app, a root config with two apps, a root config with `include`, and the config in the folder that it includes. After a change, run `wtctl validate`. It also checks what this schema cannot, such as whether a folder exists, whether a name is there twice and whether a reference names a variable that exists.",
   "examples": [
     {
       "project": "w8n3r6ty",
       "base_branch": "main",
-      "namespaces": {
-        "root": {
-          "path": ".",
-          "variables": {
-            "PORT": { "generate": "port", "range": "web" },
-            "SESSION_KEY": { "generate": "text", "length": 64 },
-            "CACHE_PREFIX": "shop-${environment.id}",
-            "LOG_LEVEL": "debug"
-          }
-        }
+      "namespace": "root",
+      "variables": {
+        "PORT": { "generate": "port", "range": "web" },
+        "SESSION_KEY": { "generate": "text", "length": 64 },
+        "CACHE_PREFIX": "shop-${environment.id}",
+        "LOG_LEVEL": "debug"
       }
     },
     {
@@ -69,7 +65,7 @@
       "examples": ["main", "develop"]
     },
     "namespaces": {
-      "description": "The apps of the project by name, each with its folder and its variables. It belongs only in a root config without `include`, which needs at least one.",
+      "description": "The apps of the project by name, each with its folder and its variables. It belongs only in a root config, in place of `namespace`, `variables` and `include`, and needs at least one app.",
       "type": "object",
       "minProperties": 1,
       "propertyNames": { "$ref": "#/definitions/namespaceName" },
@@ -99,7 +95,7 @@
       ]
     },
     "include": {
-      "description": "The folders of the apps that have a config of their own, relative to the root of the worktree. It belongs only in a root config, in place of `namespaces`. It cannot name the root: an app there is described by `namespace` and `variables` beside `include`. The list may be empty only if there is such an app.",
+      "description": "The folders of the apps that have a config of their own, relative to the root of the worktree. It belongs only in a root config, in place of `namespaces`. It cannot name the root: an app there is described by `namespace` and `variables` beside it. The list may be empty only if there is such an app.",
       "type": ["array", "null"],
       "items": {
         "allOf": [
@@ -110,7 +106,7 @@
       "examples": [["apps/api", "apps/web"]]
     },
     "namespace": {
-      "description": "The name of the app in the folder of this config. An included config needs it. A root config has it only together with `include`, for an app at the root of the repository.",
+      "description": "The name of the app in the folder of this config. An included config needs it. A root config has it for an app at the root of the repository, in place of `namespaces`.",
       "allOf": [{ "$ref": "#/definitions/namespaceName" }],
       "examples": ["web"]
     },
@@ -122,7 +118,7 @@
   },
   "additionalProperties": false,
   "if": {
-    "$comment": "Only a root config has one of these. Any other file is an included one.",
+    "$comment": "Only a root config has one of these. Any other file is an included one. An included config with `project` looks like the root config of a single app, and only `wtctl validate` can tell.",
     "anyOf": [
       { "required": ["project"] },
       { "required": ["base_branch"] },
@@ -132,16 +128,17 @@
   },
   "then": {
     "required": ["project"],
-    "if": { "required": ["include"] },
+    "if": { "required": ["namespaces"] },
     "then": {
-      "properties": { "namespaces": false },
-      "dependencies": { "variables": ["namespace"] },
-      "if": { "not": { "required": ["namespace"] } },
-      "then": { "properties": { "include": { "type": "array", "minItems": 1 } } }
+      "properties": { "include": false, "namespace": false, "variables": false }
     },
     "else": {
-      "required": ["namespaces"],
-      "properties": { "namespace": false, "variables": false }
+      "dependencies": { "variables": ["namespace"] },
+      "if": { "not": { "required": ["namespace"] } },
+      "then": {
+        "required": ["include"],
+        "properties": { "include": { "type": "array", "minItems": 1 } }
+      }
     }
   },
   "else": {

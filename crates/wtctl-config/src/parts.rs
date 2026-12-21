@@ -40,7 +40,7 @@ impl Parts {
     /// The folders whose configs are to be included.
     #[must_use]
     pub fn folders(&self) -> Vec<String> {
-        let folders = self.project.include.iter().flatten();
+        let folders = self.project.include.iter();
         folders.map(|folder| folder.path.clone()).collect()
     }
 
@@ -48,7 +48,7 @@ impl Parts {
     /// found in a folder, or says what is wrong with the folder.
     pub fn include(&mut self, mut configs_in: impl FnMut(&str) -> Result<Vec<Source>, String>) {
         let project = &mut self.project;
-        for folder in project.include.clone().unwrap_or_default() {
+        for folder in project.include.clone() {
             match configs_in(&folder.path).map(only_one) {
                 Ok(Some(Ok((file, text)))) => project.add(&folder, &file, &text),
                 Ok(Some(Err(problem))) => project.add_without_text(problem),
@@ -83,9 +83,7 @@ impl Parts {
                     .map(|(name, declared)| (name, declared.into()))
                     .collect(),
                 order,
-                included: project
-                    .include
-                    .map(|folders| folders.into_iter().map(|f| f.path).collect()),
+                included: project.include.into_iter().map(|f| f.path).collect(),
             }),
             (_, order) => {
                 let mut problems = order.err().unwrap_or_default();

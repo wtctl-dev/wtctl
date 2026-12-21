@@ -98,7 +98,8 @@ mod tests {
                 line: Some(2),
                 key: "project",
                 words: "root",
-                refused_by: Both,
+                // On its own, it looks like the root config of a single app.
+                refused_by: OnlyUs,
             },
             Case {
                 text: "namespace: web\nbase_branch: a".to_owned(),

@@ -18,7 +18,7 @@ without a server, and SHALL change nothing else in the repository.
 #### Scenario: A project without a config
 - **WHEN** `wtctl init` is run in a worktree that has no config
 - **THEN** `wtctl.yaml` exists at the root of the worktree
-- **AND** it holds the settings `project`, `base_branch` and `namespaces`
+- **AND** it holds the settings `project`, `base_branch` and `namespace`
 - **AND** no other file was created or changed
 
 #### Scenario: The new config is valid
@@ -204,11 +204,11 @@ without a config.
 
 ### Requirement: Namespaces
 A project SHALL declare its namespaces in one of two forms, and SHALL have at
-least one. Without the setting `include`, the root config SHALL hold them by
-name as `namespaces`, each with its folder as `path` and, optionally, its
-`variables`. With `include`, each namespace has a config of its own. A setting
-for a variable outside a namespace SHALL NOT exist. An environment has every
-namespace of the project.
+least one. With the setting `namespaces`, the root config SHALL hold them all by
+name, each with its folder as `path` and, optionally, its `variables`. Without it,
+each config SHALL describe the one namespace in its folder, and the root config
+SHALL name the other folders as `include`. A setting for a variable outside a
+namespace SHALL NOT exist. An environment has every namespace of the project.
 
 #### Scenario: Two apps
 - **WHEN** the config holds the namespaces `app` and `web`, each with a
@@ -218,7 +218,7 @@ namespace of the project.
 
 #### Scenario: No namespace
 - **WHEN** a command that needs the config is run and the config has no
-  `namespaces`, or an empty one, and no `include`
+  `namespace`, no folder in `include`, and no `namespaces` or an empty one
 - **THEN** it fails with the error code `config_invalid`
 
 #### Scenario: The same project in both forms
@@ -385,7 +385,7 @@ that was checked differs from the one in force.
 
 #### Scenario: A config with one namespace
 - **WHEN** `wtctl validate --json` is run on a config that `wtctl init` created
-- **THEN** `data.namespaces` is `[{"name":"app","path":"."}]`
+- **THEN** `data.namespaces` is `[{"name":"root","path":"."}]`
 
 #### Scenario: The config differs from the one in force
 - **WHEN** a worktree has a changed `wtctl.yaml`, the base branch `main` has
@@ -436,12 +436,17 @@ only. `variables` without `namespace` SHALL NOT be valid.
 - **THEN** the config is valid
 
 ### Requirement: The two forms are not mixed
-`namespaces` together with `include`, and `namespace` or `variables` at the top
-level of a root config without `include`, SHALL NOT be valid. The message SHALL
-say which setting does not belong there.
+`namespaces` together with `include`, `namespace` or `variables` at the top level
+of a root config SHALL NOT be valid. The message SHALL say which setting does not
+belong there.
 
 #### Scenario: Both are there
 - **WHEN** the root config holds `include` and `namespaces`
+- **THEN** the config is not valid
+- **AND** the message names both settings
+
+#### Scenario: Variables beside namespaces
+- **WHEN** the root config holds `namespaces`, and `variables` at the top level
 - **THEN** the config is not valid
 - **AND** the message names both settings
 
@@ -879,3 +884,22 @@ schema SHALL say that `wtctl validate` checks the rest.
 - **WHEN** the config at the root of the worktree holds only `namespace: web`
 - **THEN** the schema accepts it, as an included config
 - **AND** `wtctl validate` refuses it, because it has no `project`
+
+### Requirement: A project with one app
+A root config MAY hold `namespace`, and `variables`, without `include` and without
+`namespaces`. The project SHALL then have that one namespace, whose folder is `.`.
+
+#### Scenario: The only app
+- **WHEN** the root config holds `project`, `namespace: root` and a variable
+  `LOG_LEVEL`, and `wtctl env` is run in an attached worktree
+- **THEN** it prints `LOG_LEVEL`
+
+#### Scenario: The same as with namespaces
+- **WHEN** one config holds `namespace: root`, and another holds the namespace
+  `root` with the `path` `.` under `namespaces`
+- **THEN** `wtctl validate --json` gives the same `data.namespaces` in both
+
+#### Scenario: A second app is added
+- **WHEN** `include: [apps/web]` is added to such a config, and
+  `apps/web/wtctl.yaml` holds `namespace: web`
+- **THEN** the project has both namespaces

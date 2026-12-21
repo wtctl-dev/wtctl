@@ -14,9 +14,8 @@ pub struct Config {
     pub namespaces: BTreeMap<String, Namespace>,
     /// Every variable, after those it refers to.
     pub(crate) order: Vec<VariableName>,
-    /// The folders whose own configs are part of this one. Without `include`,
-    /// there is no list.
-    pub(crate) included: Option<Vec<String>>,
+    /// The folders whose own configs are part of this one.
+    pub(crate) included: Vec<String>,
 }
 
 /// One app of the project.

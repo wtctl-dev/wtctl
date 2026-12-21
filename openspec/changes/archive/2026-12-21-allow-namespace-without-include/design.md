@@ -47,9 +47,10 @@ which a project with one app is written. Both mean the same.
 | The config has | The problem |
 | --- | --- |
 | `namespaces` and `include` | at `namespaces`, as today |
-| `namespaces` and `namespace` or `variables` | at the latter: it does not go together with `namespaces`; put it into one of them |
+| `namespaces` and `namespace` or `variables` | at the latter: it does not go together with `namespaces`; describe the app in there |
 | `variables` and no `namespace` | at `variables`, as today: it belongs to no namespace; add `namespace` |
 | an empty `include` and no `namespace` | at `include`, as today |
+| an empty `namespaces` | at `namespaces`: it holds no namespace; add one, such as `root: {path: .}` |
 | none of them | the file: it has no namespace; for a single app, add `namespace: root` |
 
 Each mistake is reported once. `variables` without `namespace` is not reported

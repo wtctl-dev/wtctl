@@ -36,9 +36,8 @@ pub(crate) struct Project {
     /// Without this, nobody knows whether the root config names a base branch.
     pub(crate) is_base_branch_known: bool,
     pub(crate) namespaces: BTreeMap<String, DeclaredNamespace>,
-    /// The folders whose configs are to be added, if the root config has a list
-    /// of them.
-    pub(crate) include: Option<Vec<Folder>>,
+    /// The folders whose configs are to be added.
+    pub(crate) include: Vec<Folder>,
     /// The rules that are broken.
     pub(crate) problems: Vec<Problem>,
     /// The settings and the names of ranges that wtctl does not know.
@@ -73,7 +72,7 @@ impl Project {
             base_branch: report.base_branch,
             is_base_branch_known,
             namespaces: root.namespaces,
-            include: root.include.map(|(_, i)| i.folders),
+            include: root.include.map_or_default(|(_, i)| i.folders),
             problems: report.problems,
             unknown: report.unknown,
             folders: report.folders.into_iter().map(|(_, f)| f).collect(),
@@ -140,6 +139,15 @@ mod tests {
 
         let split = validate(split.path(), None, |_| false).unwrap();
         assert_eq!(split.namespaces, read_text(&one_file).namespaces);
-        assert_eq!(split.included.unwrap(), ["apps/web"]);
+        assert_eq!(split.included, ["apps/web"]);
+    }
+
+    #[test]
+    fn a_single_app_means_the_same_in_every_way_to_write_it() {
+        let namespaces = read_text(&config("  root: {path: ., variables: {A: 1}}\n"));
+        let alone = "project: w8n3r6ty\nbase_branch: main\nnamespace: root\nvariables: {A: 1}\n";
+        for text in [alone, &format!("{alone}include: []\n")] {
+            assert!(read_text(text).says_the_same(&namespaces), "{text}");
+        }
     }
 }

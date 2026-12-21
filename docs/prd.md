@@ -315,8 +315,8 @@ and may change until 1.0.
   config file, such as the one it has checked out. wtctl records that choice,
   so later commands in the worktree need no flag.
 - **CFG-3** (phase 1). The developer chooses between two forms, which are not
-  mixed. The root file declares every namespace, or it lists the folders whose
-  own config files declare one namespace each.
+  mixed. The root file declares every namespace, or each config file declares
+  the one in its own folder, and the root file lists the other folders.
 - **CFG-4** (phase 1). If more than one config file exists in a folder, wtctl
   stops with an error.
 - **CFG-5** (phase 1). One config is in force for the whole project: the one

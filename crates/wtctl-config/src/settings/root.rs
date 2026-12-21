@@ -10,9 +10,6 @@ use super::report::Report;
 use super::section::{Section, section, text, unknown};
 use super::variables::{DeclaredVariable, Variables};
 
-const NO_NAMESPACE: &str = "it has no namespace, and needs one for each app; \
-    for a single app, add `namespaces: {root: {path: .}}`";
-
 /// The root config. The settings that only one of its two forms has come with
 /// their lines, because which form it is may show only at the end.
 #[derive(Default)]
@@ -41,27 +38,35 @@ impl Root {
         let namespace = self.namespace.as_ref().map(|(line, _)| *line);
         let variables = self.variables.as_ref().map(|(line, _)| *line);
 
-        let Some((line, include)) = &self.include else {
-            if self.namespaces_at.is_none() {
-                report.missing(NO_NAMESPACE);
+        match (self.namespaces_at, &self.include) {
+            (Some(line), Some(_)) => {
+                let message = "it does not go together with `include`; move each namespace into \
+                    a config in its folder, or remove `include`";
+                report.broken_at("namespaces", line, message);
             }
-            for (key, line) in [("namespace", namespace), ("variables", variables)] {
-                if let Some(line) = line {
-                    let message = "it does not belong at the top level of a config without \
-                        `include`; put it into `namespaces`";
-                    report.broken_at(key, line, message);
+            (Some(_), None) => {
+                for (key, line) in [("namespace", namespace), ("variables", variables)] {
+                    if let Some(line) = line {
+                        let message = "it does not go together with `namespaces`; describe the \
+                            app in there";
+                        report.broken_at(key, line, message);
+                    }
+                }
+                return;
+            }
+            // An app that has only lost its name is reported below.
+            (None, _) if namespace.is_some() || variables.is_some() => {}
+            (None, Some((line, include))) => {
+                if include.is_empty {
+                    let message = "it holds no folder, and the config has no `namespace` either, \
+                        but a project needs at least one";
+                    report.broken_at("include", *line, message);
                 }
             }
-            return;
-        };
-        if let Some(line) = self.namespaces_at {
-            let message = "it does not go together with `include`; move each namespace into a \
-                config in its folder, or remove `include`";
-            report.broken_at("namespaces", line, message);
-        } else if include.is_empty && namespace.is_none() {
-            let message = "it holds no folder, and the config has no `namespace` either, but a \
-                project needs at least one";
-            report.broken_at("include", *line, message);
+            (None, None) => report.missing(
+                "it has no namespace, and needs one for each app; for a single app, add \
+                 `namespace: root`",
+            ),
         }
         if let (Some(line), None) = (variables, namespace) {
             let message = "they belong to no namespace; add `namespace`, the name of the app at \
@@ -105,7 +110,9 @@ impl Section for Root {
                 self.namespaces_at = Some(line);
                 self.namespaces = section(Namespaces::default(), values, report)?.by_name;
                 if self.namespaces.is_empty() {
-                    report.broken(line, NO_NAMESPACE);
+                    let message = "it holds no namespace, and needs one for each app, such as \
+                        `root: {path: .}`";
+                    report.broken(line, message);
                 }
             }
             "include" => self.include = Some((line, include(values, report)?)),
@@ -396,14 +403,28 @@ mod tests {
                 text: root("namespace: app\nnamespaces: {a: {path: .}}"),
                 line: Some(2),
                 key: "namespace",
-                words: "`include`",
+                words: "`namespaces`",
                 refused_by: Both,
             },
             Case {
                 text: root("variables: {}\nnamespaces: {a: {path: .}}"),
                 line: Some(2),
                 key: "variables",
-                words: "`include`",
+                words: "`namespaces`",
+                refused_by: Both,
+            },
+            Case {
+                text: root("variables: {A: a}"),
+                line: Some(2),
+                key: "variables",
+                words: "add `namespace`",
+                refused_by: Both,
+            },
+            Case {
+                text: root("include: []\nvariables: {A: a}"),
+                line: Some(3),
+                key: "variables",
+                words: "add `namespace`",
                 refused_by: Both,
             },
             Case {

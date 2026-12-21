@@ -58,14 +58,15 @@ project: [..]
 # The branch that new work starts from.
 base_branch: "main"
 
-# The namespaces of this project, one for each app, with its folder and its
-# environment variables. Commands such as `wtctl env` use the one whose `path`
-# is `.`, and another one with `--namespace <name>`.
-namespaces:
-  root:
-    path: .
-    # variables:
-    #   LOG_LEVEL: debug
+# The namespace of the app at the root of the repository, which holds its
+# environment variables. Each further app has one of its own: a file
+# `wtctl.yaml` in its folder, with its own `namespace` and `variables`, and
+# the folder in `include`.
+namespace: root
+# variables:
+#   LOG_LEVEL: debug
+# include:
+#   - apps/web
 
 "##]]
     );

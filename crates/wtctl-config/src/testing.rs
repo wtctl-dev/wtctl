@@ -1,8 +1,12 @@
 //! What the tests of several modules need.
 
 use std::fs;
+use std::sync::LazyLock;
 
-use crate::{Config, NAME, Problem, ReadError, read};
+use jsonschema::Validator;
+
+use crate::settings::Project;
+use crate::{Config, NAME, Problem, ReadError, SCHEMA, read};
 
 pub(crate) fn worktree(files: &[(&str, &str)]) -> tempfile::TempDir {
     let root = tempfile::tempdir().unwrap();
@@ -27,29 +31,69 @@ pub(crate) fn config(namespaces: &str) -> String {
     format!("project: w8n3r6ty\nbase_branch: \"main\"\nnamespaces:\n{namespaces}")
 }
 
+/// Reads a config that breaks no rule.
 pub(crate) fn read_text(text: &str) -> Config {
-    read(worktree(&[(NAME, text)]).path(), None).unwrap()
+    let config = read(worktree(&[(NAME, text)]).path(), None).unwrap();
+    // Other settings are ignored here, but the schema refuses them.
+    if Project::from_root(NAME, text).unknown.is_empty() {
+        assert_ne!(is_accepted_by_schema(text), Some(false), "{text}");
+    }
+    config
 }
 
-/// Checks the line, the key and some words of the one problem that there is.
-pub(crate) fn assert_problem(files: &[(&str, &str)], line: Option<u64>, key: &str, words: &str) {
-    let found = problems(files);
-    let [problem] = found.as_slice() else {
-        panic!("{files:?}\n{found:?}");
-    };
-    let place = (problem.line, problem.key.as_deref().unwrap_or_default());
-    assert_eq!(place, (line, key), "{files:?}\n{problem}");
-    let text = problem.to_string();
-    assert!(text.contains(words), "{files:?}\n{text}");
-    assert!(!text.contains(char::is_control), "{text}");
+/// Whether a config keeps to the schema. This cannot be told of one that has no
+/// form in JSON, such as one that is not YAML or holds the number `.inf`.
+pub(crate) fn is_accepted_by_schema(text: &str) -> Option<bool> {
+    static VALIDATOR: LazyLock<Validator> =
+        LazyLock::new(|| jsonschema::draft7::new(&serde_json::from_str(SCHEMA).unwrap()).unwrap());
+
+    let config = serde_saphyr::from_str(text).ok()?;
+    Some(VALIDATOR.is_valid(&config))
 }
 
-/// The text of a config, then the line, the key and some words of its one
-/// problem.
-pub(crate) type Case<'a> = (String, Option<u64>, &'a str, &'a str);
+/// Who refuses a config that breaks a rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RefusedBy {
+    /// Our own checks and the schema.
+    Both,
+    /// Our own checks. The schema cannot express the rule.
+    OnlyUs,
+}
 
-pub(crate) fn assert_problems(cases: &[Case]) {
-    for (text, line, key, words) in cases {
-        assert_problem(&[(NAME, text)], *line, key, words);
+/// A config that breaks one rule, and the one problem that is found.
+pub(crate) struct Case<'a> {
+    pub(crate) text: String,
+    pub(crate) line: Option<u64>,
+    pub(crate) key: &'a str,
+    /// Some words of the message.
+    pub(crate) words: &'a str,
+    pub(crate) refused_by: RefusedBy,
+}
+
+impl Case<'_> {
+    /// Checks a root config that is the only one.
+    pub(crate) fn check(&self) {
+        self.check_in(NAME, &[]);
+    }
+
+    /// Checks the config as the file `name`, in a worktree that also has
+    /// `others`.
+    pub(crate) fn check_in(&self, name: &str, others: &[(&str, &str)]) {
+        let Self { text, .. } = self;
+        let found = problems(&[&[(name, text.as_str())], others].concat());
+        let [problem] = found.as_slice() else {
+            panic!("{text}\n{found:?}");
+        };
+        let place = (problem.line, problem.key.as_deref().unwrap_or_default());
+        assert_eq!(place, (self.line, self.key), "{text}\n{problem}");
+        let message = problem.to_string();
+        assert!(message.contains(self.words), "{text}\n{message}");
+        assert!(!message.contains(char::is_control), "{message}");
+
+        let refused_by = match is_accepted_by_schema(text) {
+            Some(false) => RefusedBy::Both,
+            Some(true) | None => RefusedBy::OnlyUs,
+        };
+        assert_eq!(refused_by, self.refused_by, "{text}");
     }
 }

@@ -451,13 +451,13 @@ commit the changes on the base branch to put them in force, or try them in this 
         .wtctl_in(&project, &["validate", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"config":"[DIR]/app/wtctl.yaml","namespaces":[{"name":"app","path":"."}],"in_force":"main:wtctl.yaml","in_force_error":{"code":"config_invalid","message":"main:wtctl.yaml: it has no namespace, and needs one for each app; for a single app, add `namespaces: {root: {path: .}}`","problems":[{"file":"main:wtctl.yaml","line":null,"key":null,"message":"it has no namespace, and needs one for each app; for a single app, add `namespaces: {root: {path: .}}`"}]}}}
+{"schema_version":1,"data":{"config":"[DIR]/app/wtctl.yaml","namespaces":[{"name":"app","path":"."}],"in_force":"main:wtctl.yaml","in_force_error":{"code":"config_invalid","message":"main:wtctl.yaml: it has no namespace, and needs one for each app; for a single app, add `namespace: root`","problems":[{"file":"main:wtctl.yaml","line":null,"key":null,"message":"it has no namespace, and needs one for each app; for a single app, add `namespace: root`"}]}}}
 
 "#]]);
     validate().stdout_eq(str![[r#"
 [DIR]/app/wtctl.yaml is valid
 namespace app has the folder .
-main:wtctl.yaml is in force, but cannot be used: main:wtctl.yaml: it has no namespace, and needs one for each app; for a single app, add `namespaces: {root: {path: .}}`
+main:wtctl.yaml is in force, but cannot be used: main:wtctl.yaml: it has no namespace, and needs one for each app; for a single app, add `namespace: root`
 commit a correction on the base branch, or use this file in this worktree with `wtctl attach --config <file>`
 
 "#]]);

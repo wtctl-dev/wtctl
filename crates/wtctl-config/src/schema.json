@@ -1,0 +1,264 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "The project config of wtctl",
+  "description": "The file `wtctl.yaml` or `wtctl.yml`, which is committed. There is one at the root of the repository, the root config, in one of two forms. Either it declares every app under `namespaces`, or it describes the app at the root with `namespace` and `variables`, and lists the folders of the other apps in `include`. Each of those folders holds a config of its own that has only `namespace` and `variables`. A project with a single app needs no `include`, and one without an app at the root no `namespace`. The examples are, in this order: a root config with one app, a root config with two apps, a root config with `include`, and the config in the folder that it includes. After a change, run `wtctl validate`. It also checks what this schema cannot, such as whether a folder exists, whether a name is there twice and whether a reference names a variable that exists.",
+  "examples": [
+    {
+      "project": "w8n3r6ty",
+      "base_branch": "main",
+      "namespace": "root",
+      "variables": {
+        "PORT": { "generate": "port", "range": "web" },
+        "SESSION_KEY": { "generate": "text", "length": 64 },
+        "CACHE_PREFIX": "shop-${environment.id}",
+        "LOG_LEVEL": "debug"
+      }
+    },
+    {
+      "project": "w8n3r6ty",
+      "base_branch": "main",
+      "namespaces": {
+        "root": {
+          "path": ".",
+          "variables": {
+            "PORT": { "generate": "port" }
+          }
+        },
+        "web": {
+          "path": "apps/web",
+          "variables": {
+            "PORT": { "generate": "port", "range": "web" },
+            "API_URL": "http://localhost:${root.PORT}"
+          }
+        }
+      }
+    },
+    {
+      "project": "w8n3r6ty",
+      "base_branch": "main",
+      "include": ["apps/web"],
+      "namespace": "root",
+      "variables": {
+        "PORT": { "generate": "port" }
+      }
+    },
+    {
+      "namespace": "web",
+      "variables": {
+        "PORT": { "generate": "port", "range": "web" },
+        "API_URL": "http://localhost:${root.PORT}"
+      }
+    }
+  ],
+  "type": "object",
+  "properties": {
+    "project": {
+      "description": "The ID of the project, which every worktree and clone of it shares: eight lower-case letters and digits, the first of which is a letter. `wtctl init` makes one up. Do not change it. It is needed in the root config, and belongs only there.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{7}$",
+      "examples": ["w8n3r6ty"]
+    },
+    "base_branch": {
+      "description": "The branch that new work starts from. The config that is committed on it is the one in force in every worktree. Without this setting, it is the default branch of `origin`, or `main` when git knows none. It belongs only in the root config.",
+      "type": ["string", "number", "boolean"],
+      "minLength": 1,
+      "examples": ["main", "develop"]
+    },
+    "namespaces": {
+      "description": "The apps of the project by name, each with its folder and its variables. It belongs only in a root config, in place of `namespace`, `variables` and `include`, and needs at least one app.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "$ref": "#/definitions/namespaceName" },
+      "properties": {
+        "root": {
+          "allOf": [
+            { "$ref": "#/definitions/namespace" },
+            {
+              "properties": {
+                "path": {
+                  "$comment": "Every way to write `.`. The name `root` is for this folder only.",
+                  "type": "string",
+                  "pattern": "^\\.(/+\\.?)*$"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "additionalProperties": { "$ref": "#/definitions/namespace" },
+      "examples": [
+        { "root": { "path": "." } },
+        {
+          "root": { "path": "." },
+          "web": { "path": "apps/web", "variables": { "LOG_LEVEL": "debug" } }
+        }
+      ]
+    },
+    "include": {
+      "description": "The folders of the apps that have a config of their own, relative to the root of the worktree. It belongs only in a root config, in place of `namespaces`. It cannot name the root: an app there is described by `namespace` and `variables` beside it. The list may be empty only if there is such an app.",
+      "type": ["array", "null"],
+      "items": {
+        "allOf": [
+          { "$ref": "#/definitions/folder" },
+          { "not": { "type": "string", "pattern": "^\\.(/+\\.?)*$" } }
+        ]
+      },
+      "examples": [["apps/api", "apps/web"]]
+    },
+    "namespace": {
+      "description": "The name of the app in the folder of this config. An included config needs it. A root config has it for an app at the root of the repository, in place of `namespaces`.",
+      "allOf": [{ "$ref": "#/definitions/namespaceName" }],
+      "examples": ["web"]
+    },
+    "variables": {
+      "description": "The environment variables of the app that `namespace` names. No other app gets them.",
+      "allOf": [{ "$ref": "#/definitions/variables" }],
+      "examples": [{ "LOG_LEVEL": "debug", "PORT": { "generate": "port" } }]
+    }
+  },
+  "additionalProperties": false,
+  "if": {
+    "$comment": "Only a root config has one of these. Any other file is an included one. An included config with `project` looks like the root config of a single app, and only `wtctl validate` can tell.",
+    "anyOf": [
+      { "required": ["project"] },
+      { "required": ["base_branch"] },
+      { "required": ["namespaces"] },
+      { "required": ["include"] }
+    ]
+  },
+  "then": {
+    "required": ["project"],
+    "if": { "required": ["namespaces"] },
+    "then": {
+      "properties": { "include": false, "namespace": false, "variables": false }
+    },
+    "else": {
+      "dependencies": { "variables": ["namespace"] },
+      "if": { "not": { "required": ["namespace"] } },
+      "then": {
+        "required": ["include"],
+        "properties": { "include": { "type": "array", "minItems": 1 } }
+      }
+    }
+  },
+  "else": {
+    "required": ["namespace"],
+    "properties": { "namespace": { "not": { "const": "root" } } }
+  },
+  "definitions": {
+    "namespaceName": {
+      "description": "Lower-case letters, digits and hyphens, at most 32, the first of which is a letter. `root` is only for the app whose folder is `.`, and some names are kept for references.",
+      "type": ["string", "boolean"],
+      "pattern": "^[a-z][a-z0-9-]{0,31}$",
+      "not": {
+        "enum": [
+          "environment",
+          "env",
+          "shell",
+          "project",
+          "worktree",
+          "namespace",
+          "resource",
+          "vault",
+          "secret",
+          "wtctl"
+        ]
+      }
+    },
+    "folder": {
+      "description": "A folder relative to the root of the worktree, with `/` between its parts. It cannot be absolute or hold `..`, and no two apps can have the same one.",
+      "type": ["string", "number", "boolean"],
+      "minLength": 1,
+      "not": { "type": "string", "pattern": "^/|(^|/)\\.\\.(/|$)" }
+    },
+    "namespace": {
+      "description": "One app.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "The folder of the app, relative to the root of the worktree. `.` is the root.",
+          "allOf": [{ "$ref": "#/definitions/folder" }],
+          "examples": [".", "apps/web"]
+        },
+        "variables": {
+          "description": "The environment variables of this app. No other app gets them.",
+          "allOf": [{ "$ref": "#/definitions/variables" }],
+          "examples": [{ "LOG_LEVEL": "debug", "PORT": { "generate": "port" } }]
+        }
+      },
+      "required": ["path"],
+      "additionalProperties": false
+    },
+    "variables": {
+      "description": "Environment variables by name. A name holds letters, digits and underscores, does not start with a digit, and does not start with `WTCTL_`.",
+      "type": ["object", "null"],
+      "propertyNames": {
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+        "not": { "pattern": "^WTCTL_" }
+      },
+      "additionalProperties": { "$ref": "#/definitions/value" }
+    },
+    "value": {
+      "description": "A text, number or boolean, which is taken as it is written, or a generator. `\"\"` is the empty value. A text can hold references: `${NAME}` is another variable of the same app, `${web.NAME}` one of the app `web`, `${environment.id}` the ID of the environment, which differs in each worktree, and `${shell.NAME}` a variable of the shell that wtctl is run in. For the text `${`, write `$${`.",
+      "if": { "type": "object" },
+      "then": { "$ref": "#/definitions/generator" },
+      "else": { "type": ["string", "number", "boolean"] },
+      "examples": [
+        "debug",
+        "http://localhost:${root.PORT}",
+        "shop-${environment.id}",
+        { "generate": "port", "range": "web" },
+        { "generate": "text" }
+      ]
+    },
+    "generator": {
+      "description": "Makes a value for each environment, which stays the same until `wtctl rotate` or a change to the generator replaces it.",
+      "type": "object",
+      "properties": {
+        "generate": {
+          "description": "What to make. `port` is a port number that no other environment has. `text` is a random text of lower-case letters and digits. It is stored without encryption.",
+          "enum": ["port", "text"],
+          "examples": ["port"]
+        }
+      },
+      "required": ["generate"],
+      "allOf": [
+        {
+          "if": { "properties": { "generate": { "const": "port" } } },
+          "then": { "$ref": "#/definitions/port" }
+        },
+        {
+          "if": { "properties": { "generate": { "const": "text" } } },
+          "then": { "$ref": "#/definitions/text" }
+        }
+      ]
+    },
+    "port": {
+      "description": "The options of the generator `port`.",
+      "properties": {
+        "generate": true,
+        "range": {
+          "description": "Where the number comes from: `web` for what a browser opens, `database` for a database. Leave it out for anything else.",
+          "enum": ["web", "database"],
+          "examples": ["web"]
+        }
+      },
+      "additionalProperties": false
+    },
+    "text": {
+      "description": "The options of the generator `text`.",
+      "properties": {
+        "generate": true,
+        "length": {
+          "description": "The number of characters, from 1 to 1024, in digits. Without it, there are 32.",
+          "type": ["integer", "string"],
+          "minimum": 1,
+          "maximum": 1024,
+          "pattern": "^0*([1-9][0-9]{0,2}|10[01][0-9]|102[0-4])$",
+          "examples": [64]
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

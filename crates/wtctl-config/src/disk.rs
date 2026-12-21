@@ -28,7 +28,7 @@ pub fn validate(
             project.problems.push(folder.place.problem(message));
         }
     }
-    for folder in project.include.iter().flatten() {
+    for folder in &project.include {
         // Without a config in it, the folder is a problem already.
         if find(&root.join(&folder.path)).is_some()
             && let Some(message) = wrong_folder(root, &folder.path)
@@ -37,7 +37,7 @@ pub fn validate(
             project.problems.push(folder.place.problem(message));
         }
     }
-    let folders = project.include.iter().flatten().map(|f| f.path.as_str());
+    let folders = project.include.iter().map(|f| f.path.as_str());
     // A file that takes the place of the root config is never read from there.
     for folder in folders.chain(file.is_none().then_some("")) {
         if let Some(file) = find(&root.join(folder))

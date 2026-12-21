@@ -51,46 +51,94 @@ impl Section for Included {
 #[cfg(test)]
 mod tests {
     use crate::NAME;
-    use crate::testing::assert_problem;
+    use crate::testing::Case;
+    use crate::testing::RefusedBy::{Both, OnlyUs};
 
     #[test]
     fn every_broken_rule_for_an_included_config_is_a_problem() {
         let root = "project: w8n3r6ty\ninclude: [web]\nnamespace: app\n";
         let cases = [
-            ("", None, "", "no `namespace`"),
-            ("namespace: [web]", Some(1), "namespace", "single text"),
-            ("namespace: app", Some(1), "namespace", "wtctl.yaml already"),
-            ("namespace: root", Some(1), "namespace", "folder is `.`"),
-            ("namespace: vault", Some(1), "namespace", "folder can stay"),
-            (
-                "namespace: web\nproject: w8n3r6ty",
-                Some(2),
-                "project",
-                "root",
-            ),
-            (
-                "namespace: web\nbase_branch: a",
-                Some(2),
-                "base_branch",
-                "root",
-            ),
-            ("namespace: web\ninclude: [a]", Some(2), "include", "root"),
-            (
-                "namespace: web\nnamespaces: {}",
-                Some(2),
-                "namespaces",
-                "one",
-            ),
-            ("namespace: web\npath: .", Some(2), "path", "remove"),
-            (
-                "namespace: web\nvariables: {A: }",
-                Some(2),
-                "variables.A",
-                "no value",
-            ),
+            Case {
+                text: String::new(),
+                line: None,
+                key: "",
+                words: "no `namespace`",
+                refused_by: Both,
+            },
+            Case {
+                text: "namespace: [web]".to_owned(),
+                line: Some(1),
+                key: "namespace",
+                words: "single text",
+                refused_by: Both,
+            },
+            Case {
+                text: "namespace: app".to_owned(),
+                line: Some(1),
+                key: "namespace",
+                words: "wtctl.yaml already",
+                refused_by: OnlyUs,
+            },
+            Case {
+                text: "namespace: root".to_owned(),
+                line: Some(1),
+                key: "namespace",
+                words: "folder is `.`",
+                refused_by: Both,
+            },
+            Case {
+                text: "namespace: vault".to_owned(),
+                line: Some(1),
+                key: "namespace",
+                words: "folder can stay",
+                refused_by: Both,
+            },
+            Case {
+                text: "namespace: web\nproject: w8n3r6ty".to_owned(),
+                line: Some(2),
+                key: "project",
+                words: "root",
+                // On its own, it looks like the root config of a single app.
+                refused_by: OnlyUs,
+            },
+            Case {
+                text: "namespace: web\nbase_branch: a".to_owned(),
+                line: Some(2),
+                key: "base_branch",
+                words: "root",
+                refused_by: Both,
+            },
+            Case {
+                text: "namespace: web\ninclude: [a]".to_owned(),
+                line: Some(2),
+                key: "include",
+                words: "root",
+                refused_by: Both,
+            },
+            Case {
+                text: "namespace: web\nnamespaces: {}".to_owned(),
+                line: Some(2),
+                key: "namespaces",
+                words: "one",
+                refused_by: Both,
+            },
+            Case {
+                text: "namespace: web\npath: .".to_owned(),
+                line: Some(2),
+                key: "path",
+                words: "remove",
+                refused_by: Both,
+            },
+            Case {
+                text: "namespace: web\nvariables: {A: }".to_owned(),
+                line: Some(2),
+                key: "variables.A",
+                words: "no value",
+                refused_by: Both,
+            },
         ];
-        for (text, line, key, words) in cases {
-            assert_problem(&[(NAME, root), ("web/wtctl.yaml", text)], line, key, words);
+        for case in cases {
+            case.check_in("web/wtctl.yaml", &[(NAME, root)]);
         }
     }
 }

@@ -125,6 +125,37 @@ fn a_namespace_without_variables_prints_nothing() {
 }
 
 #[test]
+fn a_project_with_one_app_can_get_a_second_one() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let one_app = "project: w8n3r6ty\nnamespace: root\nvariables: {LOG_LEVEL: debug}\n";
+    let project = sandbox.attached(one_app);
+    let root = str![[r#"
+LOG_LEVEL=debug
+
+"#]];
+    sandbox
+        .wtctl_in(&project, &["env"])
+        .code(0)
+        .stdout_eq(root.clone());
+
+    let web = project.join("apps/web");
+    fs::create_dir_all(&web).unwrap();
+    let config = "namespace: web\nvariables: {LOG_LEVEL: info}\n";
+    fs::write(web.join("wtctl.yaml"), config).unwrap();
+    let two_apps = format!("{one_app}include: [apps/web]\n");
+    fs::write(project.join("wtctl.yaml"), two_apps).unwrap();
+    sandbox.wtctl_in(&project, &["env"]).code(0).stdout_eq(root);
+    sandbox
+        .wtctl_in(&project, &["env", "--namespace", "web"])
+        .code(0)
+        .stdout_eq(str![[r#"
+LOG_LEVEL=info
+
+"#]]);
+}
+
+#[test]
 fn there_is_no_such_namespace() {
     let sandbox = Sandbox::new();
     let _server = sandbox.serve(&[]);

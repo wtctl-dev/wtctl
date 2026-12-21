@@ -39,14 +39,15 @@ project: {project}
 # The branch that new work starts from.
 base_branch: "{base_branch}"
 
-# The namespaces of this project, one for each app, with its folder and its
-# environment variables. Commands such as `wtctl env` use the one whose `path`
-# is `.`, and another one with `--namespace <name>`.
-namespaces:
-  root:
-    path: .
-    # variables:
-    #   LOG_LEVEL: debug
+# The namespace of the app at the root of the repository, which holds its
+# environment variables. Each further app has one of its own: a file
+# `wtctl.yaml` in its folder, with its own `namespace` and `variables`, and
+# the folder in `include`.
+namespace: root
+# variables:
+#   LOG_LEVEL: debug
+# include:
+#   - apps/web
 "#
     )
 }
@@ -56,6 +57,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
+    use crate::testing::is_accepted_by_schema;
     use crate::{Config, NAME, Namespace, ReadError, read, validate};
 
     #[test]
@@ -99,8 +101,10 @@ mod tests {
             base_branch: Some(r#"fix/"on" #1"#.to_owned()),
             namespaces: BTreeMap::from([("root".to_owned(), root_namespace)]),
             order: Vec::new(),
-            included: None,
+            included: Vec::new(),
         };
         assert_eq!(validate(root.path(), None, |_| false).unwrap(), expected);
+        let text = fs::read_to_string(&file).unwrap();
+        assert_eq!(is_accepted_by_schema(&text), Some(true));
     }
 }

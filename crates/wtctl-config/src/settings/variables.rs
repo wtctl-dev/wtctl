@@ -92,7 +92,8 @@ fn text<'de, A: MapAccess<'de>>(
 
 #[cfg(test)]
 mod tests {
-    use crate::testing::{assert_problems, config, read_text};
+    use crate::testing::RefusedBy::{Both, OnlyUs};
+    use crate::testing::{Case, config, read_text};
     use crate::{Template, Value};
 
     #[test]
@@ -103,62 +104,73 @@ mod tests {
             ))
         };
 
-        assert_problems(&[
-            (
-                variable("1ST: a"),
-                Some(7),
-                "namespaces.app.variables.1ST",
-                "a digit",
-            ),
-            (
-                variable("A-B: a"),
-                Some(7),
-                "namespaces.app.variables.A-B",
-                "underscores",
-            ),
-            (
-                variable("WTCTL_A: a"),
-                Some(7),
-                "namespaces.app.variables.WTCTL_A",
-                "kept",
-            ),
-            (
-                variable("A:"),
-                Some(7),
-                "namespaces.app.variables.A",
-                "no value",
-            ),
-            (
-                variable("A: \"a\\0b\""),
-                Some(7),
-                "namespaces.app.variables.A",
-                "NUL",
-            ),
-            (
-                variable("A: [a]"),
-                Some(7),
-                "namespaces.app.variables.A",
-                "single text",
-            ),
-            (
-                variable("A: a\n      A: b"),
-                Some(8),
-                "namespaces.app.variables.A",
-                "first on line 7",
-            ),
-            (
-                variable("A: ${PORT:-3000}"),
-                Some(7),
-                "namespaces.app.variables.A",
-                "`${PORT:-3000}`, but a reference is",
-            ),
-            (
-                variable("A: http://${HOST"),
-                Some(7),
-                "namespaces.app.variables.A",
-                "write `$${`",
-            ),
-        ]);
+        for case in [
+            Case {
+                text: variable("1ST: a"),
+                line: Some(7),
+                key: "namespaces.app.variables.1ST",
+                words: "a digit",
+                refused_by: Both,
+            },
+            Case {
+                text: variable("A-B: a"),
+                line: Some(7),
+                key: "namespaces.app.variables.A-B",
+                words: "underscores",
+                refused_by: Both,
+            },
+            Case {
+                text: variable("WTCTL_A: a"),
+                line: Some(7),
+                key: "namespaces.app.variables.WTCTL_A",
+                words: "kept",
+                refused_by: Both,
+            },
+            Case {
+                text: variable("A:"),
+                line: Some(7),
+                key: "namespaces.app.variables.A",
+                words: "no value",
+                refused_by: Both,
+            },
+            Case {
+                text: variable("A: \"a\\0b\""),
+                line: Some(7),
+                key: "namespaces.app.variables.A",
+                words: "NUL",
+                refused_by: OnlyUs,
+            },
+            Case {
+                text: variable("A: [a]"),
+                line: Some(7),
+                key: "namespaces.app.variables.A",
+                words: "single text",
+                refused_by: Both,
+            },
+            Case {
+                text: variable("A: a\n      A: b"),
+                line: Some(8),
+                key: "namespaces.app.variables.A",
+                words: "first on line 7",
+                refused_by: OnlyUs,
+            },
+            Case {
+                text: variable("A: ${PORT:-3000}"),
+                line: Some(7),
+                key: "namespaces.app.variables.A",
+                words: "`${PORT:-3000}`, but a reference is",
+                refused_by: OnlyUs,
+            },
+            Case {
+                text: variable("A: http://${HOST"),
+                line: Some(7),
+                key: "namespaces.app.variables.A",
+                words: "write `$${`",
+                refused_by: OnlyUs,
+            },
+        ] {
+            case.check();
+        }
     }
 
     #[test]

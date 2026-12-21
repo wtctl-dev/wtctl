@@ -55,6 +55,8 @@ repository = "https://github.com/wtctl-dev/wtctl"
 clap = { version = "4.6", default-features = false, features = ["derive", "error-context", "help", "std", "suggestions", "usage"] }
 close_fds = "0.3"
 getrandom = { version = "0.4", features = ["std"] }
+# For tests. Without its default features, it cannot fetch schemas over the network.
+jsonschema = { version = "0.67", default-features = false }
 # `bundled` compiles SQLite into the binary, which takes a C compiler.
 # Its version is the one that `rusqlite_migration` needs: there can be only one.
 rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }

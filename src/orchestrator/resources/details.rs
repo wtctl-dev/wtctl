@@ -1,0 +1,91 @@
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use wtctl_adapters::{Failure, Values};
+use wtctl_model::{ResourceRecord, ResourceSecret, SettingPath, StoredResource};
+
+use super::Declared;
+
+/// What the server keeps of a resource without understanding it.
+#[derive(Serialize, Deserialize)]
+pub(super) struct Details {
+    /// That of the adapter.
+    pub(super) record: Value,
+    /// Where the value of each setting comes from that the record only names.
+    stands_for: BTreeMap<SettingPath, Source>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Source {
+    /// The secret of the resource with this name.
+    Secret(String),
+}
+
+impl Details {
+    pub(super) fn new(record: Value, declared: &Declared) -> Self {
+        let paths = declared.named.keys();
+        Self {
+            record,
+            stands_for: paths
+                .map(|path| (path.clone(), Source::Secret(secret_name(path))))
+                .collect(),
+        }
+    }
+
+    pub(super) fn read(record: &ResourceRecord) -> Result<Self, Failure> {
+        Self::deserialize(&record.details)
+            .map_err(|e| Failure::new(format!("its record cannot be read: {e}")))
+    }
+
+    pub(super) fn to_json(&self) -> Result<Value, Failure> {
+        serde_json::to_value(self)
+            .map_err(|e| Failure::new(format!("its record cannot be written: {e}")))
+    }
+
+    /// The values that the record names.
+    pub(super) fn values(&self, stored: &StoredResource) -> Values {
+        let mut values = Values::default();
+        for (path, source) in &self.stands_for {
+            let found = match source {
+                Source::Secret(name) => stored.secrets.iter().find(|secret| secret.name == *name),
+            };
+            if let Some(found) = found {
+                values.settings.insert(path.clone(), found.text.clone());
+            }
+        }
+        let made = stored.values.iter();
+        values.made = made.map(|v| (v.name.clone(), v.text.clone())).collect();
+        values
+    }
+}
+
+/// How the server is to call the secret that a setting stands for.
+fn secret_name(path: &SettingPath) -> String {
+    path.to_string()
+}
+
+impl Declared {
+    /// What an adapter can use before there is a record.
+    pub(super) fn values(&self) -> Values {
+        let named = self.named.iter();
+        Values {
+            settings: named
+                .map(|(path, named)| (path.clone(), Some(named.secret.clone())))
+                .collect(),
+            made: BTreeMap::new(),
+        }
+    }
+
+    /// What the server has to keep for `Details::values`.
+    pub(super) fn secrets(&self) -> Vec<ResourceSecret> {
+        let named = self.named.iter();
+        named
+            .map(|(path, named)| ResourceSecret {
+                name: secret_name(path),
+                text: named.secret.clone(),
+            })
+            .collect()
+    }
+}

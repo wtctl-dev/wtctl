@@ -1,0 +1,95 @@
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use wtctl_model::{OutputName, Outputs, Setting, SettingPath, SettingProblem, WantedResourceValue};
+
+use crate::Values;
+
+/// Looks after the resources of one kind.
+///
+/// Each operation can be repeated, from any point at which it was cut short, and touches
+/// nothing that wtctl did not create.
+pub trait Adapter: Send + Sync + 'static {
+    /// How the config names the kind.
+    const KIND: &'static str;
+    /// What the config says of a resource, once it is understood.
+    type Settings: Send + Sync;
+    /// Enough to create the resource, and to find and remove it without the config. It
+    /// names a secret by the path of its setting or by the name that `plan` gave it, and
+    /// never holds one.
+    type Record: Serialize + DeserializeOwned + Send + Sync;
+
+    /// Whether the setting always holds a secret, however it is written.
+    fn is_secret(&self, setting: &SettingPath) -> bool;
+
+    /// Contacts nothing, and accepts a text that is not filled in.
+    fn parse(&self, written: &Setting) -> Result<Self::Settings, Vec<SettingProblem>>;
+
+    /// Contacts nothing.
+    fn output_names(&self, settings: &Self::Settings) -> Vec<OutputName>;
+
+    /// Contacts nothing. It fails when a value that an output needs is not there.
+    fn outputs(&self, record: &Self::Record, values: &Values) -> Result<Outputs, Failure>;
+
+    /// What the resource is and where, for a person who has to remove it by hand. It
+    /// contacts nothing.
+    fn describe(&self, record: &Self::Record) -> String;
+
+    /// Whether the resource can be created, as far as that shows without changing
+    /// anything. The program that it needs has to be there.
+    fn check(
+        &self,
+        settings: &Self::Settings,
+        values: &Values,
+    ) -> impl Future<Output = Result<(), Failure>> + Send;
+
+    /// Decides what is created and where, and changes nothing. `name` differs from that
+    /// of any other resource.
+    fn plan(
+        &self,
+        settings: &Self::Settings,
+        values: &Values,
+        name: &str,
+    ) -> impl Future<Output = Result<Plan<Self::Record>, Failure>> + Send;
+
+    /// Creates what is missing of the resource.
+    fn create(
+        &self,
+        record: &Self::Record,
+        values: &Values,
+    ) -> impl Future<Output = Result<(), Failure>> + Send;
+
+    /// Removes what is there of the resource, and succeeds when that is nothing. It
+    /// returns the parts that have to stay.
+    fn remove(
+        &self,
+        record: &Self::Record,
+        values: &Values,
+    ) -> impl Future<Output = Result<Vec<LeftBehind>, Failure>> + Send;
+}
+
+/// What is to be created.
+#[derive(Debug)]
+pub struct Plan<R> {
+    pub record: R,
+    /// The values that have to be made for it, such as a password.
+    pub wanted: Vec<WantedResourceValue>,
+}
+
+/// Why an adapter could not do something, in words for a person. It holds no secret.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct Failure(String);
+
+impl Failure {
+    pub fn new(reason: impl Into<String>) -> Self {
+        Self(reason.into())
+    }
+}
+
+/// A part of a resource that has to stay, because of something that the application
+/// created. Both are named so that a person can find them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftBehind {
+    pub part: String,
+    pub because_of: String,
+}

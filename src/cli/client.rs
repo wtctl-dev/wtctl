@@ -5,12 +5,14 @@ use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::time::{sleep, timeout};
 use wtctl_model::{
-    EnvironmentRecord, GeneratedValue, ListedValue, ListedVaultValue, Rotation, Scope,
-    StoredVaultValue, VaultName, VaultScope, VaultValue, WantedValue,
+    EnvironmentRecord, GeneratedValue, ListedValue, ListedVaultValue, ResourceName, ResourceRecord,
+    ResourceSecret, Rotation, Scope, SettingsHash, StoredResource, StoredVaultValue, VaultName,
+    VaultScope, VaultValue, WantedResourceValue, WantedValue,
 };
 use wtctl_platform::{ConnectError, Directories, Stream};
 
 use super::error::Error;
+use crate::orchestrator::Records;
 use crate::protocol::{self, Answer, Asker, Database, ErrorKind, Found, Reply, Request};
 
 /// How often a request is sent when the connection is reset.
@@ -48,6 +50,18 @@ pub(super) enum Removal {
 /// Sends one request to the server that listens on `socket`, and reads its
 /// reply.
 pub(super) async fn send(socket: &Path, request: Request) -> Result<Answered, Error> {
+    let answered = ask(socket, request).await?;
+    answered.ok_or_else(|| {
+        unreachable(
+            socket,
+            "it says that an environment has resources, and was not asked to remove one",
+        )
+    })
+}
+
+/// The same as `send`. There is nothing when the environment that was to be removed has a
+/// resource that is not in the request.
+async fn ask(socket: &Path, request: Request) -> Result<Option<Answered>, Error> {
     let mut attempts = 1;
     let mut is_repeat = false;
     let (reply, stream) = loop {
@@ -75,14 +89,14 @@ pub(super) async fn send(socket: &Path, request: Request) -> Result<Answered, Er
             stopping,
             database,
             found,
-        } => Ok(Answered {
+        } => Ok(Some(Answered {
             version: reply.version,
             stopping,
             database,
             found: *found,
             is_repeat,
             stream,
-        }),
+        })),
         Answer::Error {
             kind: ErrorKind::VersionMismatch,
         } => Err(Error::VersionMismatch {
@@ -99,13 +113,9 @@ pub(super) async fn send(socket: &Path, request: Request) -> Result<Answered, Er
         Answer::Error {
             kind: ErrorKind::NoEnvironment,
         } => Err(Error::EnvironmentGone),
-        // No command creates a resource.
         Answer::Error {
             kind: ErrorKind::HasResources,
-        } => Err(unreachable(
-            socket,
-            "it says that the environment has resources",
-        )),
+        } => Ok(None),
     }
 }
 
@@ -126,20 +136,100 @@ pub(super) async fn list_environments(
     Ok(send(&socket, request).await?.found.records)
 }
 
-/// Asks to remove the environment. When it was there, the answer holds what the
-/// server kept of it.
-pub(super) async fn remove_environment(environment: String) -> Result<Removal, Error> {
+/// Asks to remove the environment with the records of these resources. When it was
+/// there, the answer holds what the server kept of it. There is nothing when it has
+/// another resource.
+pub(super) async fn remove_environment(
+    environment: String,
+    resources: Vec<ResourceRecord>,
+) -> Result<Option<Removal>, Error> {
     let socket = Directories::from_env()?.socket();
     let request = Request::RemoveEnvironment {
         environment,
-        resources: Vec::new(),
+        resources,
     };
-    let mut answered = send(&socket, request).await?;
-    Ok(match answered.found.records.pop() {
+    let Some(mut answered) = ask(&socket, request).await? else {
+        return Ok(None);
+    };
+    Ok(Some(match answered.found.records.pop() {
         Some(record) => Removal::Removed(record),
         None if answered.is_repeat => Removal::NotFoundOnRepeat,
         None => Removal::NotFound,
-    })
+    }))
+}
+
+/// The records of the resources of an environment, which the server keeps.
+pub(super) struct EnvironmentRecords {
+    /// The ID of the environment.
+    pub(super) environment: String,
+}
+
+impl Records for EnvironmentRecords {
+    type Error = Error;
+    type Dropped = Removal;
+
+    async fn read(&self) -> Result<Vec<StoredResource>, Error> {
+        let socket = Directories::from_env()?.socket();
+        let environment = self.environment.clone();
+        let request = Request::ReadResources { environment };
+        Ok(send(&socket, request).await?.found.resources)
+    }
+
+    async fn record(
+        &self,
+        record: ResourceRecord,
+        wanted: Vec<WantedResourceValue>,
+        secrets: Vec<ResourceSecret>,
+    ) -> Result<StoredResource, Error> {
+        let socket = Directories::from_env()?.socket();
+        let request = Request::RecordResource {
+            environment: self.environment.clone(),
+            record,
+            wanted,
+            secrets,
+        };
+        let recorded = send(&socket, request).await?.found.resources.pop();
+        recorded.ok_or_else(|| unreachable(&socket, "its answer holds no resource"))
+    }
+
+    async fn update(
+        &self,
+        resource: &ResourceName,
+        settings: SettingsHash,
+        secrets: Vec<ResourceSecret>,
+    ) -> Result<bool, Error> {
+        let socket = Directories::from_env()?.socket();
+        let request = Request::UpdateResource {
+            environment: self.environment.clone(),
+            resource: resource.clone(),
+            settings,
+            secrets,
+        };
+        Ok(send(&socket, request).await?.found.resource_recorded)
+    }
+
+    async fn finish(&self, resource: &ResourceName) -> Result<bool, Error> {
+        let socket = Directories::from_env()?.socket();
+        let request = Request::FinishResource {
+            environment: self.environment.clone(),
+            resource: resource.clone(),
+        };
+        Ok(send(&socket, request).await?.found.resource_recorded)
+    }
+
+    async fn forget(&self, resource: &ResourceName) -> Result<(), Error> {
+        let socket = Directories::from_env()?.socket();
+        let request = Request::ForgetResource {
+            environment: self.environment.clone(),
+            resource: resource.clone(),
+        };
+        send(&socket, request).await?;
+        Ok(())
+    }
+
+    async fn drop_environment(&self, left: &[ResourceRecord]) -> Result<Option<Removal>, Error> {
+        remove_environment(self.environment.clone(), left.to_vec()).await
+    }
 }
 
 /// Asks for a new environment of `project`, and returns its ID. `path` is the

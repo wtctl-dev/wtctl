@@ -1,0 +1,219 @@
+use std::collections::BTreeMap;
+use std::pin::Pin;
+
+use serde_json::Value;
+use wtctl_model::Setting;
+
+use crate::{Adapter, Failure, LeftBehind, Plan, Values};
+
+/// The adapters that there are, by their kind.
+///
+/// Records go in and out as JSON, so that nobody else has to know their types. Each
+/// operation fails for a kind that is not there, and for a record or settings that the
+/// adapter does not understand.
+#[derive(Default)]
+pub struct Adapters(BTreeMap<&'static str, Box<dyn AnyAdapter>>);
+
+impl Adapters {
+    /// All that wtctl has. A new one is added here, and nowhere else.
+    #[must_use]
+    pub fn built_in() -> Self {
+        Self::default()
+    }
+
+    #[must_use]
+    pub fn with<A: Adapter>(mut self, adapter: A) -> Self {
+        self.0.insert(A::KIND, Box::new(adapter));
+        self
+    }
+
+    /// What the resource is and where. For a record that nobody understands, that is the
+    /// record itself, which holds no secret.
+    #[must_use]
+    pub fn describe(&self, kind: &str, record: &Value) -> String {
+        self.of(kind)
+            .and_then(|adapter| adapter.describe(record))
+            .unwrap_or_else(|_| format!("a resource of the kind `{kind}` with the record {record}"))
+    }
+
+    pub async fn check(
+        &self,
+        kind: &str,
+        settings: &Setting,
+        values: &Values,
+    ) -> Result<(), Failure> {
+        self.of(kind)?.check(settings, values).await
+    }
+
+    pub async fn plan(
+        &self,
+        kind: &str,
+        settings: &Setting,
+        values: &Values,
+        name: &str,
+    ) -> Result<Plan<Value>, Failure> {
+        self.of(kind)?.plan(settings, values, name).await
+    }
+
+    pub async fn create(&self, kind: &str, record: &Value, values: &Values) -> Result<(), Failure> {
+        self.of(kind)?.create(record, values).await
+    }
+
+    pub async fn remove(
+        &self,
+        kind: &str,
+        record: &Value,
+        values: &Values,
+    ) -> Result<Vec<LeftBehind>, Failure> {
+        self.of(kind)?.remove(record, values).await
+    }
+
+    fn of(&self, kind: &str) -> Result<&dyn AnyAdapter, Failure> {
+        let adapter = self.0.get(kind).map(AsRef::as_ref);
+        adapter.ok_or_else(|| Failure::new(format!("this wtctl knows no kind `{kind}`")))
+    }
+}
+
+type Answer<'a, T> = Pin<Box<dyn Future<Output = Result<T, Failure>> + Send + 'a>>;
+
+/// An adapter whose own types are hidden.
+trait AnyAdapter: Send + Sync {
+    fn describe(&self, record: &Value) -> Result<String, Failure>;
+    fn check<'a>(&'a self, settings: &'a Setting, values: &'a Values) -> Answer<'a, ()>;
+    fn plan<'a>(
+        &'a self,
+        settings: &'a Setting,
+        values: &'a Values,
+        name: &'a str,
+    ) -> Answer<'a, Plan<Value>>;
+    fn create<'a>(&'a self, record: &'a Value, values: &'a Values) -> Answer<'a, ()>;
+    fn remove<'a>(&'a self, record: &'a Value, values: &'a Values) -> Answer<'a, Vec<LeftBehind>>;
+}
+
+impl<A: Adapter> AnyAdapter for A {
+    fn describe(&self, record: &Value) -> Result<String, Failure> {
+        Ok(Adapter::describe(self, &read::<A>(record)?))
+    }
+
+    fn check<'a>(&'a self, settings: &'a Setting, values: &'a Values) -> Answer<'a, ()> {
+        Box::pin(async move {
+            let settings = understand(self, settings)?;
+            Adapter::check(self, &settings, values).await
+        })
+    }
+
+    fn plan<'a>(
+        &'a self,
+        settings: &'a Setting,
+        values: &'a Values,
+        name: &'a str,
+    ) -> Answer<'a, Plan<Value>> {
+        Box::pin(async move {
+            let settings = understand(self, settings)?;
+            let Plan { record, wanted } = Adapter::plan(self, &settings, values, name).await?;
+            let record = serde_json::to_value(record)
+                .map_err(|e| Failure::new(format!("its record cannot be written: {e}")))?;
+            Ok(Plan { record, wanted })
+        })
+    }
+
+    fn create<'a>(&'a self, record: &'a Value, values: &'a Values) -> Answer<'a, ()> {
+        Box::pin(async move { Adapter::create(self, &read::<A>(record)?, values).await })
+    }
+
+    fn remove<'a>(&'a self, record: &'a Value, values: &'a Values) -> Answer<'a, Vec<LeftBehind>> {
+        Box::pin(async move { Adapter::remove(self, &read::<A>(record)?, values).await })
+    }
+}
+
+fn read<A: Adapter>(record: &Value) -> Result<A::Record, Failure> {
+    serde::Deserialize::deserialize(record)
+        .map_err(|e| Failure::new(format!("its record cannot be read: {e}")))
+}
+
+fn understand<A: Adapter>(adapter: &A, settings: &Setting) -> Result<A::Settings, Failure> {
+    adapter.parse(settings).map_err(|problems| {
+        let problems: Vec<_> = problems.iter().map(ToString::to_string).collect();
+        Failure::new(problems.join("; "))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use wtctl_model::{OutputName, Outputs, SettingPath, SettingProblem};
+
+    use super::*;
+
+    /// Its record is the size of the resource.
+    struct Fake;
+
+    #[expect(clippy::unused_async_trait_impl, reason = "a fake waits for nothing")]
+    impl Adapter for Fake {
+        const KIND: &'static str = "fake";
+        type Settings = ();
+        type Record = u32;
+
+        fn is_secret(&self, _: &SettingPath) -> bool {
+            false
+        }
+
+        fn parse(&self, _: &Setting) -> Result<(), Vec<SettingProblem>> {
+            Ok(())
+        }
+
+        fn output_names(&self, (): &()) -> Vec<OutputName> {
+            Vec::new()
+        }
+
+        fn outputs(&self, _: &u32, _: &Values) -> Result<Outputs, Failure> {
+            Ok(Outputs::new())
+        }
+
+        fn describe(&self, record: &u32) -> String {
+            format!("a fake of size {record}")
+        }
+
+        async fn check(&self, (): &(), _: &Values) -> Result<(), Failure> {
+            Ok(())
+        }
+
+        async fn plan(&self, (): &(), _: &Values, _: &str) -> Result<Plan<u32>, Failure> {
+            let wanted = Vec::new();
+            Ok(Plan { record: 3, wanted })
+        }
+
+        async fn create(&self, _: &u32, _: &Values) -> Result<(), Failure> {
+            Ok(())
+        }
+
+        async fn remove(&self, _: &u32, _: &Values) -> Result<Vec<LeftBehind>, Failure> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[tokio::test]
+    async fn an_adapter_is_found_by_its_kind_and_reads_only_its_own_records() {
+        let adapters = Adapters::default().with(Fake);
+        let values = Values::default();
+        for (kind, record, removed, described) in [
+            ("fake", json!(3), Ok(Vec::new()), "a fake of size 3"),
+            (
+                "fake",
+                json!("three"),
+                Err("its record cannot be read: invalid type: string \"three\", expected u32"),
+                "a resource of the kind `fake` with the record \"three\"",
+            ),
+            (
+                "other",
+                json!(3),
+                Err("this wtctl knows no kind `other`"),
+                "a resource of the kind `other` with the record 3",
+            ),
+        ] {
+            let removed = removed.map_err(Failure::new);
+            assert_eq!(adapters.remove(kind, &record, &values).await, removed);
+            assert_eq!(adapters.describe(kind, &record), described);
+        }
+    }
+}

@@ -128,7 +128,7 @@ running in the main checkout.
 
 From phase 4, a developer or an agent can put worktrees in a pool. New work
 leases a free pooled worktree, which keeps its installed dependencies and
-build caches, and returns it afterwards. wtctl resets its resources between
+build caches, and returns it afterwards. Its resources start afresh between
 sessions.
 
 ## 5. Concepts
@@ -139,7 +139,7 @@ sessions.
 | Base branch | The branch that new work starts from, named in the project config. |
 | Environment | Everything wtctl sets up for one worktree: its resources, ports and variables. A worktree has at most one. |
 | Resource | Anything in an environment that must differ between worktrees: a database, a port, a container, a cache directory. |
-| Adapter | A built-in module that creates, clones, resets and removes one kind of resource. |
+| Adapter | A built-in module that creates, clones and removes one kind of resource. |
 | Namespace | A named group of resources and variables inside an environment, usually one per app in the repository. |
 | Generator | What makes up the value of a variable for an environment, such as a port. The server keeps the value. |
 | Start state | How a resource begins in a new environment: empty, or cloned from a golden copy. |
@@ -170,11 +170,13 @@ followed by destroy.
 
 | State | Meaning |
 | --- | --- |
-| Provisioning | A command is setting the environment up. |
 | Ready | The environment can be used. |
-| Failed | A command stopped part-way. Running it again resumes the work. |
 | Suspended | Containers are stopped. Data and port numbers are kept. |
 | Released | Resources have been removed after a long idle period. The record is kept, and `attach` sets the environment up again. |
+
+A command that is setting an environment up, or that stopped part-way, is no
+state of the environment. Each resource is either ready or unfinished, and
+the next `wtctl attach` finishes those that are not ready.
 
 "Release" has only this meaning in wtctl. Giving an environment back is
 `detach`, or `return` for a pooled worktree.
@@ -261,8 +263,8 @@ and may change until 1.0.
   environment that the CLI recorded when the environment was last attached,
   so the same tools are found.
 - **SRV-13** (phase 4). Unattended removal runs the project's destroy hooks.
-  If the removal fails, `wtctl status` shows it and `wtctl cleanup` retries
-  it.
+  A removal that fails is not tried again. How a person learns what was left
+  behind is settled in phase 4.
 - **SRV-14** (phase 1). `wtctl server auto-start on` registers the server to
   start at login, as a launchd agent on macOS or a systemd user service on
   Linux, and `wtctl server auto-start off` removes the registration. Without
@@ -287,7 +289,7 @@ and may change until 1.0.
 - **ENV-7** (phase 1). The main checkout's environment gets new resources.
   wtctl never adopts or changes what the developer had before.
 - **ENV-8** (phase 1). The main checkout's environment is never released or
-  removed automatically. Resetting or removing it needs an explicit flag.
+  removed automatically. Removing it needs an explicit flag.
 - **ENV-9** (phase 1). Each environment has a stable ID that the server
   issues. The CLI keeps the ID in the worktree and sends it with every later
   request. Resource names are built from the project and that ID, not from
@@ -295,12 +297,13 @@ and may change until 1.0.
 - **ENV-10** (phase 1). Running `wtctl attach` again brings an environment in
   line with its config: it adds what is new and updates the variables.
   Removing a resource the config no longer lists needs an explicit flag.
-- **ENV-11** (phase 1). The data in an environment is disposable. `reset` and
-  `detach` run without asking. The exceptions are ENV-5 and ENV-8.
+- **ENV-11** (phase 1). The data in an environment is disposable. `detach`
+  runs without asking. The exceptions are ENV-5 and ENV-8.
 - **ENV-12** (phase 1). wtctl never prompts when no terminal is attached. A
   command that needs confirmation fails and names the flag to pass.
-- **ENV-13** (phase 1). `wtctl reset` puts an environment's resources back to
-  their start state.
+- **ENV-13** (phase 1). To start afresh, a developer runs `wtctl detach` and
+  then `wtctl attach`. The worktree gets a new environment, with new
+  resources.
 - **ENV-14** (phase 1). The project config can set where wtctl creates
   worktrees.
 
@@ -430,11 +433,14 @@ and may change until 1.0.
 - **RES-1** (phase 1). Adapters are built in and live in wtctl's repository.
   Supporting a new kind of resource means adding an adapter, not changing the
   core.
-- **RES-2** (phase 1). Every adapter offers the same operations: create,
-  clone from a golden copy, reset, remove, and list what it owns.
-- **RES-3** (phase 1). An adapter declares which operations it supports. When
-  one is missing, wtctl falls back: no clone means create, and no reset means
-  remove and create.
+- **RES-2** (phase 1). Every adapter offers the same operations: check whether
+  a resource can be created, create it, and remove it. Creating and removing
+  can be repeated, and finish what was cut short. From phase 2, an adapter can
+  also clone a resource from a golden copy.
+- **RES-3** (phase 1). wtctl, and not the adapter, records what an environment
+  owns and decides what happens to it. When the settings of a resource change,
+  it is removed and created. From phase 2, a resource whose adapter cannot
+  clone is created instead.
 - **RES-4** (phase 1). An adapter calls the tool's own command-line program,
   such as `psql` or `docker`. A client library is linked only where the
   command-line program cannot do the job.
@@ -445,7 +451,7 @@ and may change until 1.0.
 - **RES-7** (phase 1). The developer declares in the config where a service
   runs and how environments are isolated on it. The adapter knows how to
   carry each choice out.
-- **RES-8** (phase 1). Each resource declares its start state. The default is
+- **RES-8** (phase 2). Each resource declares its start state. The default is
   empty, and the project's hooks fill it.
 - **RES-9** (phase 2). A resource can start as a clone of a golden copy,
   where its adapter supports cloning. Where it does not, the resource starts
@@ -453,8 +459,7 @@ and may change until 1.0.
 
 ### Postgres
 
-Postgres is the first adapter, because it exercises create, clone, reset and
-remove.
+Postgres is the first adapter, because it exercises create, clone and remove.
 
 - **PG-1** (phase 1). The adapter works against a Postgres server at an
   address the developer configures. The server can run natively or in a
@@ -489,8 +494,6 @@ it must achieve.
 - **DKR-2** (phase 3). wtctl does this without editing the developer's
   Compose file.
 - **DKR-3** (phase 3). The same holds for a single container outside Compose.
-- **DKR-4** (phase 3). A service can be marked as shared, so it runs once and
-  every environment uses it.
 - **DKR-5** (phase 3). Containers are started by the CLI. The server may stop
   them when it suspends an environment, and never starts them.
 
@@ -536,9 +539,9 @@ it must achieve.
 - **POOL-3** (phase 4). If no pooled worktree is free, `lease` creates a new
   one and adds it to the pool, up to the maximum in the user's settings. At
   the maximum it fails and says so.
-- **POOL-4** (phase 4). `wtctl return` gives a worktree back. wtctl resets
-  each of its resources to the start state, and the lease and return hooks do
-  the rest.
+- **POOL-4** (phase 4). `wtctl return` gives a worktree back. Its resources
+  start afresh, and the lease and return hooks do the rest. How they do so is
+  settled in phase 4.
 - **POOL-5** (phase 4). The config can mark a resource as kept, so it is not
   reset between sessions.
 - **POOL-6** (phase 4). If a session ends without returning its worktree, the
@@ -587,13 +590,13 @@ it must achieve.
   environment, state and ports. `wtctl status --all` shows every worktree of
   the project, and anything waiting for a person. Apart from `wtctl server`,
   no command shows anything of another project.
-- **CLI-4** (phase 1). `wtctl cleanup` removes what deleted worktrees, crashed
-  sessions and failed removals left behind. It removes only what a person
-  names, by ID, and works in any folder, also outside a repository. It runs
-  no hooks, because the worktree a hook would run in is gone.
+- **CLI-4** (phase 1). `wtctl cleanup` removes what deleted worktrees and
+  crashed sessions left behind. It removes only what a person names, by ID,
+  and works in any folder, also outside a repository. It runs no hooks, because
+  the worktree a hook would run in is gone. A resource that `cleanup` or
+  `detach` cannot remove is named in a warning, and is not tried again.
 - **CLI-5** (phase 1). Agents use a small set of commands: `status`,
-  `attach`, `detach`, `env`, `exec`, `reset`, `rotate`, `schema` and
-  `validate`.
+  `attach`, `detach`, `env`, `exec`, `rotate`, `schema` and `validate`.
 - **CLI-6** (phase 4). `lease` and `return` join the agent commands.
 
 ### Agents
@@ -691,7 +694,7 @@ The order is planned and may change.
 | --- | --- |
 | 1. Core | The server with its registry and encrypted vault, starting the server at login, attaching environments to worktrees, the main checkout's environment, the project config with namespaces, variables and their delivery, ports and names, cache and file copying, hooks, the CLI, the agent skill, sandbox settings for Claude Code and Codex, and the Postgres adapter on an existing server. |
 | 2. Golden copies and namespace subsets | Saving a golden copy and cloning from it, for Postgres. Attaching only some namespaces. `wtctl check`. |
-| 3. Docker and Compose | Containers and Compose projects per environment, shared services, and a Postgres server per environment. |
+| 3. Docker and Compose | Containers and Compose projects per environment, and a Postgres server per environment. |
 | 4. Pool and idle environments | Pooled worktrees with lease and return, reclaiming leases, suspending and releasing idle environments, and harness worktree hooks. |
 
 More adapters are added after phase 1 as demand shows, not as a phase of
@@ -719,6 +722,7 @@ turn comes.
 - Values read from external secret managers.
 - Resources that cannot be isolated, such as a third-party sandbox account,
   handed out to one environment at a time.
+- Containers that run once and are shared by every environment.
 - Native Windows.
 - A setup command that inspects the repository and proposes a config.
 - More ways to install, such as Homebrew.
@@ -758,8 +762,6 @@ Each is settled in the OpenSpec change named, not before.
 | Question | Settled in |
 | --- | --- |
 | Where does wtctl create worktrees when the project config does not say? | Phase 1 |
-| Must two commands in the same worktree be kept from changing its environment at the same time? | Phase 1 |
-| What moves an environment out of "Provisioning" when the command that was setting it up was killed? | Phase 1 |
 | Which sandbox settings do Claude Code and Codex need? | Phase 1 |
 | How are release binaries built and published? | Phase 1 |
 | How does a namespace isolate a service that cannot be cloned, such as a cache or a broker: its own instance, or a name prefix on a shared one? | The adapter's own change |

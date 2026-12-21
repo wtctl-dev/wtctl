@@ -15,10 +15,12 @@ clap.workspace = true
 getrandom.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "time"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
+wtctl-adapters.workspace = true
 wtctl-config.workspace = true
 wtctl-exec.workspace = true
 wtctl-model.workspace = true
@@ -68,6 +70,8 @@ serde = { version = "1.0", features = ["derive"] }
 # Reading only.
 serde-saphyr = { version = "3.1", default-features = false, features = ["deserialize"] }
 serde_json = "1.0"
+# Rust's own hash can differ between versions, and what is hashed here is stored.
+sha2 = { version = "0.11", default-features = false }
 # It can end a program with the signal that it has caught, which takes `unsafe`.
 signal-hook = { version = "0.4", default-features = false }
 snapbox = { version = "1.2", default-features = false, features = ["cmd", "diff"] }
@@ -78,6 +82,7 @@ thiserror = "2.0"
 tokio = { version = "1.54", default-features = false, features = ["macros", "rt-multi-thread"] }
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
+wtctl-adapters = { path = "crates/wtctl-adapters" }
 wtctl-config = { path = "crates/wtctl-config" }
 wtctl-exec = { path = "crates/wtctl-exec" }
 wtctl-model = { path = "crates/wtctl-model" }

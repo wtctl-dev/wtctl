@@ -5,14 +5,23 @@ use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 use wtctl_model::EnvironmentRecord;
 
-use super::client::{self, Removal};
+use super::client::Removal;
 use super::error::Error;
 use super::folder::{self, Claim};
-use super::git;
+use super::output::Warning;
+use super::{git, resources};
 
 pub(super) struct Cleanup {
     /// In the order they were given.
     removed: Vec<Removed>,
+    /// One for each thing that was left behind.
+    warnings: Vec<Warning>,
+}
+
+impl Cleanup {
+    pub(super) fn warnings(&self) -> &[Warning] {
+        &self.warnings
+    }
 }
 
 struct Removed {
@@ -39,16 +48,18 @@ pub(super) async fn cleanup(mut environments: Vec<String>) -> Result<Cleanup, Er
 
     let mut removed = Vec::new();
     let mut not_found = Vec::new();
+    let mut warnings = Vec::new();
     for environment in environments {
-        let removal = match client::remove_environment(environment.clone()).await {
+        let removal = match resources::take_down(&environment, &mut warnings).await {
             Ok(removal) => removal,
-            Err(error) if removed.is_empty() => return Err(error),
+            Err(error) if removed.is_empty() => return Err(error.after(warnings)),
             // Run again, the command would not find these.
             Err(error) => {
-                return Err(Error::CutShort {
+                let error = Error::CutShort {
                     removed: ids(removed),
                     source: Box::new(error),
-                });
+                };
+                return Err(error.after(warnings));
             }
         };
         match removal {
@@ -62,12 +73,13 @@ pub(super) async fn cleanup(mut environments: Vec<String>) -> Result<Cleanup, Er
         }
     }
     if not_found.is_empty() {
-        Ok(Cleanup { removed })
+        Ok(Cleanup { removed, warnings })
     } else {
-        Err(Error::EnvironmentNotFound {
+        let error = Error::EnvironmentNotFound {
             not_found,
             removed: ids(removed),
-        })
+        };
+        Err(error.after(warnings))
     }
 }
 
@@ -102,8 +114,9 @@ async fn refuse_attached(environments: &[String]) -> Result<(), Error> {
 impl Serialize for Cleanup {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let ids: Vec<_> = self.removed.iter().map(|record| &record.id).collect();
-        let mut fields = serializer.serialize_struct("Cleanup", 1)?;
+        let mut fields = serializer.serialize_struct("Cleanup", 2)?;
         fields.serialize_field("removed", &ids)?;
+        fields.serialize_field("warnings", &self.warnings)?;
         fields.end()
     }
 }

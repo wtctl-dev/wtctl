@@ -51,6 +51,8 @@ pub enum ErrorCode {
     DatabaseFailed,
     /// Every port that wtctl can give is taken or in use.
     NoFreePort,
+    /// A resource cannot be created or removed, or what it needs is missing.
+    ResourceFailed,
     /// The variable has no generated value that could be replaced.
     NotGenerated,
     /// With its references replaced, a variable is longer than a program can get.
@@ -92,6 +94,7 @@ impl ErrorCode {
             Self::EnvironmentFileFailed => "environment_file_failed",
             Self::DatabaseFailed => "database_failed",
             Self::NoFreePort => "no_free_port",
+            Self::ResourceFailed => "resource_failed",
             Self::NotGenerated => "not_generated",
             Self::VariableTooLong => "variable_too_long",
             Self::VaultValueInvalid => "vault_value_invalid",
@@ -130,6 +133,7 @@ impl ErrorCode {
             | Self::EnvironmentFileFailed
             | Self::DatabaseFailed
             | Self::NoFreePort
+            | Self::ResourceFailed
             | Self::NotGenerated
             | Self::VariableTooLong
             | Self::VaultValueInvalid

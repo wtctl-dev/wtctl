@@ -3,15 +3,15 @@
 ## ADDED Requirements
 
 ### Requirement: The order of resources
-A resource SHALL be created after every resource that it uses or lives inside, and
-removed before them. Resources without a link between them SHALL be created in the
-order of their namespaces and names.
+A resource SHALL be created after every resource that it uses, and removed before them.
+Resources without a link between them SHALL be created in the order of their namespaces
+and names.
 
-#### Scenario: A database inside a server
-- **WHEN** the resource `dev` lives inside `pg`, and the environment is set up and then
-  detached
+#### Scenario: One uses another
+- **WHEN** the resource `dev` uses an output of `pg`, and the environment is set up and
+  then detached
 - **THEN** `pg` is created before `dev`
-- **AND** `dev` is not removed after `pg`
+- **AND** `dev` is removed before `pg`
 
 #### Scenario: No links
 - **WHEN** `web.dev`, `api.test` and `api.dev` use nothing of each other
@@ -40,12 +40,23 @@ when it was created.
 
 ### Requirement: Going on after an interruption
 When a resource is unfinished and its settings are the same, `attach` SHALL finish it.
-It SHALL succeed whichever part of the resource was there already.
+It SHALL succeed whichever part of the resource was there already. It SHALL finish what
+was recorded, and SHALL NOT decide anew where the resource goes.
 
 #### Scenario: Killed half-way
 - **WHEN** `attach` is killed while it creates the second of three resources, and is run
   again
 - **THEN** the first is left alone, and the second and the third are ready
+
+#### Scenario: From another shell
+- **WHEN** `attach` is killed while it creates a resource, and is run again from a shell
+  in which the program would reach another server
+- **THEN** the resource is finished on the server on which it was begun
+
+#### Scenario: A password is corrected
+- **WHEN** a resource cannot be created because the value of `${vault.PG_ADMIN}` is wrong,
+  the right one is stored, and `attach` is run again
+- **THEN** the resource is created with the right one
 
 ### Requirement: Changed settings
 When the kind or the settings of a resource are not those that it was created with,
@@ -65,7 +76,7 @@ resources it rebuilt, and why.
 ### Requirement: What counts as a change
 A setting SHALL count as changed when its text is another one after references are
 filled in. For a secret, a generated value and an output of another resource, only the
-reference SHALL count. Comments, spaces, quotes, the order of settings and the file that
+reference SHALL count, and nothing of a secret that the config itself holds. Comments, spaces, quotes, the order of settings and the file that
 they are in SHALL NOT count. The order of a list SHALL.
 
 #### Scenario: Only the form is changed
@@ -76,6 +87,12 @@ they are in SHALL NOT count. The order of a list SHALL.
 #### Scenario: A secret has another value
 - **WHEN** a setting holds `${vault.PG_ADMIN}`, that value is stored anew, and `attach`
   is run
+- **THEN** the resource is left alone
+- **AND** the server has the new value for its removal
+
+#### Scenario: A newer wtctl
+- **WHEN** a wtctl that forms the hash in another way runs `attach`, and the config is as
+  before
 - **THEN** the resource is left alone
 
 #### Scenario: A variable has another text
@@ -91,14 +108,19 @@ its values, and SHALL say so.
 - **WHEN** a resource is taken out of the config and `attach` is run
 - **THEN** it is removed, and the server has no record of it
 
-### Requirement: What lives inside another resource
-When a resource is removed or rebuilt, so SHALL be what lives inside it. Such a resource
-SHALL NOT be removed by itself first. Other resources that use it SHALL stay.
+### Requirement: A removed resource is forgotten at once
+When `attach`, `detach` or `cleanup` has removed a resource, the server SHALL forget it
+before the command goes on. The values that were made for it SHALL go with it, so a
+resource that is rebuilt has new ones.
 
-#### Scenario: A server is rebuilt
-- **WHEN** `dev` lives inside `pg`, `other` uses an output of `dev`, and a setting of `pg`
-  is changed
-- **THEN** `pg` and `dev` are created anew, and `other` stays
+#### Scenario: The config is changed back
+- **WHEN** a setting of `dev` is changed, `attach` removes `dev` and fails before it
+  creates it, the setting is changed back, and `attach` is run again
+- **THEN** `dev` is created
+
+#### Scenario: Detach is cut short
+- **WHEN** `detach` is killed after it removed one of two resources, and `attach` is run
+- **THEN** that one is created again, and the other is left alone
 
 ### Requirement: A failure while creating
 When a resource cannot be created, `attach` SHALL stop and fail with the error code
@@ -148,12 +170,17 @@ warn and name both. This SHALL hold for `attach` too.
 - **THEN** `attach` succeeds, and a warning names that part
 
 ### Requirement: A worktree that is detached meanwhile
-When `attach` has created a resource and there is no record of it any more, `attach` SHALL
-remove it again, and SHALL fail with the error code `not_attached`.
+When `attach` has created a resource or a part of it, and there is no record of it any more,
+`attach` SHALL remove it again, and SHALL fail with the error code `not_attached`.
 
 #### Scenario: Detach during attach
 - **WHEN** the environment is removed while `attach` creates a resource
 - **THEN** the resource does not stay behind
+
+#### Scenario: Creating it fails too
+- **WHEN** the environment is removed while `attach` creates a resource, and that fails
+  half-way
+- **THEN** no part of the resource stays behind
 
 ### Requirement: The name of what is created
 What a resource is called outside of wtctl SHALL be made from the ID of the project, the
@@ -181,3 +208,20 @@ between them, and `message`. It is empty when there is nothing to warn about.
 #### Scenario: Nothing to warn about
 - **WHEN** `wtctl detach --json` is run in a worktree without resources
 - **THEN** `data.warnings` is an empty list
+
+## MODIFIED Requirements
+
+### Requirement: No resource is forgotten
+The server SHALL remove an environment only when the request holds the record of every
+resource that is recorded for it. A record of the same name that differs SHALL NOT do.
+Otherwise the server SHALL change nothing, and SHALL say so.
+
+#### Scenario: A resource that the caller does not know
+- **WHEN** a command read the resources of an environment, another command records
+  one more, and the first asks to remove the environment
+- **THEN** the environment and all of its records are there as before
+
+#### Scenario: One that was recorded anew
+- **WHEN** a command read the resource `api.dev`, another command records `api.dev` on
+  another server, and the first asks to remove the environment
+- **THEN** the environment and all of its records are there as before

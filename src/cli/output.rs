@@ -72,7 +72,7 @@ pub(super) fn nothing(format: Format) -> ExitCode {
 }
 
 /// Something that a command could not do, although it succeeded.
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub(super) struct Warning {
     /// What it is about, such as a variable.
     pub(super) name: String,
@@ -117,9 +117,12 @@ pub(super) fn failure(error: &Error, format: Format) -> ExitCode {
         // There is nowhere left to report that standard error is closed, and
         // the status still tells the caller about the failure itself.
         let _ = io::stderr().write_all(text.as_bytes());
+        warnings(error.warnings());
         return status;
     }
 
+    // The document of a failure has no place for them.
+    warnings(error.warnings());
     exit_code(&print_json(Outcome::<()>::Error(error), format), status)
 }
 

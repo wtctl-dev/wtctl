@@ -7,7 +7,9 @@ mod environment;
 mod error_code;
 mod generator;
 mod id;
+mod output;
 mod resource;
+mod setting;
 mod value_owner;
 mod variable_name;
 mod vault;
@@ -18,10 +20,12 @@ pub use generator::{
     GeneratedValue, Generator, ListedValue, PortRange, Rotation, Scope, TextLength, WantedValue,
 };
 pub use id::Id;
+pub use output::{Output, OutputName, Outputs};
 pub use resource::{
     ListedResource, ResourceName, ResourceRecord, ResourceSecret, ResourceState, ResourceText,
     SettingsHash, StoredResource, StoredResourceValue, Uses, WantedResourceValue,
 };
+pub use setting::{Setting, SettingContent, SettingPath, SettingProblem, SettingText};
 pub use value_owner::ValueOwner;
 pub use variable_name::{VariableName, is_variable_name};
 pub use vault::{

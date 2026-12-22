@@ -95,7 +95,7 @@ fn every_worktree_follows_the_base_branch() {
     // A branch from before the config.
     sandbox.git(&changed, &["switch", "--quiet", "old"]);
     sandbox.assert_env(&changed, "A=1");
-    sandbox.wtctl_in(&changed, &["detach"]).code(0);
+    sandbox.wtctl_in(&changed, &["detach", "--yes"]).code(0);
     sandbox.wtctl_in(&changed, &["attach"]).code(0);
     sandbox.wtctl_in(&changed, &["status", "--all"]).code(0);
 
@@ -410,7 +410,7 @@ fn how_long_another_config_is_used() {
     sandbox.wtctl_in(&project, &["attach"]).code(0);
     sandbox.assert_env(&project, "A=2");
 
-    sandbox.wtctl_in(&project, &["detach"]).code(0);
+    sandbox.wtctl_in(&project, &["detach", "--yes"]).code(0);
     sandbox.wtctl_in(&project, &["attach"]).code(0);
     sandbox.assert_env(&project, "A=1");
 }

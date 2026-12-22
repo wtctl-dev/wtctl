@@ -113,9 +113,10 @@ Out of scope, in addition to the list in
 4. The agent runs everything through `wtctl exec`, which supplies the
    environment's variables. Two agents can run the same test suite at the
    same moment.
-5. When the user says the task is finished, the agent runs `wtctl detach`. If
-   the agent never does, and the worktree is deleted, `wtctl status --all`
-   shows that the environment has no worktree, and `wtctl cleanup` removes it.
+5. When the user says the task is finished, the agent runs
+   `wtctl detach --yes`. If the agent never does, and the worktree is deleted,
+   `wtctl status --all` shows that the environment has no worktree, and
+   `wtctl cleanup` removes it.
 
 ### Working in a monorepo
 
@@ -289,7 +290,8 @@ and may change until 1.0.
 - **ENV-7** (phase 1). The main checkout's environment gets new resources.
   wtctl never adopts or changes what the developer had before.
 - **ENV-8** (phase 1). The main checkout's environment is never released or
-  removed automatically. Removing it needs an explicit flag.
+  removed automatically. A person or an agent removes it with `wtctl detach`,
+  as in any other worktree.
 - **ENV-9** (phase 1). Each environment has a stable ID that the server
   issues. The CLI keeps the ID in the worktree and sends it with every later
   request. Resource names are built from the project and that ID, not from
@@ -300,7 +302,8 @@ and may change until 1.0.
   whose settings changed from scratch, without its data. It needs no flag for
   this, and says which resources it removed or rebuilt, and why.
 - **ENV-11** (phase 1). The data in an environment is disposable. `detach`
-  runs without asking. The exceptions are ENV-5 and ENV-8.
+  and `cleanup` still list what they will remove, and ask before they do,
+  unless `--yes` is given.
 - **ENV-12** (phase 1). wtctl never prompts when no terminal is attached. A
   command that needs confirmation fails and names the flag to pass.
 - **ENV-13** (phase 1). To start afresh, a developer runs `wtctl detach` and
@@ -612,9 +615,9 @@ it must achieve.
   committed, and refreshes it after wtctl is upgraded.
 - **AGT-2** (phase 1). The skill tells the agent to check that its worktree
   has an environment, to attach one before running anything, to run commands
-  through wtctl, and to give the environment back when the user says the task
-  is finished. To change the config, it tells the agent to read `wtctl schema`
-  and to run `wtctl validate` afterwards.
+  through wtctl, and to give the environment back with `wtctl detach --yes`
+  when the user says the task is finished. To change the config, it tells the
+  agent to read `wtctl schema` and to run `wtctl validate` afterwards.
 - **AGT-3** (phase 1). The skill states the oldest wtctl version it works
   with. With an older binary, wtctl is not used and the user is asked to
   upgrade.

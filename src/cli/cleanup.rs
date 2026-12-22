@@ -5,7 +5,9 @@ use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 use wtctl_model::EnvironmentRecord;
 
-use super::client::Removal;
+use super::args::Confirmation;
+use super::client::{self, Removal};
+use super::confirm::{self, Loss, Place};
 use super::error::Error;
 use super::folder::{self, Claim};
 use super::output::Warning;
@@ -40,11 +42,19 @@ impl From<EnvironmentRecord> for Removed {
 
 /// Removes the environments, as `detach` would. It changes no file in any
 /// worktree, because the path of a worktree is not known for certain.
-pub(super) async fn cleanup(mut environments: Vec<String>) -> Result<Cleanup, Error> {
+pub(super) async fn cleanup(
+    mut environments: Vec<String>,
+    confirmation: Confirmation,
+) -> Result<Cleanup, Error> {
     // An ID given twice would be removed once and then not be found.
     let mut seen = HashSet::new();
     environments.retain(|id| seen.insert(id.clone()));
     refuse_attached(&environments).await?;
+    if !confirmation.yes {
+        confirm(&environments).await?;
+        // A worktree can have come back while the question was open.
+        refuse_attached(&environments).await?;
+    }
 
     let mut removed = Vec::new();
     let mut not_found = Vec::new();
@@ -80,6 +90,24 @@ pub(super) async fn cleanup(mut environments: Vec<String>) -> Result<Cleanup, Er
             removed: ids(removed),
         };
         Err(error.after(warnings))
+    }
+}
+
+/// Asks once for all of the environments. Those that the server does not know are left
+/// out, because there is nothing to remove.
+async fn confirm(environments: &[String]) -> Result<(), Error> {
+    let known = client::list_environments(None).await?;
+    let mut losses = Vec::new();
+    for id in environments {
+        if let Some(record) = known.iter().find(|record| record.id == *id) {
+            let place = Place::LastKnown(record.last_known_path.clone());
+            losses.push(Loss::of(id.clone(), place).await?);
+        }
+    }
+    if losses.is_empty() {
+        Ok(())
+    } else {
+        confirm::confirm(&losses)
     }
 }
 

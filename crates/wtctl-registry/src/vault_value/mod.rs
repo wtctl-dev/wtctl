@@ -95,6 +95,16 @@ impl Registry {
         })
         .await
     }
+
+    /// The names of the values that go with the environment when it is removed, sorted.
+    /// They can be for several projects. It does not count as a use.
+    pub async fn environment_vault_names(
+        &self,
+        environment: String,
+    ) -> Result<Vec<VaultName>, ChangeError> {
+        self.change(move |transaction| Store::new(transaction).names_of(&environment))
+            .await
+    }
 }
 
 /// Destroys the values of an environment that is about to be removed.
@@ -298,6 +308,10 @@ mod tests {
         assert_eq!(zed, ["shared two", "own three"]);
         let app = read(&registry, in_project(&id, "app")).await;
         assert_eq!(app, ["own one", "none"]);
+
+        // Both would go with the environment, and the value of the project would not.
+        let names = registry.environment_vault_names(id.clone()).await;
+        assert_eq!(names.unwrap(), ["A", "B"].map(name));
 
         // The database would not let it go with a value of either left.
         assert!(

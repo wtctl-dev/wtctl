@@ -5,7 +5,8 @@
 //! this one, how to find out whether a port is in use, and what it takes to have
 //! the server started at login. It also holds the number that tells a file from its
 //! copy, the form that a path has outside wtctl, files that only their owner can
-//! open, and how to ask on a terminal for what it must not show.
+//! open, how to ask on a terminal for what it must not show, and how to discard what was
+//! typed there before a question.
 //!
 //! It knows nothing about what is said over the endpoint, and it does not
 //! print.
@@ -23,6 +24,7 @@ mod port;
 mod private_file;
 mod replace;
 mod signals;
+mod typed_ahead;
 
 pub use auto_start::{Content, ContentError, Harmless, Invocation, Registration};
 pub use detach::detach;
@@ -37,6 +39,7 @@ pub use port::is_port_in_use;
 pub use private_file::{create_private_file, read_private_file, write_private_file};
 pub use replace::replace;
 pub use signals::StopSignals;
+pub use typed_ahead::discard_typed_ahead;
 
 use std::io;
 use std::path::PathBuf;

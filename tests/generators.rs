@@ -227,7 +227,7 @@ fn attaching_again_makes_what_is_missing() {
     assert_eq!(after["ports"][0], before["ports"][0]);
     assert_eq!(after["ports"][1]["name"], "B");
 
-    sandbox.wtctl_in(&project, &["detach"]).code(0);
+    sandbox.wtctl_in(&project, &["detach", "--yes"]).code(0);
     let database = Connection::open(sandbox.database()).unwrap();
     let left = "SELECT count(*) FROM generated_value";
     let left: u32 = database.query_row(left, [], |row| row.get(0)).unwrap();

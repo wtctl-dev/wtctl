@@ -337,6 +337,13 @@ pub(super) async fn list_vault_values(scope: VaultScope) -> Result<Vec<ListedVau
     Ok(send(&socket, request).await?.found.listed_vault_values)
 }
 
+/// The names of the values that the vault has only for this environment.
+pub(super) async fn environment_vault_names(environment: String) -> Result<Vec<VaultName>, Error> {
+    let socket = Directories::from_env()?.socket();
+    let request = Request::ListEnvironmentVaultNames { environment };
+    Ok(send(&socket, request).await?.found.vault_names)
+}
+
 /// The server has answered something that cannot be true.
 pub(super) fn wrong_answer(reason: &str) -> Error {
     match Directories::from_env() {

@@ -138,6 +138,9 @@ async fn carry_out(request: Request, registry: &Registry) -> Result<Found, Chang
         Request::ListVaultValues { scope } => {
             found.listed_vault_values = registry.list_vault_values(scope).await?;
         }
+        Request::ListEnvironmentVaultNames { environment } => {
+            found.vault_names = registry.environment_vault_names(environment).await?;
+        }
         Request::RecordResource {
             environment,
             record,

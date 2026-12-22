@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use rusqlite::types::Type;
-use rusqlite::{Error, Params, Transaction};
+use rusqlite::{Error, Params, Row, Transaction};
 use wtctl_model::{VaultName, VaultScope};
 
 use crate::vault::{Place, Sealed};
@@ -22,6 +22,13 @@ pub(super) fn place(scope: &VaultScope, name: &VaultName) -> Place {
             Place::new(&["vault_override", id, project, name.as_str()])
         }
     }
+}
+
+/// Reads the name of a value from the first column.
+fn name(row: &Row<'_>) -> rusqlite::Result<VaultName> {
+    let name: String = row.get(0)?;
+    name.parse()
+        .map_err(|e| Error::FromSqlConversionFailure(0, Type::Text, Box::new(e)))
 }
 
 impl<'a> Store<'a> {
@@ -50,11 +57,7 @@ impl<'a> Store<'a> {
         self.transaction
             .prepare(sql)?
             .query_map(owner, |row| {
-                let name: String = row.get(0)?;
-                let name = name
-                    .parse()
-                    .map_err(|e| Error::FromSqlConversionFailure(0, Type::Text, Box::new(e)))?;
-                Ok((name, Sealed::from_bytes(row.get(1)?)))
+                Ok((name(row)?, Sealed::from_bytes(row.get(1)?)))
             })?
             .collect()
     }
@@ -96,6 +99,16 @@ impl<'a> Store<'a> {
             ),
         }?;
         Ok(deleted > 0)
+    }
+
+    /// The names of what the environment has, for whichever project, sorted.
+    pub(super) fn names_of(&self, environment: &str) -> rusqlite::Result<Vec<VaultName>> {
+        self.transaction
+            .prepare(
+                "SELECT DISTINCT name FROM vault_override WHERE environment = ?1 ORDER BY name",
+            )?
+            .query_map([environment], name)?
+            .collect()
     }
 
     /// Deletes what the environment has, for whichever project.

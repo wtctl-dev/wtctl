@@ -8,27 +8,23 @@
 
 #[expect(dead_code, reason = "each test file uses only a part of it")]
 mod sandbox;
+#[expect(dead_code, reason = "each test file uses only a part of it")]
+mod terminal;
 
-use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Read, Write};
-use std::os::fd::OwnedFd;
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
-use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::mpsc::{Receiver, channel};
 use std::thread;
-use std::time::Duration;
 
-use rustix::fs::{Mode, OFlags};
-use rustix::process::{Pid, Signal, ioctl_tiocsctty, kill_process, setsid};
-use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
-use rustix::termios::{LocalModes, tcgetattr};
+use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Value, json};
 use snapbox::cmd::{OutputAssert, cargo_bin};
 use snapbox::str;
 
 use sandbox::Sandbox;
+use terminal::Terminal;
 
 /// Both apps need `STRIPE_KEY`, and only `web` needs `MAIL_TOKEN`.
 const TWO_APPS: &str = "project: w8n3r6ty
@@ -132,7 +128,7 @@ stored for project w8n3r6ty: STRIPE_KEY
 "#]]);
     for worktree in [&project, &linked] {
         assert_eq!(sandbox.stripe_key(worktree).unwrap(), several_lines);
-        sandbox.wtctl_in(worktree, &["detach"]).code(0);
+        sandbox.wtctl_in(worktree, &["detach", "--yes"]).code(0);
     }
     sandbox.wtctl_in(&project, &["attach"]).code(0);
     assert_eq!(sandbox.stripe_key(&project).unwrap(), several_lines);
@@ -406,7 +402,7 @@ fn a_value_that_only_the_environment_has_goes_with_it() {
     let message = String::from_utf8(missing.get_output().stderr.clone()).unwrap();
     assert!(message.contains("does not have: STRIPE_KEY;"), "{message}");
 
-    sandbox.wtctl_in(&linked, &["detach"]).code(0);
+    sandbox.wtctl_in(&linked, &["detach", "--yes"]).code(0);
     sandbox.attach(&linked);
     assert_eq!(sandbox.stripe_key(&linked), None);
 }
@@ -567,7 +563,7 @@ fn a_value_for_the_environment_needs_one_and_a_name() {
     // The worktree is detached while the command waits for the value.
     let mut terminal = Terminal::run(&sandbox, &project, "vault set STRIPE_KEY --environment");
     terminal.wait_for("value for STRIPE_KEY");
-    sandbox.wtctl_in(&project, &["detach"]).code(0);
+    sandbox.wtctl_in(&project, &["detach", "--yes"]).code(0);
     terminal.answer("STRIPE_KEY", "own\r");
     let (status, screen) = terminal.ended();
     assert_eq!(status.code(), Some(1));
@@ -675,128 +671,12 @@ fn the_commands_need_a_worktree_and_a_server() {
     }
 }
 
-/// wtctl in a terminal, as a person would use it.
-struct Terminal {
-    /// The side of the person.
-    person: File,
-    /// The side of the program. It stays open, so that the settings can be looked at
-    /// after the program has ended.
-    program: OwnedFd,
-    child: Child,
-    output: Receiver<Vec<u8>>,
-    screen: String,
-}
-
-/// Tells the test below which terminal to use.
-const TERMINAL: &str = "WTCTL_TEST_TERMINAL";
-const ARGUMENTS: &str = "WTCTL_TEST_ARGUMENTS";
-
-/// It is no test. Only a process that leads a session of its own can take over a
-/// terminal, and nothing but the process itself can start one. So this file runs
-/// itself again to become wtctl in a terminal.
-#[test]
-#[ignore = "the tests of the terminal run it"]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "snapbox cannot put a program in the place of this one"
-)]
-fn become_wtctl_in_a_terminal() {
-    let (Ok(terminal), Ok(arguments)) = (std::env::var(TERMINAL), std::env::var(ARGUMENTS)) else {
-        return;
-    };
-    setsid().unwrap();
-    let terminal = File::options()
-        .read(true)
-        .write(true)
-        .open(terminal)
-        .unwrap();
-    ioctl_tiocsctty(&terminal).unwrap();
-    let error = Command::new(cargo_bin!("wtctl"))
-        .args(arguments.split_whitespace())
-        .stdin(terminal.try_clone().unwrap())
-        .stdout(terminal.try_clone().unwrap())
-        .stderr(terminal)
-        .exec();
-    panic!("{error}");
-}
-
 impl Terminal {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "snapbox cannot run a program in the background"
-    )]
-    fn run(sandbox: &Sandbox, project: &Path, arguments: &str) -> Self {
-        let person = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
-        grantpt(&person).unwrap();
-        unlockpt(&person).unwrap();
-        let name = ptsname(&person, Vec::new()).unwrap();
-        let flags = OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC;
-        let program = rustix::fs::open(&name, flags, Mode::empty()).unwrap();
-        let child = Command::new(std::env::current_exe().unwrap())
-            .args(["--ignored", "--exact", "become_wtctl_in_a_terminal"])
-            .envs(sandbox.env())
-            .env(TERMINAL, name.to_str().unwrap())
-            .env(ARGUMENTS, arguments)
-            .current_dir(project)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .spawn()
-            .unwrap();
-
-        let person = File::from(person);
-        let mut reader = person.try_clone().unwrap();
-        let (sender, output) = channel();
-        thread::spawn(move || {
-            let mut chunk = [0; 1024];
-            // Reading fails once no program has the terminal open.
-            while let Ok(count @ 1..) = reader.read(&mut chunk) {
-                if sender.send(chunk[..count].to_vec()).is_err() {
-                    break;
-                }
-            }
-        });
-        Self {
-            person,
-            program,
-            child,
-            output,
-            screen: String::new(),
-        }
-    }
-
-    fn is_showing(&self) -> bool {
-        let modes = tcgetattr(&self.program).unwrap().local_modes;
-        let set = LocalModes::ECHO | LocalModes::ICANON | LocalModes::ISIG | LocalModes::IEXTEN;
-        modes.contains(set)
-    }
-
-    /// Waits until `text` is on the screen.
-    fn wait_for(&mut self, text: &str) {
-        while !self.screen.contains(text) {
-            let more = self.output.recv_timeout(Duration::from_secs(10));
-            let more = more.unwrap_or_else(|_| panic!("no {text:?} in {:?}", self.screen));
-            self.screen.push_str(&String::from_utf8(more).unwrap());
-        }
-    }
-
     /// Waits for the question about a value, and then types.
     fn answer(&mut self, name: &str, keys: &str) {
         self.wait_for(&format!("value for {name}"));
         assert!(!self.is_showing());
-        self.person.write_all(keys.as_bytes()).unwrap();
-    }
-
-    /// Waits for wtctl to end, and returns how it did and all that was on the screen.
-    fn ended(mut self) -> (ExitStatus, String) {
-        let status = self.child.wait().unwrap();
-        assert!(self.is_showing());
-        drop(self.program);
-        self.screen.extend(
-            self.output
-                .iter()
-                .map(|more| String::from_utf8(more).unwrap()),
-        );
-        (status, self.screen)
+        self.press(keys);
     }
 }
 
@@ -865,7 +745,7 @@ fn a_signal_sets_the_terminal_back_at_any_time() {
     kill_process(server_id, Signal::STOP).unwrap();
     terminal.answer("MAIL_TOKEN", "one\r");
     terminal.wait_for("skip it: \r\n");
-    terminal.person.write_all(b"\x03").unwrap();
+    terminal.press("\u{3}");
     let (status, screen) = terminal.ended();
     kill_process(server_id, Signal::CONT).unwrap();
     assert_eq!(status.signal(), Some(2), "{screen}");

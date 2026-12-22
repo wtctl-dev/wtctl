@@ -64,6 +64,8 @@ pub enum ErrorCode {
     VaultValueInvalid,
     /// The command has to ask for something, and there is no terminal to ask on.
     NoTerminal,
+    /// Somebody was asked whether to go on, and did not agree to what there is to do.
+    NotConfirmed,
     /// The program that the command was given cannot be started.
     ExecFailed,
 }
@@ -103,6 +105,7 @@ impl ErrorCode {
             Self::VariableTooLong => "variable_too_long",
             Self::VaultValueInvalid => "vault_value_invalid",
             Self::NoTerminal => "no_terminal",
+            Self::NotConfirmed => "not_confirmed",
             Self::ExecFailed => "exec_failed",
         }
     }
@@ -143,6 +146,7 @@ impl ErrorCode {
             | Self::VariableTooLong
             | Self::VaultValueInvalid
             | Self::NoTerminal
+            | Self::NotConfirmed
             | Self::ExecFailed => 1,
         }
     }

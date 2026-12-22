@@ -40,8 +40,14 @@ This removes environment k7m2x9qd of /home/me/app-login, with:
 Its data cannot be brought back. Go on? [y/N]
 ```
 
+The values are those of the vault for this environment, for whichever project, because all of them go
+with it. `wtctl vault list` shows only those of one project, and counts as a use of the environment. So
+the server gets a request of its own, which returns the names alone.
+
 It is written to standard error, so that standard output keeps only the result, with and without
-`--json`. The answer is read from standard input. `cleanup` prints one such block for each
+`--json`. The answer is read from standard input. Both have to be a terminal: with
+standard error in a file, nobody would see the question, and the command would seem to hang. What was
+typed before the question is discarded, as in `vault set`. `cleanup` prints one such block for each
 environment, and one question.
 
 `cleanup` leaves out the IDs that the server does not know. They fail afterwards, as before. When it
@@ -52,10 +58,14 @@ knows none of them, there is no question.
 Another command can add a resource while the question is on the screen. `detach` removes it too. This is
 rare, and the environment was to go in any case.
 
+The question can be open for long, so what was checked before it is checked again after a yes. `detach`
+fails when the worktree has another environment by then, because nobody agreed to lose that one, and its
+folder would go with the old one. `cleanup` fails when a worktree has one of the environments again.
+
 ### 4. The error codes
 
 `no_terminal` says that nobody can be asked, as in `vault set`. `not_confirmed` says that somebody was
-asked and did not agree. An agent has to tell the two apart: the first is solved with the flag, and the
+asked and did not agree, or agreed to something else than what is there by now. An agent has to tell the two apart: the first is solved with the flag, and the
 second is a decision of a person. Both have the exit status 1.
 
 ### 5. The flag
@@ -65,7 +75,8 @@ second is a decision of a person. Both have the exit status 1.
 ### 6. Platforms
 
 Finding out whether standard input is a terminal is in the standard library, and works on Linux, macOS
-and Windows.
+and Windows. Discarding what was typed is in `wtctl-platform`. It uses `tcflush`, and Windows has
+`FlushConsoleInputBuffer` for it.
 
 ### 7. Tests
 
@@ -73,8 +84,8 @@ and Windows.
 - The answers are tested on the function that reads them: `y`, `YES`, nothing, `n`, and the end of the
   input.
 - One test runs `detach` on a terminal, as those of `vault set` do.
-- A snapshot holds the message for an environment with a value of the vault. One with resources is
-  tested with the fake list of the orchestrator.
+- A snapshot holds the message for an environment with a resource and a value of the vault. The resource
+  is of a kind that wtctl does not know, and is recorded through the socket.
 
 ## Risks / Trade-offs
 

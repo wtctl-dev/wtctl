@@ -79,19 +79,30 @@ pub(super) enum Command {
     },
 
     /// Remove the environment of the current worktree
-    Detach,
+    ///
+    /// It lists what goes with the environment, and asks first. Without a terminal to ask
+    /// on, it needs `--yes`.
+    Detach {
+        #[command(flatten)]
+        confirmation: Confirmation,
+    },
 
     /// Remove environments by their IDs, such as those of deleted worktrees
     ///
     /// It works in any folder, also outside a repository. It removes what `wtctl
-    /// detach` would, and changes no file in any worktree. It runs no hooks and
-    /// asks for no confirmation. It refuses an environment that a worktree of the
-    /// repository it runs in still has. `wtctl status --all` lists those that no
-    /// worktree there has.
+    /// detach` would, and changes no file in any worktree. It runs no hooks. It
+    /// refuses an environment that a worktree of the repository it runs in still
+    /// has. `wtctl status --all` lists those that no worktree there has.
+    ///
+    /// It lists what goes with the environments, and asks once for all of them.
+    /// Without a terminal to ask on, it needs `--yes`.
     Cleanup {
         /// The IDs of the environments
         #[arg(required = true, value_name = "ID")]
         environments: Vec<String>,
+
+        #[command(flatten)]
+        confirmation: Confirmation,
     },
 
     /// Print the environment of the current worktree
@@ -161,6 +172,15 @@ pub(super) enum Command {
         #[command(subcommand)]
         command: Option<ServerCommand>,
     },
+}
+
+// Not a doc comment, which clap would take for the help of the command.
+// Every command that asks before it destroys something has it.
+#[derive(Clone, Copy, Args)]
+pub(super) struct Confirmation {
+    /// Do not ask, and go on
+    #[arg(short, long)]
+    pub(super) yes: bool,
 }
 
 #[derive(Args)]

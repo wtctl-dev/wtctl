@@ -32,6 +32,7 @@ mod time;
 mod validate;
 mod vault;
 mod version;
+mod worktreeinclude;
 
 use std::ffi::OsString;
 use std::fmt::Display;

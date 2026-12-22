@@ -29,7 +29,7 @@ pub(super) struct Attach {
     has_gone_back: bool,
     /// Those of the config, and those that it no longer has. They are sorted by name.
     resources: Vec<Resource>,
-    /// What the config selects in the main checkout. They are sorted by path.
+    /// What the project lists of the main checkout. They are sorted by path.
     copies: Vec<Copy>,
 }
 
@@ -62,16 +62,16 @@ pub(super) async fn attach(
         None if go_back => None,
         None => before,
     };
-    let in_force = config::in_force(&root, config).await?.config;
+    let in_force = config::in_force(&root, config).await?;
     // This comes before anything is made, so that nothing is left behind when it
     // fails.
-    let missing = vault::missing(&in_force, state.environment()).await?;
-    resources::require_values(&in_force, &missing)?;
+    let missing = vault::missing(&in_force.config, state.environment()).await?;
+    resources::require_values(&in_force.config, &missing)?;
 
     let worktree = Worktree {
         root: &root,
         config,
-        in_force: &in_force,
+        in_force: &in_force.config,
     };
     let (environment, created, prepared) = if let Some(environment) = state.environment() {
         let prepared = worktree.renew(environment, config != before).await?;
@@ -80,7 +80,7 @@ pub(super) async fn attach(
         let (environment, prepared) = worktree.create().await?;
         (environment, true, prepared)
     };
-    let report = match resources::set_up(&in_force.project, &environment, prepared).await {
+    let report = match resources::set_up(&in_force.config.project, &environment, prepared).await {
         Ok(report) => report,
         Err(error) => {
             if created {

@@ -77,6 +77,14 @@ impl FromStr for Pattern {
 }
 
 impl Pattern {
+    /// The patterns of a file with the syntax of `.gitignore`. A line that selects nothing is
+    /// left out, such as a comment.
+    pub fn all_in(text: &str) -> impl Iterator<Item = Self> {
+        // Git skips this mark too, which some editors put at the start of a file.
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        text.lines().filter_map(|line| line.parse().ok())
+    }
+
     /// Where it counts inside the folders that git ignores as a whole. A pattern that looks
     /// for a single name at every depth does not, such as `dist/` or `apps/**/dist/`: it would
     /// find the `dist` of every package in `node_modules`. `**/dist/**` counts in an ignored

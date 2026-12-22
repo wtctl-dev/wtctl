@@ -2,9 +2,8 @@
 
 ## Context
 
-`add-copy` finds the items of any number of pattern lists, each by itself, and joins them. A list
-goes to git as a file, with patterns that start at the root of the repository. `.worktreeinclude` is
-such a file already.
+`add-copy` finds the items of any number of pattern lists, each by itself, and joins them. How far a
+pattern of a list reaches into a folder that git ignores as a whole depends on how it is written.
 
 ## Goals / Non-Goals
 
@@ -21,9 +20,16 @@ such a file already.
 
 ### 1. One more list
 
-The text of the file is handed to git as it is, comments included. wtctl does not parse it, so it
-needs no rules of its own for it. The list comes before those of the namespaces, so an item that both
-select is reported as from `.worktreeinclude`.
+Each line of the file becomes a pattern, as an entry of `copy` does, in the folder of the root. From
+there on, the list is treated like any other. It comes before those of the namespaces, so an item that
+both select is reported as from `.worktreeinclude`.
+
+A line that `copy` would refuse selects nothing in git either: a comment, an empty line, or a path with
+`..`. It is left out without a warning, because the file is written for other tools too.
+
+*Alternative:* handing the text to git as it is. Git lists `target/debug` for `target/debug/` and
+`node_modules/pkg/dist` for `dist/` in the same way, so the file could not follow the rules of `copy`
+for what is inside an ignored folder.
 
 A namespace name cannot hold a dot, so `from` cannot be mistaken for one.
 
@@ -38,6 +44,14 @@ A namespace name cannot hold a dot, so `from` cannot be mistaken for one.
 There is a reason to use both. Claude Code copies what the file selects in full, also where the
 filesystem could clone it. So a large cache is better off in `copy`, and small local files in the
 file that every tool reads.
+
+One list can select a folder, and another one a file in it. `add-copy` dropped the file then, which
+took it back when the worktree had the folder already and kept it. So an item is dropped only when it is
+inside a folder of its own list. That holds between two namespaces too.
+
+When the folder is copied in the same run, the file is a part of it. When the folder cannot be copied,
+the file is not copied either: it would make a folder that is not complete, and the next `attach` would
+keep that.
 
 ### 3. Where it is read
 

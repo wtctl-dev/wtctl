@@ -57,6 +57,9 @@ impl NotCopied {
 /// Copies the items one after the other, and goes on when one fails. Before it copies a
 /// folder, it tells `on_folder`. An item that is not there or is never copied is not in the
 /// result.
+///
+/// The items are sorted, so what is in a folder comes right after it. It is an item of its own
+/// only if the worktree has the folder already, and is not in the result otherwise.
 pub(crate) async fn copy(
     workshop: Workshop,
     main_checkout: PathBuf,
@@ -64,8 +67,16 @@ pub(crate) async fn copy(
     on_folder: impl Fn(&Path) + Send + 'static,
 ) -> Result<Vec<Finished>, JoinError> {
     let copying = spawn_blocking(move || {
-        let mut finished = Vec::new();
+        let mut finished: Vec<Finished> = Vec::new();
         for (number, item) in items.into_iter().enumerate() {
+            // After a folder that could not be copied, this would make one that is not complete,
+            // and the next run would keep it.
+            if let Some(last) = finished.last()
+                && !matches!(last.result, Ok(Copied::Kept))
+                && item.starts_with(&last.item)
+            {
+                continue;
+            }
             let draft = workshop.place(&number.to_string());
             let result = copy_item(
                 &main_checkout,
@@ -484,7 +495,7 @@ mod tests {
         }
         set_mode(&main.join("cache/closed"), 0o000);
 
-        let (finished, _) = checkouts.copy(&["cache", "later"]).await;
+        let (finished, _) = checkouts.copy(&["cache", "cache/a", "later"]).await;
         let reason = finished[0].1.as_ref().unwrap_err();
         assert!(
             reason.contains("cache/closed: Permission denied"),

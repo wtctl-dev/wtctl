@@ -1,5 +1,5 @@
-//! What `wtctl attach` copies from the main checkout: which files the patterns of a config
-//! select, and what the command says about them.
+//! What `wtctl attach` copies from the main checkout: which files the patterns of a config and
+//! of `.worktreeinclude` select, and what the command says about them.
 
 #![expect(
     clippy::needless_raw_string_hashes,
@@ -65,8 +65,13 @@ impl Sandbox {
 
     /// Attaches a worktree, and returns `data` of the document that is printed.
     fn attach(&self, worktree: &Path) -> Value {
+        self.attach_with(worktree, &[])
+    }
+
+    fn attach_with(&self, worktree: &Path, args: &[&str]) -> Value {
         let output = self.command(snapbox::cmd::cargo_bin!("wtctl"));
         let output = output.current_dir(worktree).args(["attach", "--json"]);
+        let output = output.args(args);
         let mut document: Value = serde_json::from_slice(&output.output().unwrap().stdout).unwrap();
         document["data"].take()
     }
@@ -370,4 +375,121 @@ fn there_is_nothing_to_copy_without_another_main_checkout() {
 warning: nothing was copied: the repository has no main checkout to copy from
 
 "#]]);
+}
+
+#[test]
+fn the_file_for_every_tool_is_added_to_the_config() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let config = "project: w8n3r6ty\nnamespace: root\ncopy: [.env, b.log]\n";
+    let untracked = [
+        ".env",
+        "a.log",
+        "b.log",
+        "dist/app.js",
+        "node_modules/a/dist/a.js",
+        "node_modules/b/dist/b.js",
+    ];
+    let main = sandbox.main_checkout(config, &untracked);
+    let list = "# Local files\n\n.env\n*.log\n!b.log\ndist/\nnode_modules/a/dist/\n";
+    fs::write(main.join(".worktreeinclude"), list).unwrap();
+    sandbox.commit(&main);
+    let linked = sandbox.linked_worktree(&main, "linked");
+
+    let data = sandbox.attach(&linked);
+    assert_eq!(data["warnings"], json!([]));
+    let expected = [
+        (".env", ".worktreeinclude"),
+        ("a.log", ".worktreeinclude"),
+        ("b.log", "root"),
+        ("dist", ".worktreeinclude"),
+        ("node_modules/a/dist", ".worktreeinclude"),
+    ];
+    assert_eq!(sources(&data), expected);
+}
+
+#[test]
+fn the_file_for_every_tool_comes_from_where_the_config_does() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let config = "project: w8n3r6ty\nnamespace: root\n";
+    let main = sandbox.main_checkout(config, &[".env", "a.log"]);
+    fs::write(main.join(".worktreeinclude"), ".env\n").unwrap();
+    sandbox.commit(&main);
+    let linked = sandbox.linked_worktree(&main, "linked");
+    fs::write(linked.join(".worktreeinclude"), "a.log\n").unwrap();
+    sandbox.commit(&linked);
+
+    assert_eq!(paths(&sandbox.attach(&linked)), [".env"]);
+    let data = sandbox.attach_with(&linked, &["--config", "wtctl.yaml"]);
+    assert_eq!(paths(&data), ["a.log"]);
+
+    // The file alone is a reason to say that there is nothing to copy from.
+    let args = ["clone", "--quiet", "--bare", "app", "bare"];
+    sandbox.git(&sandbox.path, &args);
+    let linked = sandbox.linked_worktree(&sandbox.path.join("bare"), "from-bare");
+    let data = sandbox.attach(&linked);
+    assert_eq!(data["warnings"].as_array().unwrap().len(), 1);
+    assert_eq!(data["warnings"][0]["name"], "copy");
+}
+
+#[test]
+fn a_file_for_every_tool_that_is_a_link_is_a_warning() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let config = "project: w8n3r6ty\nnamespace: root\ncopy: [.env]\n";
+    let main = sandbox.main_checkout(config, &[".env", "a.log"]);
+    write(&main, "list");
+    symlink("list", main.join(".worktreeinclude")).unwrap();
+    sandbox.commit(&main);
+    let linked = sandbox.linked_worktree(&main, "linked");
+
+    for (args, reason) in [
+        (
+            &[][..],
+            "on the base branch `main`, it is a symbolic link; commit the file itself",
+        ),
+        (
+            &["--config", "wtctl.yaml"],
+            "it is a symbolic link; put the file itself there",
+        ),
+    ] {
+        let data = sandbox.attach_with(&linked, args);
+        assert_eq!(paths(&data), [".env"]);
+        let expected = json!([{
+            "name": ".worktreeinclude",
+            "message": format!("nothing that `.worktreeinclude` lists was copied: {reason}"),
+        }]);
+        assert_eq!(data["warnings"], expected);
+    }
+
+    // Nothing is copied into the main checkout, so the link does not matter there.
+    assert_eq!(sandbox.attach(&main)["warnings"], json!([]));
+}
+
+#[test]
+fn what_one_list_selects_in_a_folder_of_another_is_copied_into_a_kept_folder() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let config = "project: w8n3r6ty\nnamespace: root\ncopy: [.claude/]\n";
+    let untracked = [".claude/settings.local.json", ".claude/other.json"];
+    let main = sandbox.main_checkout(config, &untracked);
+    let list = ".claude/settings.local.json\n";
+    fs::write(main.join(".worktreeinclude"), list).unwrap();
+    sandbox.commit(&main);
+
+    let has_folder = sandbox.linked_worktree(&main, "has-folder");
+    write(&has_folder, ".claude/mine");
+    let expected = [
+        (".claude", "root"),
+        (".claude/settings.local.json", ".worktreeinclude"),
+    ];
+    assert_eq!(sources(&sandbox.attach(&has_folder)), expected);
+    assert!(has_folder.join(".claude/settings.local.json").exists());
+    assert!(!has_folder.join(".claude/other.json").exists());
+
+    let has_nothing = sandbox.linked_worktree(&main, "has-nothing");
+    let data = sandbox.attach(&has_nothing);
+    assert_eq!(sources(&data), [(".claude", "root")]);
+    assert!(has_nothing.join(".claude/other.json").exists());
 }

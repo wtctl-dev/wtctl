@@ -5,7 +5,7 @@
 ### Requirement: The copy list of a namespace
 A namespace MAY hold `copy`, a list of texts. Each SHALL be one pattern with the syntax of a line
 in `.gitignore`, and SHALL mean what it would mean in a `.gitignore` in the folder of the
-namespace. So it cannot select anything outside that folder. References SHALL NOT exist in it. In
+namespace, apart from what is inside a folder that git ignores as a whole. So it cannot select anything outside that folder. References SHALL NOT exist in it. In
 a root config without `namespaces`, `copy` SHALL belong to the namespace of the root, and SHALL NOT
 be valid without `namespace`.
 

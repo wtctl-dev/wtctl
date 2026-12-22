@@ -14,7 +14,7 @@ mod value_owner;
 mod variable_name;
 mod vault;
 
-pub use environment::EnvironmentRecord;
+pub use environment::{EnvironmentRecord, WORKTREE_FOLDER};
 pub use error_code::ErrorCode;
 pub use generator::{
     GeneratedValue, Generator, InUse, ListedValue, PortRange, Rotation, Scope, TextLength,

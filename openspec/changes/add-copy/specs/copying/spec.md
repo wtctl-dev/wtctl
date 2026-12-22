@@ -12,7 +12,7 @@ reports on it.
 `wtctl attach` SHALL copy a file from the main checkout to the same place in the worktree when
 the `copy` of any namespace of the config in force selects it and git ignores it in the main
 checkout. It SHALL NOT copy a file that git tracks or does not ignore. A pattern that selects
-nothing SHALL cause no warning.
+nothing SHALL cause no warning, unless it leads into another repository.
 
 #### Scenario: A local file and a cache
 - **WHEN** the root namespace has `copy: [.env, node_modules/]`, git ignores both, the main
@@ -33,6 +33,40 @@ nothing SHALL cause no warning.
   run
 - **THEN** `data.copies` holds the file once
 
+### Requirement: Inside a folder that git ignores
+A pattern that looks for a single name at every depth, such as `dist/` or `apps/**/dist/`, SHALL
+select nothing inside a folder that git ignores as a whole. A pattern that names more than that, such
+as `node_modules/pkg/dist/` or `**/node_modules/.cache/`, SHALL also select there. A pattern for the
+content of such a name, such as `**/dist/**` or `**/dist/*`, SHALL select inside an ignored folder
+only when that folder is the one it names.
+
+#### Scenario: A package that was built
+- **WHEN** git ignores `dist/` and `node_modules/`, the main checkout has `dist` and
+  `node_modules/pkg/dist`, `copy` holds only `dist/`, and `wtctl attach` is run
+- **THEN** the worktree has `dist`, and no `node_modules`
+
+#### Scenario: The content of a folder at every depth
+- **WHEN** git ignores `dist/` and `node_modules/`, the main checkout has `dist/app.js` and
+  `node_modules/pkg/dist/a.js`, `copy` holds only `**/dist/**`, and `wtctl attach` is run
+- **THEN** the worktree has `dist/app.js`, and no `node_modules`
+
+#### Scenario: A file in an ignored folder
+- **WHEN** git ignores `.claude/`, `copy` holds `.claude/settings.local.json`, and `wtctl attach` is
+  run
+- **THEN** the worktree has `.claude/settings.local.json`, and nothing else of `.claude`
+
+### Requirement: Inside another repository
+A pattern SHALL select nothing inside a folder that is a repository of its own, such as a dependency
+that was cloned with git. When a pattern spells out the path of such a folder and goes on below it,
+`attach` SHALL warn, and SHALL name the pattern and the folder. A folder that is only matched by a
+wildcard SHALL cause no warning.
+
+#### Scenario: A build folder in a clone
+- **WHEN** git ignores `deps/`, `deps/plug` is a clone with a `.git` folder, `copy` holds
+  `deps/plug/build/`, and `wtctl attach` is run
+- **THEN** the command succeeds, and the worktree has no `deps`
+- **AND** a warning names `deps/plug/build/` and `deps/plug`
+
 ### Requirement: Each namespace selects on its own
 A pattern that starts with `!` SHALL only take back what earlier patterns of the same `copy`
 have selected.
@@ -45,7 +79,9 @@ have selected.
 ### Requirement: What the worktree has is kept
 `attach` SHALL NOT change, replace or remove anything that is in the worktree. A folder that a
 pattern selects as a whole, and that git ignores as a whole, SHALL be one item: when the worktree
-has it, `attach` SHALL copy nothing into it. Any other selected file SHALL be an item of its own.
+has it, `attach` SHALL copy nothing into it. This SHALL also hold for a folder that git ignores as a
+whole and that is inside a selected folder. A folder whose own `.gitignore` makes git ignore
+everything in it counts as ignored as a whole. Any other selected file SHALL be an item of its own.
 
 #### Scenario: A file that was changed
 - **WHEN** the worktree has a `.env` that differs from that of the main checkout, `copy` selects
@@ -56,6 +92,11 @@ has it, `attach` SHALL copy nothing into it. Any other selected file SHALL be an
 - **WHEN** the worktree has a `node_modules` with one package, that of the main checkout has two,
   `copy` holds `node_modules/`, and `wtctl attach` is run
 - **THEN** the `node_modules` of the worktree still has one package
+
+#### Scenario: A cache that ignores itself
+- **WHEN** `.ruff_cache` holds a `.gitignore` with `*`, the worktree has a `.ruff_cache` with other
+  content, `copy` holds `.ruff_cache/`, and `wtctl attach` is run
+- **THEN** the `.ruff_cache` of the worktree is as before
 
 #### Scenario: A folder that git tracks in part
 - **WHEN** git tracks `config/app.json` and ignores `config/secret.json`, `copy` holds `config/`,
@@ -106,14 +147,21 @@ out, without a warning.
 
 ### Requirement: What is never copied
 `attach` SHALL NOT copy the `.wtctl` folder of the main checkout, nor another worktree that is
-inside it, whichever pattern selects them. A repository of its own that is inside a selected folder,
-such as a dependency that was cloned with git, SHALL be copied with the folder.
+inside it, whichever pattern selects them, also when the repository of that worktree is gone. A
+repository of its own that is inside a selected folder,
+such as a dependency that was cloned with git, SHALL be copied with the folder and with its
+submodules.
 
 #### Scenario: Worktrees in the main checkout
 - **WHEN** git ignores `.claude/`, which holds `settings.local.json` and the worktree
   `worktrees/a`, `copy` holds `.claude/`, and `wtctl attach` is run in another worktree
 - **THEN** the worktree has `.claude/settings.local.json`
 - **AND** it has nothing of `.claude/worktrees/a`
+
+#### Scenario: A worktree that has lost its repository
+- **WHEN** the `.git` file of `.claude/worktrees/a` names a path that is gone, `copy` holds
+  `.claude/worktrees/*/.env`, and `wtctl attach` is run in another worktree
+- **THEN** the worktree has nothing of `.claude/worktrees/a`
 
 #### Scenario: A dependency from git
 - **WHEN** `deps/plug` is a clone with a `.git` folder, `copy` holds `deps/`, and `wtctl attach` is
@@ -122,7 +170,8 @@ such as a dependency that was cloned with git, SHALL be copied with the folder.
 
 ### Requirement: Nothing outside the worktree is written
 When a folder on the way to an item is a symbolic link or a file in the worktree, `attach` SHALL
-NOT copy the item, and SHALL warn about it. It SHALL create a folder that is missing.
+NOT copy the item, and SHALL warn about it. It SHALL create a folder that is missing, and SHALL NOT
+let other users do more in it than in that of the main checkout.
 
 #### Scenario: A link on the way
 - **WHEN** `config` is a link to a folder outside the worktree, `copy` selects

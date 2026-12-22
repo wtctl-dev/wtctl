@@ -2,11 +2,13 @@ use std::collections::BTreeMap;
 
 use serde::de::MapAccess;
 
+use super::copy::copy;
 use super::namespaces::namespace_name;
 use super::report::Report;
 use super::resources::{DeclaredResource, Resources};
 use super::section::{Section, ignore, section, unknown};
 use super::variables::{DeclaredVariable, Variables};
+use crate::Pattern;
 
 /// The config of an app, in the folder of the app.
 #[derive(Default)]
@@ -14,6 +16,7 @@ pub(super) struct Included {
     pub(super) namespace: Option<(u64, Option<String>)>,
     pub(super) variables: BTreeMap<String, DeclaredVariable>,
     pub(super) resources: BTreeMap<String, DeclaredResource>,
+    pub(super) copy: Vec<Pattern>,
 }
 
 impl Section for Included {
@@ -32,6 +35,7 @@ impl Section for Included {
             "resources" => {
                 self.resources = section(Resources::default(), values, report)?.by_name;
             }
+            "copy" => self.copy = copy(values, report)?,
             "project" | "base_branch" | "include" => {
                 report.broken(line, "it belongs in the root config only");
                 ignore(values)?;

@@ -4,12 +4,14 @@ use serde::de::MapAccess;
 use serde_saphyr::Spanned;
 use wtctl_model::Id;
 
+use super::copy::copy;
 use super::folder::{Folder, folder};
 use super::namespaces::{DeclaredNamespace, Namespaces, namespace_name};
 use super::report::Report;
 use super::resources::{DeclaredResource, Resources};
 use super::section::{Section, section, text, unknown};
 use super::variables::{DeclaredVariable, Variables};
+use crate::Pattern;
 
 /// The root config. The settings that only one of its two forms has come with
 /// their lines, because which form it is may show only at the end.
@@ -23,6 +25,7 @@ pub(super) struct Root {
     pub(super) namespace: Option<(u64, Option<String>)>,
     pub(super) variables: Option<(u64, BTreeMap<String, DeclaredVariable>)>,
     pub(super) resources: Option<(u64, BTreeMap<String, DeclaredResource>)>,
+    pub(super) copy: Option<(u64, Vec<Pattern>)>,
 }
 
 #[derive(Default)]
@@ -40,7 +43,12 @@ impl Root {
         let namespace = self.namespace.as_ref().map(|(line, _)| *line);
         let variables = self.variables.as_ref().map(|(line, _)| *line);
         let resources = self.resources.as_ref().map(|(line, _)| *line);
-        let content = [("variables", variables), ("resources", resources)];
+        let copy = self.copy.as_ref().map(|(line, _)| *line);
+        let content = [
+            ("variables", variables),
+            ("resources", resources),
+            ("copy", copy),
+        ];
 
         match (self.namespaces_at, &self.include) {
             (Some(line), Some(_)) => {
@@ -133,6 +141,7 @@ impl Section for Root {
                 let resources = section(Resources::default(), values, report)?;
                 self.resources = Some((line, resources.by_name));
             }
+            "copy" => self.copy = Some((line, copy(values, report)?)),
             _ => unknown(line, values, report)?,
         }
         Ok(())
@@ -423,6 +432,20 @@ mod tests {
                 line: Some(2),
                 key: "variables",
                 words: "`namespaces`",
+                refused_by: Both,
+            },
+            Case {
+                text: root("copy: [.env]\nnamespaces: {a: {path: .}}"),
+                line: Some(2),
+                key: "copy",
+                words: "`namespaces`",
+                refused_by: Both,
+            },
+            Case {
+                text: root("include: [web]\ncopy: [.env]"),
+                line: Some(3),
+                key: "copy",
+                words: "add `namespace`",
                 refused_by: Both,
             },
             Case {

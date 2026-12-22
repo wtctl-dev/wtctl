@@ -40,7 +40,7 @@ ext4 has no copy-on-write, and a cache can be large. The `target` of wtctl's own
 | `cli::git` | Finds the main checkout, and the items that a list selects there |
 | `cli::copies` | Asks for the items of every list, drops duplicates, and builds output and warnings |
 | `orchestrator::copying` | Copies items into the worktree, and says how each one ended |
-| `wtctl-platform` | Clones one file |
+| `wtctl-platform` | Clones one file, and removes folders that are not writable |
 
 `orchestrator::copying` gets the two roots and the items. It does not print. It reports the start
 of each folder to a function that it is given.
@@ -69,23 +69,40 @@ about what git ignores, and one more dependency.
 
 For each list, the patterns go to a file in `.wtctl`, and git runs in the main checkout:
 
-1. `git ls-files -z --others --ignored --exclude-from=<file> --directory`. A folder that a pattern
-   selects as a whole is listed without its content. But git also lists every folder on the way to a
-   match. So an entry counts only if no other one is inside it.
-2. `git check-ignore -z --stdin` keeps what git ignores.
-3. A folder that is selected, but that git does not ignore as a whole, is listed again without
-   `--directory`, and its files go through step 2 on their own.
+1. `git ls-files -z --others --ignored --directory --exclude-standard` lists what git ignores. A
+   folder that it ignores as a whole is listed without its content. But git also lists every folder on
+   the way to a match. So an entry counts only if no other one is inside it. The exception is a
+   folder with a `.gitignore` of its own that makes git ignore everything in it, as many caches have.
+   Git lists its content too, but it is one entry. A second listing, of what git neither tracks nor
+   ignores, tells whether something in it is not ignored.
+2. The same with `--exclude-from=<file>` lists what the patterns select.
+3. The items are the entries of step 1 that are selected, or that are in a selected folder. So a
+   `node_modules` in a selected folder is one item, also when git does not ignore that folder.
+4. What is selected inside a folder of step 1 is an item only if a pattern names where it is. For
+   that, step 2 runs again without the patterns that look for a single name at every depth, such as
+   `dist/` or `apps/**/dist/`. They would find the `dist` of every package, and leave a
+   `node_modules` in the worktree that looks complete and is not. `**/dist/**` is in between: it
+   counts in a folder of step 1 that `**/dist/` selects, and in no other one.
 
-This was tried with git 2.53, with tracked files in a selected folder, exceptions, names with a line
-break, and repositories inside a folder. Listing the 70,000 files of `target` takes 0.4 seconds, and
-step 1 does not even need to look into it.
+Git does not look into a folder that is a repository of its own. So a pattern that goes on below one
+selects nothing, and `attach` warns when the pattern spells out the way there. Behind a wildcard, it
+stays silent.
+
+*Alternative:* listing inside each such repository too. That is one more rule and one more walk for a
+rare case, and the whole clone can be copied.
+
+No path goes to git, apart from the folder of the namespace. So neither their number nor an odd name
+matters. This was tried with git 2.53, with tracked files in a selected folder, exceptions, names with
+a line break, and repositories inside a folder. Listing the 70,000 files of `target` takes 0.4
+seconds.
 
 Each list runs by itself, because a `!` must not reach another list. A namespace passes its folder
 as a path, so git looks only there. Afterwards an item is dropped when it is the same as one of an
 earlier list, or is inside a folder of any list.
 
-`wtctl-exec` runs a program either in a folder or with input. This needs both, and input that is not
-text, because a path can be any bytes.
+*Alternative:* `git check-ignore` for what the patterns select. It also names a folder whose own
+`.gitignore` holds `*` and then an exception, it reads a name that starts with `:` as an instruction,
+and it does not say which folder is ignored as a whole.
 
 *Alternative:* leaving out `--directory` and copying file by file. Then a `node_modules` that is
 there in part would be filled up from another version.
@@ -101,9 +118,13 @@ repository.
 
 An item is built in `.wtctl/copies` and then renamed. `.wtctl` is in the worktree, so this is one
 filesystem, and git ignores it. A type owns this folder: it removes what an earlier run left, creates
-it, and removes it again on `Drop`. So a full disk is free again before the next item starts.
+it, and removes it again on `Drop`. So a full disk is free again before the next item starts. `detach`
+removes `.wtctl` with the same function, because an interrupted copy can leave folders that are not
+writable.
 
-Missing folders on the way are created. Each one that is there is looked at without following links,
+Missing folders on the way are created with the permissions that they have in the main checkout, so
+that a private folder stays private. Only the user can always write to them, because more items may go
+into them. Each one that is there is looked at without following links,
 and a link or a file ends the item with a warning.
 
 *Alternative:* a hidden folder next to the item. After a crash, it could be anywhere.
@@ -114,8 +135,13 @@ The walk goes through the folder and leaves out:
 
 - `.wtctl` at the root of the main checkout;
 - a folder whose `.git` is a file, because it is another worktree or a submodule and belongs to a
-  repository elsewhere. This also keeps `attach` from copying the worktree into itself;
+  repository elsewhere. This also keeps `attach` from copying the worktree into itself. It is copied
+  when `.git` leads to a repository inside the item by a relative path, as in the submodules of a
+  clone;
 - sockets, pipes and devices.
+
+The second rule also holds for the folders on the way to an item. Git hides what is in another worktree,
+but not once the repository of that one is gone.
 
 A folder whose `.git` is a folder is a clone of its own, and is copied. Mix and others keep
 dependencies like that.
@@ -156,7 +182,7 @@ cloning, because unpacked files share no data with the original.
   problem, it fails too, and gives the reason.
 
 It is tried for each file, because a folder can hold another filesystem. An item is `cloned` when
-every file with content was.
+every file with content was. One without any content, such as a link, is `copied`.
 
 *Alternative:* the crate `reflink-copy`. It does the same with one more dependency, while `rustix`
 is there already.
@@ -167,7 +193,8 @@ there. All of this is behind the one function, apart from the kinds of files in 
 ### 8. Warnings and output
 
 A failure never reaches `Error`. `cli::copies` turns it into a `Warning` with the path as its name, or
-`copy` when git fails or there is no main checkout. The latter comes only if there is a pattern.
+`copy` when git fails, there is no main checkout or a pattern leads into another repository. The second
+comes only if there is a pattern.
 
 A folder is named on standard error before it is copied, in both formats, since standard output holds
 the result. A single file is not, because it is quick.

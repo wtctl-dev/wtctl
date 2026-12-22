@@ -85,17 +85,31 @@ pub(super) fn warnings(warnings: &[Warning]) {
     let mut lines = String::new();
     for warning in warnings {
         lines.push_str("warning: ");
-        for c in warning.message.chars() {
-            if c.is_control() {
-                lines.extend(c.escape_default());
-            } else {
-                lines.push(c);
-            }
-        }
+        lines.push_str(&in_one_line(&warning.message));
         lines.push('\n');
     }
     // A command does not fail because nobody can read its warnings.
     let _ = io::stderr().write_all(lines.as_bytes());
+}
+
+/// Tells what a command is about to do, when that can take a while. It does not mix with the
+/// result.
+pub(super) fn progress(text: &str) {
+    let line = in_one_line(text) + "\n";
+    let _ = io::stderr().write_all(line.as_bytes());
+}
+
+/// The name of a file can hold a line break.
+pub(super) fn in_one_line(text: &str) -> String {
+    let mut line = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_control() {
+            line.extend(c.escape_default());
+        } else {
+            line.push(c);
+        }
+    }
+    line
 }
 
 /// Prints a question where it does not mix with the result. The answer follows on the

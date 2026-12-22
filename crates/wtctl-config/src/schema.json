@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "The project config of wtctl",
-  "description": "The file `wtctl.yaml` or `wtctl.yml`, which is committed. There is one at the root of the repository, the root config, in one of two forms. Either it declares every app under `namespaces`, or it describes the app at the root with `namespace`, `variables` and `resources`, and lists the folders of the other apps in `include`. Each of those folders holds a config of its own that has only `namespace`, `variables` and `resources`. A project with a single app needs no `include`, and one without an app at the root no `namespace`. The examples are, in this order: a root config with one app, a root config with two apps, a root config with `include`, and the config in the folder that it includes. After a change, run `wtctl validate`. It also checks what this schema cannot, such as whether a folder exists, whether a name is there twice and whether a reference names something that exists.",
+  "description": "The file `wtctl.yaml` or `wtctl.yml`, which is committed. There is one at the root of the repository, the root config, in one of two forms. Either it declares every app under `namespaces`, or it describes the app at the root with `namespace`, `variables`, `resources` and `copy`, and lists the folders of the other apps in `include`. Each of those folders holds a config of its own that has only `namespace`, `variables`, `resources` and `copy`. A project with a single app needs no `include`, and one without an app at the root no `namespace`. The examples are, in this order: a root config with one app, a root config with two apps, a root config with `include`, and the config in the folder that it includes. After a change, run `wtctl validate`. It also checks what this schema cannot, such as whether a folder exists, whether a name is there twice and whether a reference names something that exists.",
   "examples": [
     {
       "project": "w8n3r6ty",
@@ -13,7 +13,8 @@
         "STRIPE_KEY": "${vault.STRIPE_KEY}",
         "CACHE_PREFIX": "shop-${environment.id}",
         "LOG_LEVEL": "debug"
-      }
+      },
+      "copy": [".env", "node_modules/"]
     },
     {
       "project": "w8n3r6ty",
@@ -66,7 +67,7 @@
       "examples": ["main", "develop"]
     },
     "namespaces": {
-      "description": "The apps of the project by name, each with its folder, its variables and its resources. It belongs only in a root config, in place of `namespace`, `variables`, `resources` and `include`, and needs at least one app.",
+      "description": "The apps of the project by name, each with its folder, its variables, its resources and what it copies. It belongs only in a root config, in place of `namespace`, `variables`, `resources`, `copy` and `include`, and needs at least one app.",
       "type": "object",
       "minProperties": 1,
       "propertyNames": { "$ref": "#/definitions/namespaceName" },
@@ -96,7 +97,7 @@
       ]
     },
     "include": {
-      "description": "The folders of the apps that have a config of their own, relative to the root of the worktree. It belongs only in a root config, in place of `namespaces`. It cannot name the root: an app there is described by `namespace`, `variables` and `resources` beside it. The list may be empty only if there is such an app.",
+      "description": "The folders of the apps that have a config of their own, relative to the root of the worktree. It belongs only in a root config, in place of `namespaces`. It cannot name the root: an app there is described by `namespace`, `variables`, `resources` and `copy` beside it. The list may be empty only if there is such an app.",
       "type": ["array", "null"],
       "items": {
         "allOf": [
@@ -120,6 +121,11 @@
       "description": "What the app that `namespace` names needs in each environment, such as a database.",
       "allOf": [{ "$ref": "#/definitions/resources" }],
       "examples": [{}]
+    },
+    "copy": {
+      "description": "What the app that `namespace` names needs of the files that git ignores.",
+      "allOf": [{ "$ref": "#/definitions/copy" }],
+      "examples": [[".env", "node_modules/"]]
     }
   },
   "additionalProperties": false,
@@ -136,10 +142,10 @@
     "required": ["project"],
     "if": { "required": ["namespaces"] },
     "then": {
-      "properties": { "include": false, "namespace": false, "variables": false, "resources": false }
+      "properties": { "include": false, "namespace": false, "variables": false, "resources": false, "copy": false }
     },
     "else": {
-      "dependencies": { "variables": ["namespace"], "resources": ["namespace"] },
+      "dependencies": { "variables": ["namespace"], "resources": ["namespace"], "copy": ["namespace"] },
       "if": { "not": { "required": ["namespace"] } },
       "then": {
         "required": ["include"],
@@ -195,6 +201,11 @@
           "description": "What this app needs in each environment, such as a database.",
           "allOf": [{ "$ref": "#/definitions/resources" }],
           "examples": [{}]
+        },
+        "copy": {
+          "description": "What this app needs of the files that git ignores.",
+          "allOf": [{ "$ref": "#/definitions/copy" }],
+          "examples": [[".env", "node_modules/"]]
         }
       },
       "required": ["path"],
@@ -282,6 +293,18 @@
       "type": ["object", "null"],
       "propertyNames": { "pattern": "^[a-z][a-z0-9-]{0,31}$" },
       "additionalProperties": { "$ref": "#/definitions/resource" }
+    },
+    "copy": {
+      "description": "Patterns with the syntax of `.gitignore`, which start at the folder of this app, for what git ignores and the app needs, such as local settings and caches. `wtctl attach` copies what they select from the main checkout into a worktree that does not have it yet, by copy-on-write where the filesystem can, and in full where it cannot. Leave out a cache that holds absolute paths, such as `.venv` of Python: its copy still points at the main checkout.",
+      "type": ["array", "null"],
+      "items": {
+        "description": "A line of a `.gitignore`. `dist/` is every folder of that name in the folder of the app and below, and `/dist/` only the one right in it. A name that is looked for at every depth, such as `dist/` or `apps/**/dist/`, is not found inside a folder that git ignores as a whole, such as `node_modules`. To copy something from there, name it with its folder, as in `target/debug/` or `**/node_modules/.cache/`. Nothing is found inside a folder that is a git repository of its own, such as a cloned dependency: select that folder as a whole. A pattern that starts with `!` takes back what earlier ones in the same list have selected. It cannot hold `..`: an app above has to copy what is there.",
+        "type": ["string", "number", "boolean"],
+        "not": {
+          "type": "string",
+          "pattern": "^#|^!?/* *$|(^!?|/)\\.\\.(/| *$)|[\\n\\r\\x00]"
+        }
+      }
     },
     "resource": false
   }

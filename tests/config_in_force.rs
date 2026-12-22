@@ -8,8 +8,8 @@
 #[expect(dead_code, reason = "each test file uses only a part of it")]
 mod sandbox;
 
-use std::fs;
-use std::os::unix::fs::symlink;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -22,6 +22,12 @@ fn config(a: &str) -> String {
     format!(
         "project: w8n3r6ty\nbase_branch: main\nnamespaces: {{app: {{path: ., variables: {{A: {a}}}}}}}\n"
     )
+}
+
+/// The same with a database.
+fn config_with_database(a: &str) -> String {
+    let resources = "resources: {dev: {kind: postgres}}";
+    config(a).replace("path: .,", &format!("path: ., {resources},"))
 }
 
 fn write(worktree: &Path, files: &[(&str, &str)]) {
@@ -379,6 +385,72 @@ error[config_not_found]: there is no file gone.yaml
 error[config_not_found]: there is no file [DIR]/app/good.yaml, the config that this worktree was attached with; run `wtctl attach --default-config` to go back to the config of the project
 
 "#]]);
+}
+
+/// The values are those of the other config by then.
+#[test]
+fn a_worktree_goes_over_to_a_config_whose_resource_fails() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project(&[("wtctl.yaml", &config("1"))]);
+    write(&project, &[("trial.yaml", &config_with_database("2"))]);
+    sandbox.wtctl_in(&project, &["attach"]).code(0);
+
+    // The sandbox has no `psql`.
+    sandbox
+        .wtctl_in(&project, &["attach", "--config", "trial.yaml"])
+        .code(1)
+        .stderr_eq(str![[r#"
+error[resource_failed]: the resource app.dev cannot be created: there is no `psql` on the `PATH`; [..]
+
+"#]]);
+    sandbox.assert_env(&project, "A=2");
+}
+
+/// The database passes its check, and then nothing of it can be recorded.
+#[test]
+fn a_worktree_that_stays_unattached_keeps_the_config_it_had() {
+    let sandbox = Sandbox::new();
+    let server = sandbox.serve(&[]);
+    let project = sandbox.project(&[("wtctl.yaml", &config("1"))]);
+    let trial = ("trial.yaml", &*config("2"));
+    write(&project, &[trial, ("bad.yaml", &config_with_database("3"))]);
+    let used = sandbox.path.join("used");
+    let psql = sandbox.bin().join("psql");
+    // It works once. The lines are what it is asked for of the server and the user.
+    let script = format!(
+        "#!/bin/sh\nif [ -e '{used}' ]; then echo 'no more' >&2; exit 1; fi\n: > '{used}'\n\
+         printf '%s\\n' localhost 5432 postgres 170000 on\n",
+        used = used.display()
+    );
+    fs::write(&psql, script).unwrap();
+    fs::set_permissions(&psql, Permissions::from_mode(0o755)).unwrap();
+    let fail = || {
+        sandbox
+            .wtctl_in(&project, &["attach", "--config", "bad.yaml"])
+            .code(1)
+            .stderr_eq(str![[r#"
+error[resource_failed]: the resource app.dev cannot be created: `psql` failed: no more
+
+"#]]);
+        fs::remove_file(&used).unwrap();
+        let all = sandbox.data(&project, &["status", "--all"]);
+        assert_eq!(all["unmatched"], json!([]));
+    };
+
+    fail();
+    assert!(!project.join(".wtctl").exists());
+
+    sandbox
+        .wtctl_in(&project, &["attach", "--config", "trial.yaml"])
+        .code(0);
+    // The server has lost its records, so the worktree is not attached any more.
+    drop(server);
+    fs::remove_file(sandbox.database()).unwrap();
+    let _server = sandbox.serve(&[]);
+    fail();
+    sandbox.wtctl_in(&project, &["attach"]).code(0);
+    sandbox.assert_env(&project, "A=2");
 }
 
 /// The choice belongs to the worktree it was made for, as long as that is

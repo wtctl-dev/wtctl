@@ -111,6 +111,7 @@ impl From<DeclaredNamespace> for Namespace {
             path: declared.path,
             variables: variables.map(|(name, v)| (name, v.value)).collect(),
             resources: resources.map(|(name, r)| (name, r.resource)).collect(),
+            copy: declared.copy,
         }
     }
 }

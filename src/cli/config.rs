@@ -11,7 +11,7 @@ use crate::orchestrator::AdapterKinds;
 pub(super) struct InForce {
     pub(super) config: Config,
     /// The base branch, if the config was read from it.
-    pub(super) branch: Option<String>,
+    pub(super) branch: Option<Branch>,
 }
 
 impl InForce {
@@ -36,7 +36,8 @@ impl InForce {
         let other_config = self.branch.as_ref().map_or_default(|branch| {
             format!(
                 "; if only the config of this worktree has it, use that one with `wtctl attach \
-                 --config <file>` until it is on the base branch `{branch}`"
+                 --config <file>` until it is on the base branch `{}`",
+                branch.name
             )
         });
         Error::NamespaceNotFound(format!(
@@ -65,14 +66,11 @@ pub(super) async fn in_force(root: &Path, chosen: Option<&Path>) -> Result<InFor
             .map_err(|error| not_on_disk(error, chosen));
     }
     let branch = base_branch(root).await?;
-    if let Some(branch) = &branch
-        && let Some(parts) = on_branch(branch).await?
+    if let Some(found) = &branch
+        && let Some(parts) = on_branch(found).await?
     {
         return match parts.finish(&kinds()) {
-            Ok(config) => Ok(InForce {
-                config,
-                branch: Some(branch.name.clone()),
-            }),
+            Ok(config) => Ok(InForce { config, branch }),
             Err(error) => Err(not_on_disk(error, None)),
         };
     }

@@ -6,11 +6,12 @@ use wtctl_config::Config;
 use wtctl_model::{GeneratedValue, InUse, ResourceName};
 
 use super::client::Removal;
+use super::copies::{Copies, Copy};
 use super::error::Error;
 use super::folder::{self, Draft};
 use super::output::Warning;
 use super::state::State;
-use super::{client, config, git, resources, vault};
+use super::{client, config, copies, git, resources, vault};
 use crate::orchestrator::{self, Action, NoVaultValue, Outcome, Prepared};
 
 #[derive(Serialize)]
@@ -20,14 +21,16 @@ pub(super) struct Attach {
     created: bool,
     /// The file that was chosen in place of the config of the project.
     config: Option<String>,
-    /// One for each value of the vault that the config refers to and does not get, and
-    /// for each thing that was left behind. They are sorted by name.
+    /// One for each value of the vault that the config refers to and does not get, for each
+    /// thing that was left behind, and for what could not be copied. They are sorted by name.
     warnings: Vec<Warning>,
     /// There was such a file, and now there is none.
     #[serde(skip)]
     has_gone_back: bool,
     /// Those of the config, and those that it no longer has. They are sorted by name.
     resources: Vec<Resource>,
+    /// What the project lists of the main checkout. They are sorted by path.
+    copies: Vec<Copy>,
 }
 
 #[derive(Serialize)]
@@ -59,16 +62,16 @@ pub(super) async fn attach(
         None if go_back => None,
         None => before,
     };
-    let in_force = config::in_force(&root, config).await?.config;
+    let in_force = config::in_force(&root, config).await?;
     // This comes before anything is made, so that nothing is left behind when it
     // fails.
-    let missing = vault::missing(&in_force, state.environment()).await?;
-    resources::require_values(&in_force, &missing)?;
+    let missing = vault::missing(&in_force.config, state.environment()).await?;
+    resources::require_values(&in_force.config, &missing)?;
 
     let worktree = Worktree {
         root: &root,
         config,
-        in_force: &in_force,
+        in_force: &in_force.config,
     };
     let (environment, created, prepared) = if let Some(environment) = state.environment() {
         let prepared = worktree.renew(environment, config != before).await?;
@@ -77,7 +80,7 @@ pub(super) async fn attach(
         let (environment, prepared) = worktree.create().await?;
         (environment, true, prepared)
     };
-    let report = match resources::set_up(&in_force.project, &environment, prepared).await {
+    let report = match resources::set_up(&in_force.config.project, &environment, prepared).await {
         Ok(report) => report,
         Err(error) => {
             if created {
@@ -87,8 +90,14 @@ pub(super) async fn attach(
         }
     };
 
+    let Copies {
+        made: copies,
+        warnings: not_copied,
+    } = copies::copy(&root, &in_force).await;
+
     let mut warnings: Vec<_> = missing.iter().map(Warning::from).collect();
     warnings.extend(report.leftovers.iter().map(Warning::from));
+    warnings.extend(not_copied);
     warnings.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(Attach {
         worktree: root.display().to_string(),
@@ -98,6 +107,7 @@ pub(super) async fn attach(
         warnings,
         has_gone_back: before.is_some() && config.is_none(),
         resources: report.outcomes.into_iter().map(Resource::from).collect(),
+        copies,
     })
 }
 
@@ -278,6 +288,7 @@ impl fmt::Display for Attach {
             warnings: _,
             has_gone_back,
             resources,
+            copies,
         } = self;
         if *created {
             write!(f, "attached {worktree} to new environment {environment}")?;
@@ -296,6 +307,9 @@ impl fmt::Display for Attach {
             if resource.action != Action::Kept {
                 write!(f, "\n{resource}")?;
             }
+        }
+        for copy in copies.iter().filter(|copy| !copy.is_kept()) {
+            write!(f, "\n{copy}")?;
         }
         Ok(())
     }
@@ -328,6 +342,7 @@ mod tests {
                 resource("e", Action::Removed),
                 resource("f", Action::Renewed),
             ],
+            copies: Vec::new(),
         };
         assert_eq!(
             attach.to_string(),

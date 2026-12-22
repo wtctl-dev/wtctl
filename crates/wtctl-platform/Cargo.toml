@@ -10,7 +10,7 @@ publish = false
 
 [dependencies]
 close_fds.workspace = true
-rustix = { workspace = true, features = ["termios"] }
+rustix = { workspace = true, features = ["fs", "termios"] }
 signal-hook.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["net", "signal"] }

@@ -3,12 +3,10 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use wtctl_model::Id;
+use wtctl_model::{Id, WORKTREE_FOLDER as FOLDER};
 
 use super::error::Error;
 
-/// What wtctl keeps in a worktree is in this folder at its root.
-const FOLDER: &str = ".wtctl";
 const FILE: &str = "environment.json";
 /// It makes git ignore the folder, this file included.
 const IGNORE: &str = ".gitignore";
@@ -92,12 +90,8 @@ fn read_numbered(path: &Path) -> io::Result<(Vec<u8>, u64)> {
 /// Removes the folder, if it is there.
 pub(super) fn remove(root: &Path) -> Result<(), Error> {
     let folder = root.join(FOLDER);
-    match fs::remove_dir_all(&folder) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => {
-            Err(failed("remove", folder, error))
-        }
-        _ => Ok(()),
-    }
+    // An interrupted copy can have left folders in it that are not writable.
+    wtctl_platform::remove_all(&folder).map_err(|error| failed("remove", folder, error))
 }
 
 /// The file that will name the environment of a worktree. Until it is
@@ -216,7 +210,7 @@ fn failed(action: &'static str, path: PathBuf, source: io::Error) -> Error {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{PermissionsExt, symlink};
 
     use super::*;
 
@@ -291,6 +285,18 @@ mod tests {
 
         remove(root.path()).unwrap();
         Draft::create(root.path()).unwrap().discard();
+        assert!(!root.path().join(FOLDER).exists());
+    }
+
+    #[test]
+    fn what_an_interrupted_copy_has_left_does_not_keep_the_folder() {
+        let root = attached();
+        let closed = root.path().join(FOLDER).join("copies/0");
+        fs::create_dir_all(&closed).unwrap();
+        fs::write(closed.join("file"), "").unwrap();
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o555)).unwrap();
+
+        remove(root.path()).unwrap();
         assert!(!root.path().join(FOLDER).exists());
     }
 

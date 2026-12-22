@@ -12,3 +12,6 @@ pub struct EnvironmentRecord {
     /// since 1970.
     pub last_used: Option<i64>,
 }
+
+/// What wtctl keeps in a worktree is in this folder at its root.
+pub const WORKTREE_FOLDER: &str = ".wtctl";

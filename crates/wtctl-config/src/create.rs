@@ -95,6 +95,7 @@ mod tests {
             path: ".".to_owned(),
             variables: BTreeMap::new(),
             resources: BTreeMap::new(),
+            copy: Vec::new(),
         };
         let expected = Config {
             file: file.display().to_string(),

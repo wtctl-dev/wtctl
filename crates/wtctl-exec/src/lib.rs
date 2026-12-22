@@ -76,7 +76,7 @@ pub async fn run(program: &str, args: &[OsString]) -> io::Result<Ended> {
 pub async fn run_in(
     directory: &Path,
     program: &str,
-    args: &[&str],
+    args: &[impl AsRef<OsStr>],
     variables: &[(&str, Option<&str>)],
 ) -> io::Result<Output> {
     #[expect(

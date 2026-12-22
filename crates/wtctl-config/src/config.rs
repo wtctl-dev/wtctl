@@ -3,6 +3,7 @@ use std::fmt;
 
 use wtctl_model::{Generator, Id, ResourceName, Setting, SettingText, VariableName};
 
+use crate::pattern::Pattern;
 use crate::template::Template;
 
 /// What the config of a project says.
@@ -27,6 +28,8 @@ pub struct Namespace {
     pub path: String,
     pub variables: BTreeMap<String, Value>,
     pub resources: BTreeMap<String, Resource>,
+    /// What to copy from the main checkout, although git does not track it.
+    pub copy: Vec<Pattern>,
 }
 
 /// Something that an environment owns, as the config declares it.

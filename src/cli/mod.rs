@@ -10,6 +10,7 @@ mod cleanup;
 mod client;
 mod config;
 mod confirm;
+mod copies;
 mod detach;
 mod env;
 mod environments;
@@ -31,6 +32,7 @@ mod time;
 mod validate;
 mod vault;
 mod version;
+mod worktreeinclude;
 
 use std::ffi::OsString;
 use std::fmt::Display;

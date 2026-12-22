@@ -1,14 +1,18 @@
+mod selection;
+
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
 use super::error::{Error, program_failure};
+pub(super) use selection::Selection;
 
 /// The base branch of a repository that says nothing about it.
 pub(super) const USUAL_BRANCH: &str = "main";
 
-const VARIABLES: [(&str, Option<&str>); 8] = [
+const VARIABLES: [(&str, Option<&str>); 9] = [
     // Git tells some failures apart only in words.
     ("LC_ALL", Some("C")),
     // In a clone that does not hold every file, git would get a missing one from
@@ -23,6 +27,8 @@ const VARIABLES: [(&str, Option<&str>); 8] = [
     ("GIT_DIR", None),
     ("GIT_WORK_TREE", None),
     ("GIT_COMMON_DIR", None),
+    // It is the index of one worktree, and git is asked about another one too.
+    ("GIT_INDEX_FILE", None),
 ];
 
 /// Where the current folder is.
@@ -83,37 +89,87 @@ pub(super) async fn branch() -> Result<Option<String>, Error> {
 /// The worktrees of the repository whose folders are there, each with its
 /// branch. The folder of a bare repository is not one of them.
 pub(super) async fn worktrees() -> Result<Vec<(PathBuf, Option<String>)>, Error> {
-    let mut listed = listed_worktrees().await?;
+    let listed = listed_worktrees().await?.into_iter();
     // Git lists a deleted worktree until it is pruned, and in a submodule, it
     // lists the folder of the repository as one. A folder that cannot be entered
     // is still a worktree.
-    listed.retain(|(path, _)| match path.join(".git").symlink_metadata() {
+    let is_there = |path: &Path| match path.join(".git").symlink_metadata() {
         Ok(_) => true,
         Err(error) => !matches!(
             error.kind(),
             io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
         ),
-    });
-    Ok(listed)
+    };
+    let worktrees = listed.filter(|listed| !listed.is_bare && is_there(&listed.path));
+    Ok(worktrees.map(|w| (w.path, w.branch)).collect())
 }
 
-/// The worktrees of the repository as git knows them, each with its branch.
-async fn listed_worktrees() -> Result<Vec<(PathBuf, Option<String>)>, Error> {
+/// Where the checkout is that the repository was made with.
+pub(super) enum MainCheckout {
+    /// It holds the current folder.
+    Here,
+    Elsewhere(PathBuf),
+    /// The repository has none, such as a bare one.
+    Missing,
+}
+
+pub(super) async fn main_checkout() -> Result<MainCheckout, Error> {
+    let own = git_folder("--git-dir").await?.canonicalize();
+    let common = git_folder("--git-common-dir").await?.canonicalize();
+    if let (Ok(own), Ok(common)) = (own, common)
+        && own == common
+    {
+        return Ok(MainCheckout::Here);
+    }
+    // Git lists it first. In a submodule, that is the folder of the repository.
+    let first = listed_worktrees().await?.into_iter().next();
+    Ok(match first {
+        Some(first) if !first.is_bare && is_repository(&first.path) => {
+            MainCheckout::Elsewhere(first.path)
+        }
+        _ => MainCheckout::Missing,
+    })
+}
+
+/// A folder in which git keeps the repository.
+async fn git_folder(option: &str) -> Result<PathBuf, Error> {
+    let output = git(&["rev-parse", option]).await?;
+    if !output.status.success() {
+        return Err(failure(&output));
+    }
+    let path = output.stdout.strip_suffix(b"\n");
+    let path = path.unwrap_or(&output.stdout);
+    Ok(wtctl_platform::path_from_bytes(path))
+}
+
+/// A worktree as git knows it.
+struct Listed {
+    path: PathBuf,
+    branch: Option<String>,
+    /// It is the folder of a bare repository.
+    is_bare: bool,
+}
+
+async fn listed_worktrees() -> Result<Vec<Listed>, Error> {
     let output = git(&["worktree", "list", "--porcelain"]).await?;
     if !output.status.success() {
         return Err(failure(&output));
     }
     // Not as text, because one odd path would then hide all the others.
-    let mut worktrees = Vec::new();
+    let mut worktrees: Vec<Listed> = Vec::new();
     for line in output.stdout.split(|byte| *byte == b'\n') {
         if let Some(path) = line.strip_prefix(b"worktree ") {
-            worktrees.push((wtctl_platform::path_from_bytes(path), None));
-        } else if line == b"bare" {
-            worktrees.pop();
-        } else if let Some(reference) = line.strip_prefix(b"branch ")
-            && let Some((_, branch)) = worktrees.last_mut()
-        {
-            *branch = branch_name(&String::from_utf8_lossy(reference));
+            worktrees.push(Listed {
+                path: wtctl_platform::path_from_bytes(path),
+                branch: None,
+                is_bare: false,
+            });
+        } else if let Some(last) = worktrees.last_mut() {
+            if line == b"bare" {
+                last.is_bare = true;
+            } else if let Some(reference) = line.strip_prefix(b"branch ") {
+                last.branch = branch_name(&String::from_utf8_lossy(reference));
+            }
         }
     }
     Ok(worktrees)
@@ -245,15 +301,19 @@ async fn answer(args: &[&str]) -> Result<Option<String>, Error> {
 }
 
 async fn git(args: &[&str]) -> Result<Output, Error> {
-    wtctl_exec::run_in(Path::new("."), "git", args, &VARIABLES)
-        .await
-        .map_err(|e| {
-            Error::GitFailed(if e.kind() == io::ErrorKind::NotFound {
-                "git was not found; install it, or add its folder to the PATH".to_owned()
-            } else {
-                format!("cannot run `git`: {e}")
-            })
+    git_in(Path::new("."), args).await
+}
+
+/// Runs git in another folder.
+async fn git_in(folder: &Path, args: &[impl AsRef<OsStr>]) -> Result<Output, Error> {
+    let output = wtctl_exec::run_in(folder, "git", args, &VARIABLES);
+    output.await.map_err(|error| {
+        Error::GitFailed(if error.kind() == io::ErrorKind::NotFound {
+            "git was not found; install it, or add its folder to the PATH".to_owned()
+        } else {
+            format!("cannot run `git`: {error}")
         })
+    })
 }
 
 /// `what` could not be read. Most likely, the clone does not hold it, and

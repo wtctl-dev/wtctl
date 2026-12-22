@@ -1,9 +1,10 @@
 //! Carries out lifecycle operations: the order between resources, hooks,
-//! variables and cleanup.
+//! variables, copies and cleanup.
 //!
 //! Both `cli` and `server` call this module. It uses neither of them, and it
 //! does not print.
 
+mod copying;
 mod kinds;
 mod resources;
 mod rotate;
@@ -13,6 +14,7 @@ mod testing;
 mod variables;
 mod vault;
 
+pub(crate) use copying::{Copied, Finished, Workshop, copy};
 pub(crate) use kinds::AdapterKinds;
 pub(crate) use resources::{
     Action, Leftover, NotSetUp, Outcome, Prepared, Reason, Records, Removed, Report, Resources,

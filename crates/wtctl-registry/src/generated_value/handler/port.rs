@@ -66,7 +66,7 @@ fn find(range: Range<u16>, taken: &HashSet<u16>) -> Result<Option<u16>, getrando
 pub(crate) mod tests {
     use std::net::TcpListener;
 
-    use wtctl_model::{ValueOwner, VariableName};
+    use wtctl_model::{SetName, ValueOwner};
 
     use super::*;
     use crate::Registry;
@@ -85,10 +85,9 @@ pub(crate) mod tests {
                 let store = Store::new(transaction);
                 let taken = taken(&store)?;
                 for port in ports.filter(|port| !taken.contains(port)) {
-                    let owner = ValueOwner::Variable(VariableName {
-                        namespace: "app".to_owned(),
-                        name: format!("P{port}"),
-                    });
+                    let owner = ValueOwner::Variable(
+                        SetName::default_of("app").variable(&format!("P{port}")),
+                    );
                     let stored = Stored {
                         generator: Generator::Port {
                             range: PortRange::Common,
@@ -112,10 +111,7 @@ pub(crate) mod tests {
 
     async fn create(registry: &Registry, range: PortRange) -> Result<u16, ChangeError> {
         let created = registry.change(move |transaction| {
-            let owner = ValueOwner::Variable(VariableName {
-                namespace: "app".to_owned(),
-                name: "PORT".to_owned(),
-            });
+            let owner = ValueOwner::Variable(SetName::default_of("app").variable("PORT"));
             Port { range }.create(&Context {
                 environment: "k7m2x9qd",
                 owner: &owner,

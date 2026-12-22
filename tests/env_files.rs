@@ -130,9 +130,9 @@ fn every_worktree_has_files_with_the_values_that_exec_gives() {
     fs::remove_file(linked.join("apps/web/.env")).unwrap();
     let files = &sandbox.data(&linked, &["attach"])["env_files"];
     let expected = json!([
-        {"path": ".env", "namespace": "root", "action": "kept"},
-        {"path": "apps/web/.env", "namespace": "web", "action": "written"},
-        {"path": "apps/web/.env.local", "namespace": "web", "action": "kept"},
+        {"path": ".env", "namespace": "root", "variant": null, "action": "kept"},
+        {"path": "apps/web/.env", "namespace": "web", "variant": null, "action": "written"},
+        {"path": "apps/web/.env.local", "namespace": "web", "variant": null, "action": "kept"},
     ]);
     assert_eq!(*files, expected);
 

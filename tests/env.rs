@@ -81,7 +81,7 @@ PORT=3000
         .wtctl_in(&project, &["env", "--namespace", "web", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"environment":"[..]","namespace":"web","variables":[{"name":"LOG_LEVEL","value":"info"},{"name":"PORT","value":"3000"}],"warnings":[]}}
+{"schema_version":1,"data":{"environment":"[..]","namespace":"web","variant":null,"variables":[{"name":"LOG_LEVEL","value":"info"},{"name":"PORT","value":"3000"}],"warnings":[]}}
 
 "#]]);
 }

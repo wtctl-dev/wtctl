@@ -78,7 +78,7 @@ fn scope(args: args::Rotate, in_force: &InForce) -> Result<Scope, Error> {
         None => in_force.root_namespace()?.to_owned(),
     };
     Ok(match name {
-        Some(name) => Scope::Variable(VariableName { namespace, name }),
+        Some(name) => Scope::Variable { namespace, name },
         None => Scope::Namespace(namespace),
     })
 }
@@ -94,9 +94,10 @@ fn check(
     let (namespace, variable) = match scope {
         Scope::Environment => return Ok(()),
         Scope::Namespace(namespace) => (namespace, None),
-        Scope::Variable(variable) => (&variable.namespace, Some(variable)),
+        Scope::Variable { namespace, name } => (namespace, Some(name)),
     };
-    let of_namespace: Vec<_> = generated
+    // A variant has the same names as its namespace.
+    let of_namespace: BTreeSet<_> = generated
         .iter()
         .filter(|name| name.namespace == *namespace)
         .map(|name| name.name.as_str())
@@ -105,18 +106,21 @@ fn check(
     if declared.is_none() && of_namespace.is_empty() {
         return Err(in_force.no_such_namespace(namespace));
     }
-    let Some(variable) = variable.filter(|variable| !generated.contains(variable)) else {
+    let Some(name) = variable.filter(|name| !of_namespace.contains(name.as_str())) else {
         return Ok(());
     };
 
     // It names no file, because an included namespace is not in the root config.
-    let mut message = if declared.is_some_and(|n| n.variables.contains_key(&variable.name)) {
-        format!("the value of {variable} is fixed in the config")
-    } else {
-        format!("there is no variable {variable} in the config")
-    };
+    let mut sets = in_force.config.sets();
+    let mut message =
+        if sets.any(|set| set.name.namespace == *namespace && set.variables.contains_key(name)) {
+            format!("the value of {namespace}.{name} is fixed in the config")
+        } else {
+            format!("there is no variable {namespace}.{name} in the config")
+        };
     if !of_namespace.is_empty() {
         message.push_str("; in this namespace, these can be rotated: ");
+        let of_namespace: Vec<_> = of_namespace.into_iter().collect();
         message.push_str(&of_namespace.join(", "));
     }
     Err(Error::NotGenerated(message))
@@ -146,7 +150,7 @@ impl fmt::Display for Rotate {
             match scope {
                 Scope::Environment => write!(f, "environment {environment}"),
                 Scope::Namespace(namespace) => write!(f, "namespace {namespace}"),
-                Scope::Variable(variable) => write!(f, "{variable}"),
+                Scope::Variable { namespace, name } => write!(f, "{namespace}.{name}"),
             }?;
             f.write_str(" has no generated value to rotate")?;
             for file in written {

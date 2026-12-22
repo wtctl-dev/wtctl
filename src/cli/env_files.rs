@@ -6,19 +6,20 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use wtctl_config::Config;
-use wtctl_model::{InUse, VariableName};
+use wtctl_model::{InUse, SetName, VariableName};
 
 use super::error::Error;
 use super::output::{self, Warning};
 use super::{client, env, git};
 use crate::orchestrator::{self, EnvFileContent, EnvFileWritten, Missing, NotWritten, Resolved};
 
-/// A file that holds the variables of a namespace now.
+/// A file that holds the variables of a namespace or of a variant now.
 #[derive(Debug, Serialize)]
 pub(super) struct EnvFile {
     /// It starts at the root of the worktree.
     path: String,
     namespace: String,
+    variant: Option<String>,
     action: Action,
 }
 
@@ -29,7 +30,7 @@ enum Action {
     Kept,
 }
 
-/// A variable that is not in the files of its namespace.
+/// A variable that is not in the files of its namespace or variant.
 pub(super) enum LeftOut {
     NoValue {
         variable: VariableName,
@@ -50,18 +51,18 @@ pub(super) struct EnvFiles {
     pub(super) left_out: Vec<LeftOut>,
 }
 
-/// Writes the files of every namespace whose app the worktree has. The resources of the
+/// Writes the files of every namespace and variant whose app the worktree has. The resources of the
 /// environment have to be ready.
 pub(super) async fn write(
     root: &Path,
     config: &Config,
     environment: &str,
 ) -> Result<EnvFiles, Error> {
-    let namespaces = config.namespaces.iter();
-    let namespaces: Vec<_> = namespaces
-        .filter(|(_, n)| !n.env_files.is_empty() && has_app(&root.join(&n.path)))
+    let sets = config.sets();
+    let sets: Vec<_> = sets
+        .filter(|set| !set.env_files.is_empty() && has_app(&root.join(set.path)))
         .collect();
-    if namespaces.is_empty() {
+    if sets.is_empty() {
         return Ok(EnvFiles::default());
     }
     let wanted = orchestrator::wanted_values(config);
@@ -75,32 +76,28 @@ pub(super) async fn write(
     let mut left_out = Vec::new();
     let mut names = Vec::new();
     let mut texts = Vec::new();
-    for (name, namespace) in namespaces {
-        let resolved = env::resolve(config, environment, name, generated.clone()).await?;
-        let variable = |variable: String| VariableName {
-            namespace: name.clone(),
-            name: variable,
-        };
+    for set in sets {
+        let resolved = env::resolve(config, environment, set.name, generated.clone()).await?;
         let mut values = Vec::new();
         for (name, resolved) in resolved {
             match resolved {
                 Resolved::Value(value) => values.push((name, value)),
                 Resolved::Missing(reason) => left_out.push(LeftOut::NoValue {
-                    variable: variable(name),
+                    variable: set.name.variable(&name),
                     reason,
                 }),
             }
         }
         let values = values.iter().map(|(n, v)| (n.as_str(), v.as_str()));
         let content = EnvFileContent::of(values);
-        let files = namespace.env_files.iter();
-        let files: Vec<_> = files.map(|f| f.from_root(&namespace.path)).collect();
+        let files = set.env_files.iter();
+        let files: Vec<_> = files.map(|f| f.from_root(set.path)).collect();
         left_out.extend(content.left_out.into_iter().map(|name| LeftOut::NoForm {
-            variable: variable(name),
+            variable: set.name.variable(&name),
             files: files.clone(),
         }));
         for file in files {
-            names.push((file.display().to_string(), name.clone()));
+            names.push((file.display().to_string(), set.name));
             texts.push((file, content.text.clone()));
         }
     }
@@ -108,9 +105,10 @@ pub(super) async fn write(
     let written = orchestrator::write_env_files(root.to_owned(), texts).await?;
     let files = names.into_iter().zip(written);
     let mut files: Vec<_> = files
-        .map(|((path, namespace), written)| EnvFile {
+        .map(|((path, set), written)| EnvFile {
             path,
-            namespace,
+            namespace: set.namespace.to_owned(),
+            variant: set.variant.map(ToOwned::to_owned),
             action: written.into(),
         })
         .collect();
@@ -158,7 +156,7 @@ impl From<&LeftOut> for Warning {
         match left_out {
             LeftOut::NoValue { variable, reason } => Self {
                 name: variable.to_string(),
-                message: env::not_set(&variable.namespace, &variable.name, reason),
+                message: env::not_set(variable, reason),
             },
             LeftOut::NoForm { variable, files } => {
                 let files: Vec<_> = files.iter().map(|f| f.display().to_string()).collect();
@@ -205,12 +203,15 @@ impl fmt::Display for EnvFile {
         let Self {
             path,
             namespace,
+            variant,
             action,
         } = self;
         let path = output::in_one_line(path);
+        let variant = variant.as_deref();
+        let set = SetName { namespace, variant };
         match action {
-            Action::Written => write!(f, "wrote the variables of {namespace} to {path}"),
-            Action::Kept => write!(f, "kept {path}, which has the variables of {namespace}"),
+            Action::Written => write!(f, "wrote the variables of {set} to {path}"),
+            Action::Kept => write!(f, "kept {path}, which has the variables of {set}"),
         }
     }
 }

@@ -94,13 +94,13 @@ pub(crate) async fn run(args: &[OsString]) -> Outcome {
         }
         Command::Status { all: false } => report(status::current().await, format),
         Command::Status { all: true } => report(status::all().await, format),
-        Command::Env { namespace } => {
-            report_with_warnings(env::env(namespace).await, Env::warnings, format)
+        Command::Env { target } => {
+            report_with_warnings(env::env(target).await, Env::warnings, format)
         }
-        Command::Exec { namespace, command } => {
-            output::failure(&exec::exec(namespace, command).await, format)
+        Command::Exec { target, command } => {
+            output::failure(&exec::exec(target, command).await, format)
         }
-        Command::Shell { namespace } => output::failure(&exec::shell(namespace).await, format),
+        Command::Shell { target } => output::failure(&exec::shell(target).await, format),
         Command::Rotate(args) => {
             report_with_warnings(rotate::rotate(args).await, Rotate::warnings, format)
         }

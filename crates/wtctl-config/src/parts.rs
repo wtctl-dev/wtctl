@@ -1,7 +1,9 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 
-use crate::settings::{DeclaredNamespace, Project, named_twice};
-use crate::{Config, Kinds, Namespace, Problem, ReadError, references};
+use crate::settings::{DeclaredEnvFile, DeclaredNamespace, DeclaredVariable, DeclaredVariant};
+use crate::settings::{Project, named_twice};
+use crate::{Config, EnvFile, Kinds, Namespace, Problem, ReadError, Value, Variant, references};
 
 /// A config as it was found. Nothing is known yet about what is in it.
 pub struct Source {
@@ -64,7 +66,10 @@ impl Parts {
     /// Settings that wtctl does not know are ignored, because a branch can hold
     /// a config for another version of wtctl.
     pub fn finish(self, kinds: &impl Kinds) -> Result<Config, ReadError> {
-        let Self { file, project } = self;
+        let Self { file, mut project } = self;
+        for (name, namespace) in &mut project.namespaces {
+            namespace.complete_variants(name);
+        }
         let mut problems = project.problems;
         problems.extend(named_twice(&project.namespaces));
         // Any other mistake can keep variables and resources out of the project, and each
@@ -106,17 +111,35 @@ impl Parts {
 
 impl From<DeclaredNamespace> for Namespace {
     fn from(declared: DeclaredNamespace) -> Self {
-        let variables = declared.variables.into_iter();
-        let env_files = declared.env_files.into_iter();
+        let variants = declared.variants.into_iter();
         let resources = declared.resources.into_iter();
         Self {
             path: declared.path,
-            variables: variables.map(|(name, v)| (name, v.value)).collect(),
-            env_files: env_files.map(|declared| declared.file).collect(),
+            variables: values(declared.variables),
+            env_files: files(declared.env_files),
+            variants: variants.map(|(name, v)| (name, v.into())).collect(),
             resources: resources.map(|(name, r)| (name, r.resource)).collect(),
             copy: declared.copy,
         }
     }
+}
+
+impl From<DeclaredVariant> for Variant {
+    fn from(declared: DeclaredVariant) -> Self {
+        Self {
+            variables: values(declared.variables),
+            env_files: files(declared.env_files),
+        }
+    }
+}
+
+fn values(declared: BTreeMap<String, DeclaredVariable>) -> BTreeMap<String, Value> {
+    let declared = declared.into_iter();
+    declared.map(|(name, v)| (name, v.value)).collect()
+}
+
+fn files(declared: Vec<DeclaredEnvFile>) -> Vec<EnvFile> {
+    declared.into_iter().map(|declared| declared.file).collect()
 }
 
 /// The name and the text of the one config in a folder, if there is a config.

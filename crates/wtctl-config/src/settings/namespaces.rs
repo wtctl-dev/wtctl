@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use serde::de::MapAccess;
+use wtctl_model::SetName;
 
 use super::copy::copy;
 use super::env_files::{DeclaredEnvFile, env_files};
@@ -9,6 +10,7 @@ use super::report::Report;
 use super::resources::{DeclaredResource, Resources};
 use super::section::{Section, section, text, unknown};
 use super::variables::{DeclaredVariable, Variables};
+use super::variants::{DeclaredVariant, Variants};
 use crate::Pattern;
 use crate::name::{is_kept, is_namespace_name, misuses_root};
 
@@ -21,8 +23,53 @@ pub(crate) struct DeclaredNamespace {
     pub(crate) path: String,
     pub(crate) variables: BTreeMap<String, DeclaredVariable>,
     pub(crate) env_files: Vec<DeclaredEnvFile>,
+    pub(crate) variants: BTreeMap<String, DeclaredVariant>,
     pub(crate) resources: BTreeMap<String, DeclaredResource>,
     pub(crate) copy: Vec<Pattern>,
+}
+
+/// The default variables of a namespace, or those of a variant.
+pub(crate) struct DeclaredSet<'a> {
+    pub(crate) name: SetName<'a>,
+    pub(crate) variables: &'a BTreeMap<String, DeclaredVariable>,
+    pub(crate) env_files: &'a [DeclaredEnvFile],
+}
+
+impl DeclaredNamespace {
+    /// Gives each variant the variables that it does not list, so that everything after this
+    /// sees all that it has. `name` is that of the namespace.
+    pub(crate) fn complete_variants(&mut self, name: &str) {
+        let default = SetName::default_of(name);
+        for variant in self.variants.values_mut() {
+            for (key, variable) in &self.variables {
+                let variables = &mut variant.variables;
+                variables
+                    .entry(key.clone())
+                    .or_insert_with(|| variable.taken_over(default.variable(key)));
+            }
+        }
+    }
+
+    /// The default variables, and then each variant. `name` is that of the namespace.
+    pub(crate) fn sets<'a>(&'a self, name: &'a str) -> impl Iterator<Item = DeclaredSet<'a>> {
+        let default = DeclaredSet {
+            name: SetName::default_of(name),
+            variables: &self.variables,
+            env_files: &self.env_files,
+        };
+        let variants = self
+            .variants
+            .iter()
+            .map(move |(variant, content)| DeclaredSet {
+                name: SetName {
+                    namespace: name,
+                    variant: Some(variant),
+                },
+                variables: &content.variables,
+                env_files: &content.env_files,
+            });
+        std::iter::once(default).chain(variants)
+    }
 }
 
 #[derive(Default)]
@@ -100,6 +147,9 @@ impl Section for OneNamespace {
                 self.content.resources = section(Resources::default(), values, report)?.by_name;
             }
             "env_files" => self.content.env_files = env_files(values, report)?,
+            "variants" => {
+                self.content.variants = section(Variants::default(), values, report)?.by_name;
+            }
             "copy" => self.content.copy = copy(values, report)?,
             _ => unknown(line, values, report)?,
         }

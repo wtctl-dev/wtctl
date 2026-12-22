@@ -32,6 +32,8 @@ pub(super) struct Store<'a> {
 /// The columns that tell whom a value belongs to.
 struct Key<'a> {
     namespace: &'a str,
+    /// A value of a resource has none.
+    variant: Option<&'a str>,
     resource: Option<&'a str>,
     name: &'a str,
 }
@@ -39,13 +41,19 @@ struct Key<'a> {
 impl<'a> From<&'a ValueOwner> for Key<'a> {
     fn from(owner: &'a ValueOwner) -> Self {
         match owner {
-            ValueOwner::Variable(VariableName { namespace, name }) => Self {
+            ValueOwner::Variable(VariableName {
                 namespace,
+                variant,
+                name,
+            }) => Self {
+                namespace,
+                variant: variant.as_deref(),
                 resource: None,
                 name,
             },
             ValueOwner::Resource { resource, value } => Self {
                 namespace: &resource.namespace,
+                variant: None,
                 resource: Some(&resource.name),
                 name: value,
             },
@@ -55,14 +63,22 @@ impl<'a> From<&'a ValueOwner> for Key<'a> {
 
 /// Where the value of an owner is kept.
 pub(super) fn place(environment: &str, owner: &ValueOwner) -> Place {
-    let Key {
-        namespace,
-        resource,
-        name,
-    } = owner.into();
-    match resource {
-        None => Place::new(&["generated_value", environment, namespace, name]),
-        Some(resource) => Place::new(&["generated_value", environment, namespace, resource, name]),
+    let table = "generated_value";
+    match owner {
+        ValueOwner::Variable(VariableName {
+            namespace,
+            variant,
+            name,
+        }) => match variant {
+            None => Place::new(&[table, environment, namespace, name]),
+            // A resource can have the same name as the variant. The number of parts tells the
+            // two apart.
+            Some(variant) => Place::new(&[table, environment, namespace, "variant", variant, name]),
+        },
+        ValueOwner::Resource { resource, value } => {
+            let ResourceName { namespace, name } = resource;
+            Place::new(&[table, environment, namespace, name, value])
+        }
     }
 }
 
@@ -71,19 +87,23 @@ impl<'a> Store<'a> {
         Self { transaction }
     }
 
-    /// The values of an environment: first those of its variables, sorted by namespace
-    /// and name, and then those of its resources.
+    /// The values of an environment: first those of its variables, sorted by namespace,
+    /// variant and name, and then those of its resources.
     pub(super) fn read(&self, environment: &str) -> rusqlite::Result<BTreeMap<ValueOwner, Stored>> {
         self.transaction
             .prepare(
-                "SELECT namespace, resource, name, kind, options, value, sealed
+                "SELECT namespace, variant, resource, name, kind, options, value, sealed
                  FROM generated_value WHERE environment = ?1",
             )?
             .query_map([environment], |row| {
                 let namespace = row.get(0)?;
-                let name = row.get(2)?;
-                let owner = match row.get(1)? {
-                    None => ValueOwner::Variable(VariableName { namespace, name }),
+                let name = row.get(3)?;
+                let owner = match row.get(2)? {
+                    None => ValueOwner::Variable(VariableName {
+                        namespace,
+                        variant: row.get(1)?,
+                        name,
+                    }),
                     Some(resource) => ValueOwner::Resource {
                         resource: ResourceName {
                             namespace,
@@ -92,11 +112,11 @@ impl<'a> Store<'a> {
                         value: name,
                     },
                 };
-                let generator = generator(&row.get::<_, String>(3)?, &row.get::<_, String>(4)?)
-                    .map_err(|e| Error::FromSqlConversionFailure(4, Type::Text, e.into()))?;
-                let value = match row.get(6)? {
+                let generator = generator(&row.get::<_, String>(4)?, &row.get::<_, String>(5)?)
+                    .map_err(|e| Error::FromSqlConversionFailure(5, Type::Text, e.into()))?;
+                let value = match row.get(7)? {
                     Some(sealed) => Kept::Sealed(Sealed::from_bytes(sealed)),
-                    None => Kept::Plain(row.get(5)?),
+                    None => Kept::Plain(row.get(6)?),
                 };
                 Ok((owner, Stored { generator, value }))
             })?
@@ -126,11 +146,12 @@ impl<'a> Store<'a> {
         };
         self.transaction.execute(
             "INSERT INTO generated_value
-                 (environment, namespace, resource, name, kind, options, value, sealed)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                 (environment, namespace, variant, resource, name, kind, options, value, sealed)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 environment,
                 key.namespace,
+                key.variant,
                 key.resource,
                 key.name,
                 stored.generator.kind(),
@@ -146,8 +167,15 @@ impl<'a> Store<'a> {
         let key = Key::from(owner);
         self.transaction.execute(
             "DELETE FROM generated_value
-             WHERE environment = ?1 AND namespace = ?2 AND resource IS ?3 AND name = ?4",
-            params![environment, key.namespace, key.resource, key.name],
+             WHERE environment = ?1 AND namespace = ?2 AND variant IS ?3 AND resource IS ?4
+                 AND name = ?5",
+            params![
+                environment,
+                key.namespace,
+                key.variant,
+                key.resource,
+                key.name
+            ],
         )?;
         Ok(())
     }

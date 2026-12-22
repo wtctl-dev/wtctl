@@ -149,7 +149,7 @@ warning: web.DATABASE_URL is not set, because the shell has no variable DEV_DB
         .assert()
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"environment":"[..]","namespace":"web","variables":[{"name":"DATA_DIR","value":"[DIR]/home/us"},{"name":"LOG_LEVEL","value":"debug"}],"warnings":[{"name":"DATABASE_URL","message":"web.DATABASE_URL is not set, because the shell has no variable DEV_DB"}]}}
+{"schema_version":1,"data":{"environment":"[..]","namespace":"web","variant":null,"variables":[{"name":"DATA_DIR","value":"[DIR]/home/us"},{"name":"LOG_LEVEL","value":"debug"}],"warnings":[{"name":"DATABASE_URL","message":"web.DATABASE_URL is not set, because the shell has no variable DEV_DB"}]}}
 
 "#]])
         .stderr_eq(str![""]);

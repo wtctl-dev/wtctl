@@ -302,8 +302,6 @@ fn unreadable(
 
 #[cfg(test)]
 mod tests {
-    use wtctl_model::VariableName;
-
     use super::super::resources::testing::{FakeStep, World, actions, name};
     use super::*;
 
@@ -331,10 +329,10 @@ resources:
     }
 
     fn key() -> Scope {
-        Scope::Variable(VariableName {
+        Scope::Variable {
             namespace: "app".to_owned(),
             name: "KEY".to_owned(),
-        })
+        }
     }
 
     /// The environment has what `CONFIG` asks for, and each resource has data.

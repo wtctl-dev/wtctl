@@ -279,7 +279,7 @@ mod tests {
     use std::fs;
 
     use serde_json::json;
-    use wtctl_model::{Generator, InUse, PortRange, Scope, TextLength, Uses, WantedValue};
+    use wtctl_model::{Generator, InUse, PortRange, Scope, SetName, TextLength, Uses, WantedValue};
 
     use super::*;
     use crate::generated_value::take_ports;
@@ -346,10 +346,7 @@ mod tests {
         /// Gives the variable `app.PORT` a port, and returns it.
         async fn port_of_variable(&self) -> Result<String, ChangeError> {
             let wanted = WantedValue {
-                variable: VariableName {
-                    namespace: "app".to_owned(),
-                    name: "PORT".to_owned(),
-                },
+                variable: SetName::default_of("app").variable("PORT"),
                 generator: PORT,
             };
             let environment = self.environment.clone();
@@ -394,10 +391,7 @@ mod tests {
             details: json!({ "host": "localhost", "ports": [5432, null] }),
             uses: Uses {
                 resources: vec![name("web.pg")],
-                variables: vec![VariableName {
-                    namespace: "web".to_owned(),
-                    name: "PG_PASSWORD".to_owned(),
-                }],
+                variables: vec![SetName::default_of("web").variable("PG_PASSWORD")],
             },
             settings: SettingsHash {
                 form: 1,
@@ -581,10 +575,68 @@ mod tests {
         let listed = sandbox.registry.values(id()).await.unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].value.as_ref(), Some(&port));
-        let scope = Scope::Variable(listed[0].variable.clone());
+        let scope = Scope::Variable {
+            namespace: "app".to_owned(),
+            name: "PORT".to_owned(),
+        };
         let rotation = sandbox.registry.rotate_values(id(), Vec::new(), scope);
         assert_eq!(rotation.await.unwrap().unwrap().removed.len(), 1);
         assert_eq!(sandbox.read().await, [recorded.resource]);
+    }
+
+    #[tokio::test]
+    async fn a_variant_and_a_resource_can_have_the_same_name() {
+        for secret in [false, true] {
+            let mut sandbox = Sandbox::new().await;
+            let generator = Generator::Text {
+                length: TextLength::default(),
+                secret,
+            };
+            let default = SetName::default_of("app");
+            let test = SetName {
+                variant: Some("test"),
+                ..default
+            };
+            let variables = [default, test].map(|set| WantedValue {
+                variable: set.variable("KEY"),
+                generator,
+            });
+            let of_variables = async |sandbox: &Sandbox| {
+                let id = sandbox.environment.clone();
+                let made = sandbox
+                    .registry
+                    .make_values(id, variables.to_vec(), InUse::Keep, None);
+                let made = made.await.unwrap().unwrap().values;
+                <[_; 2]>::try_from(made).unwrap().map(|made| made.value)
+            };
+
+            let made = of_variables(&sandbox).await;
+            let resource = record("app.test", "a");
+            let recorded = sandbox
+                .record(resource, vec![wanted("KEY", generator)], Vec::new())
+                .await;
+            let of_resource = recorded.resource.values[0].text.clone();
+            let of_resource = of_resource.map(|text| text.as_str().to_owned());
+            assert!(made[0] != made[1] && !made.contains(&of_resource));
+
+            sandbox.reopen().await;
+            assert_eq!(of_variables(&sandbox).await, made);
+            assert_eq!(sandbox.read().await, [recorded.resource]);
+
+            // Nobody can pass off the secret of one as that of the other.
+            if secret {
+                let copied = sandbox.registry.change(|transaction| {
+                    transaction.execute(
+                        "UPDATE generated_value SET sealed =
+                             (SELECT sealed FROM generated_value WHERE variant = 'test')
+                         WHERE resource = 'test'",
+                        [],
+                    )
+                });
+                assert_eq!(copied.await.unwrap(), 1);
+                assert_eq!(shown(&sandbox.read().await[0].values), ["KEY=unreadable"]);
+            }
+        }
     }
 
     #[tokio::test]

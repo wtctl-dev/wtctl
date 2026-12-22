@@ -214,8 +214,7 @@ pub(super) async fn missing(
 }
 
 fn has_env_files(config: &Config) -> bool {
-    let mut namespaces = config.namespaces.values();
-    namespaces.any(|namespace| !namespace.env_files.is_empty())
+    config.sets().any(|set| !set.env_files.is_empty())
 }
 
 fn gaps(standings: &[Standing]) -> Vec<NoVaultValue> {

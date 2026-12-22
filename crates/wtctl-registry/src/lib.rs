@@ -254,7 +254,7 @@ mod tests {
         let created = fs::read(&path).unwrap();
 
         let registry = testing::open(dir.path()).await;
-        assert_eq!(registry.layout(), 7);
+        assert_eq!(registry.layout(), 8);
         assert_eq!(fs::read(&path).unwrap(), created);
     }
 

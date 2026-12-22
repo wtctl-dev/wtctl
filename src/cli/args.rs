@@ -115,8 +115,8 @@ pub(super) enum Command {
 
     /// Print the environment variables of a namespace
     Env {
-        #[arg(long, value_name = "NAME", help = NAMESPACE)]
-        namespace: Option<String>,
+        #[command(flatten)]
+        target: Target,
     },
 
     /// Run a program with the environment variables of a namespace
@@ -124,8 +124,8 @@ pub(super) enum Command {
     /// The program takes the place of wtctl. What follows its name is passed to
     /// it, also what looks like a flag of wtctl.
     Exec {
-        #[arg(long, value_name = "NAME", help = NAMESPACE)]
-        namespace: Option<String>,
+        #[command(flatten)]
+        target: Target,
 
         /// The program, and its arguments
         // One list, because clap would look for flags of wtctl between a
@@ -136,8 +136,8 @@ pub(super) enum Command {
 
     /// Open your shell with the environment variables of a namespace
     Shell {
-        #[arg(long, value_name = "NAME", help = NAMESPACE)]
-        namespace: Option<String>,
+        #[command(flatten)]
+        target: Target,
     },
 
     /// Replace the generated values of a namespace
@@ -181,6 +181,18 @@ pub(super) struct Confirmation {
     /// Do not ask, and go on
     #[arg(short, long)]
     pub(super) yes: bool,
+}
+
+// Whose variables a command gives to somebody.
+#[derive(Args)]
+pub(super) struct Target {
+    #[arg(long, value_name = "NAME", help = NAMESPACE)]
+    pub(super) namespace: Option<String>,
+
+    /// The variant of the namespace, such as one for tests. Without it, the
+    /// variables have their default values
+    #[arg(long, value_name = "NAME")]
+    pub(super) variant: Option<String>,
 }
 
 #[derive(Args)]
@@ -346,7 +358,7 @@ pub(super) fn requested_format(args: &[OsString]) -> Format {
         .map(|arg| arg.to_string_lossy())
         .take_while(|arg| {
             let is_word = !is_value && !arg.starts_with('-');
-            is_value = arg == "--namespace";
+            is_value = arg == "--namespace" || arg == "--variant";
             let is_program = is_word && command.as_deref() == Some("exec");
             if is_word && command.is_none() {
                 command = Some(arg.clone());

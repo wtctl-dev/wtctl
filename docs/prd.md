@@ -315,9 +315,9 @@ and may change until 1.0.
 ### Project config
 
 - **CFG-1** (phase 1). The committed config declares a project's namespaces,
-  resources, variables, env files, hooks, files to copy and cache directories. Files to copy
-  can also be listed in `.worktreeinclude` (see CAC-5). The config is one file at
-  the root, or is split as CFG-3 says. A file can be TOML
+  resources, variables, variants, env files, hooks, files to copy and cache
+  directories. Files to copy can also be listed in `.worktreeinclude` (see
+  CAC-5). The config is one file at the root, or is split as CFG-3 says. A file can be TOML
   (`wtctl.toml`) or YAML (`wtctl.yaml` or `wtctl.yml`), with one schema for
   both.
 - **CFG-2** (phase 1). A flag of `attach` can point a worktree at another
@@ -399,6 +399,10 @@ and may change until 1.0.
   a resource that is missing causes a warning, and what depends on it is not
   set. When a resource needs a value of the shell or the vault that is missing,
   `wtctl attach` fails before it creates anything.
+- **VAR-11** (phase 1). A namespace can have variants, such as one for tests,
+  that give other values to the same variables. A flag of `wtctl env`,
+  `wtctl exec` and `wtctl shell` chooses one, and a variant can have env files
+  of its own.
 
 ### Generators
 

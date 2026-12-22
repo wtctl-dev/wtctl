@@ -95,6 +95,7 @@ mod tests {
             path: ".".to_owned(),
             variables: BTreeMap::new(),
             env_files: Vec::new(),
+            variants: BTreeMap::new(),
             resources: BTreeMap::new(),
             copy: Vec::new(),
         };

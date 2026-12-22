@@ -612,6 +612,25 @@ A=1
 }
 
 #[test]
+fn a_variant_that_only_a_branch_has() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let root = "project: w8n3r6ty\nnamespace: app\n";
+    let project = sandbox.project(&[("wtctl.yaml", root)]);
+    let branch = sandbox.attached_branch(&project, "branch");
+    let with_variant = format!("{root}variants: {{test: {{}}}}\n");
+    write(&branch, &[("wtctl.yaml", &with_variant)]);
+
+    sandbox
+        .wtctl_in(&branch, &["env", "--variant", "test"])
+        .code(1)
+        .stderr_eq(str![[r#"
+error[variant_not_found]: the namespace `app` has no variant `test`; in main:wtctl.yaml, its variants are: none; if only the config of this worktree has it, use that one with `wtctl attach --config <file>` until it is on the base branch `main`
+
+"#]]);
+}
+
+#[test]
 fn a_root_namespace_that_only_a_branch_has() {
     let sandbox = Sandbox::new();
     let _server = sandbox.serve(&[]);

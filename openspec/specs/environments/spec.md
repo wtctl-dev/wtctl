@@ -28,7 +28,8 @@ recreate the worktree.
 In a worktree that is attached, `attach` SHALL keep the environment, with and
 without `--override`, and SHALL report it. It SHALL change nothing, except that
 it makes generated values that are missing or whose generator was changed, that
-it brings the resources in line with the config, and that `--config` and
+it brings the resources in line with the config, that it copies what the `copy`
+of a namespace selects and the worktree does not have, and that `--config` and
 `--default-config` change which config the worktree uses.
 
 #### Scenario: Attach is run twice
@@ -643,14 +644,19 @@ attached, where a value of the environment SHALL count.
 
 ### Requirement: Warnings in the JSON of attach
 In JSON, `data` of `wtctl attach` SHALL also hold `warnings`, a list of objects
-with the strings `name`, the value of the vault that is missing or the resource
-of which something was left behind, and `message`, sorted by name. It is empty
+with the strings `name` and `message`, sorted by name. `name` is the value of
+the vault that is missing, the resource of which something was left behind, the
+path that could not be copied, or `copy` when it is about all copies. It is empty
 when there is nothing to warn about.
 
 #### Scenario: A value of the vault is missing
 - **WHEN** the config refers to `STRIPE_KEY` in two namespaces, nothing is stored,
   and `wtctl attach --json` is run
 - **THEN** `data.warnings` holds one object whose `name` is `STRIPE_KEY`
+
+#### Scenario: Something cannot be copied
+- **WHEN** `apps/web/dist` cannot be copied, and `wtctl attach --json` is run
+- **THEN** `data.warnings` holds one object whose `name` is `apps/web/dist`
 
 ### Requirement: Attach sets up the resources
 `attach` SHALL set up every resource of the config in force, of every namespace. When it

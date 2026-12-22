@@ -319,7 +319,7 @@ attached [DIR]/linked to new environment [..]
         .code(0)
         .stderr_eq(str![""])
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktree":"[DIR]/linked","environment":"[..]","created":false,"config":null,"warnings":[],"resources":[],"copies":[{"path":".env","action":"kept","from":"root"},{"path":"node_modules","action":"kept","from":"root"}]}}
+{"schema_version":1,"data":{"worktree":"[DIR]/linked","environment":"[..]","created":false,"config":null,"warnings":[],"resources":[],"copies":[{"path":".env","action":"kept","from":"root"},{"path":"node_modules","action":"kept","from":"root"}],"env_files":[]}}
 
 "#]]);
 

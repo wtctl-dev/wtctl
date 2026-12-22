@@ -39,7 +39,8 @@ stack.
   its own resources and variables, and can keep them in a config in its own
   folder.
 - **Managed variables.** wtctl owns every environment variable the app reads,
-  so nothing is hard-coded. `wtctl exec` and `wtctl shell` supply them.
+  so nothing is hard-coded. `wtctl exec` and `wtctl shell` supply them, and
+  wtctl writes them into a file such as `.env` for tools that read one.
 - **Hooks.** Your own scripts run before and after each lifecycle point:
   create, lease, return and destroy.
 - **Pooling.** Worktrees can be kept and reused, so dependencies and build
@@ -94,6 +95,32 @@ to take the address from its variables. Besides `URL`, a database has `HOST`,
 `PORT`, `NAME`, `USER` and `PASSWORD`. If a framework names its test database
 itself, point it at the one that wtctl made. wtctl never deletes a database that
 your app created. It then leaves the role there too, and says so.
+
+## Env files
+
+`wtctl exec` gives a program its variables. For a tool that reads them from a
+file, or that you start without `wtctl exec`, name the file in the config. The
+path starts at the folder of the app:
+
+```yaml
+project: w8n3r6ty
+namespace: root
+env_files: [.env]
+variables:
+  PORT: { generate: port }
+  APP_URL: http://localhost:${PORT}
+  STRIPE_KEY: ${vault.STRIPE_KEY}
+```
+
+`wtctl attach` and `wtctl rotate` write every variable of the app into the file,
+with its final value. **They replace the whole file, also one that you wrote.**
+Before you add `env_files`, move what you need from your `.env` into `variables`,
+or into the vault with `wtctl vault set`. The file holds secrets, so add it to
+`.gitignore`. It stays there after `wtctl detach`.
+
+After a change to the config or the vault, run `wtctl attach` again. The few
+values that such tools do not all read in the same way, such as one with both
+kinds of quotes, are left out with a warning.
 
 ## Roadmap
 

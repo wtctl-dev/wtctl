@@ -2,6 +2,7 @@
 //! place that a problem with it has.
 
 mod copy;
+mod env_files;
 mod folder;
 mod generator;
 mod included;
@@ -25,6 +26,7 @@ use namespaces::ONLY_FOR_ROOT;
 use root::Root;
 use section::parse;
 
+pub(crate) use env_files::named_twice;
 pub(crate) use namespaces::DeclaredNamespace;
 pub(crate) use report::Place;
 pub(crate) use resources::DeclaredResource;
@@ -68,6 +70,7 @@ impl Project {
             let namespace = DeclaredNamespace {
                 path: ".".to_owned(),
                 variables: root.variables.map_or_default(|(_, v)| v),
+                env_files: root.env_files.map_or_default(|(_, e)| e),
                 resources: root.resources.map_or_default(|(_, r)| r),
                 copy: root.copy.map_or_default(|(_, c)| c),
             };
@@ -117,6 +120,7 @@ impl Project {
                         let namespace = DeclaredNamespace {
                             path: folder.path.clone(),
                             variables: included.variables,
+                            env_files: included.env_files,
                             resources: included.resources,
                             copy: included.copy,
                         };
@@ -141,11 +145,11 @@ mod tests {
         let one_file = config(
             "  root: {path: ., variables: {A: 1}}\n  \
              web: {path: apps/web, variables: {A: 2, B: {generate: port, range: web}}, \
-             resources: {dev: {kind: fake}}, copy: [dist/]}\n",
+             resources: {dev: {kind: fake}}, copy: [dist/], env_files: [.env]}\n",
         );
         let root = "project: w8n3r6ty\ninclude: [./apps/web/]\nnamespace: root\nvariables: {A: 1}";
         let web = "namespace: web\nvariables: {A: 2, B: {range: web, generate: port}}\n\
-            resources: {dev: {kind: fake}}\ncopy: [dist/]";
+            resources: {dev: {kind: fake}}\ncopy: [dist/]\nenv_files: [.env]";
         let split = worktree(&[(NAME, root), ("apps/web/wtctl.yaml", web)]);
 
         let split = validate(split.path(), None, |_| false, &Fake).unwrap();
@@ -156,10 +160,10 @@ mod tests {
     #[test]
     fn a_single_app_means_the_same_in_every_way_to_write_it() {
         let namespaces = "  root: {path: ., variables: {A: 1}, resources: {dev: {kind: fake}}, \
-            copy: [.env]}\n";
+            copy: [dist/], env_files: [.env]}\n";
         let namespaces = read_text(&config(namespaces));
         let alone = "project: w8n3r6ty\nbase_branch: main\nnamespace: root\nvariables: {A: 1}\n\
-            resources: {dev: {kind: fake}}\ncopy: [.env]\n";
+            resources: {dev: {kind: fake}}\ncopy: [dist/]\nenv_files: [.env]\n";
         for text in [alone, &format!("{alone}include: []\n")] {
             assert!(read_text(text).says_the_same(&namespaces), "{text}");
         }

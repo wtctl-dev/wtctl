@@ -420,7 +420,7 @@ fn rotate_can_replace_a_part() {
         .wtctl_in(&api_folder, &["rotate", "--namespace", "web", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"environment":"[..]","rotated":[{"namespace":"web","name":"PORT"}],"removed":[],"renewed":[]}}
+{"schema_version":1,"data":{"environment":"[..]","rotated":[{"namespace":"web","name":"PORT"}],"removed":[],"renewed":[],"env_files":[],"warnings":[]}}
 
 "#]]);
     let third = ports();
@@ -511,7 +511,7 @@ running programs keep the old values until they are started again
         .wtctl_in(&project, &["rotate", "--namespace", "web", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"environment":"[..]","rotated":[{"namespace":"web","name":"PORT"}],"removed":[{"namespace":"web","name":"OLD_PORT"}],"renewed":[]}}
+{"schema_version":1,"data":{"environment":"[..]","rotated":[{"namespace":"web","name":"PORT"}],"removed":[{"namespace":"web","name":"OLD_PORT"}],"renewed":[],"env_files":[],"warnings":[]}}
 
 "#]]);
     // The namespace itself can be gone as well.

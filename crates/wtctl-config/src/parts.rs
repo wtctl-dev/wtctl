@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::settings::{DeclaredNamespace, Project};
+use crate::settings::{DeclaredNamespace, Project, named_twice};
 use crate::{Config, Kinds, Namespace, Problem, ReadError, references};
 
 /// A config as it was found. Nothing is known yet about what is in it.
@@ -66,6 +66,7 @@ impl Parts {
     pub fn finish(self, kinds: &impl Kinds) -> Result<Config, ReadError> {
         let Self { file, project } = self;
         let mut problems = project.problems;
+        problems.extend(named_twice(&project.namespaces));
         // Any other mistake can keep variables and resources out of the project, and each
         // correct reference to one of those would be reported too.
         let order = match references::outputs(&project.namespaces, kinds) {
@@ -106,10 +107,12 @@ impl Parts {
 impl From<DeclaredNamespace> for Namespace {
     fn from(declared: DeclaredNamespace) -> Self {
         let variables = declared.variables.into_iter();
+        let env_files = declared.env_files.into_iter();
         let resources = declared.resources.into_iter();
         Self {
             path: declared.path,
             variables: variables.map(|(name, v)| (name, v.value)).collect(),
+            env_files: env_files.map(|declared| declared.file).collect(),
             resources: resources.map(|(name, r)| (name, r.resource)).collect(),
             copy: declared.copy,
         }

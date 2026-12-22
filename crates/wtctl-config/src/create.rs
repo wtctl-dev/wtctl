@@ -94,6 +94,7 @@ mod tests {
         let root_namespace = Namespace {
             path: ".".to_owned(),
             variables: BTreeMap::new(),
+            env_files: Vec::new(),
             resources: BTreeMap::new(),
             copy: Vec::new(),
         };

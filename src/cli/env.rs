@@ -2,14 +2,15 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::Serialize;
-use wtctl_model::{InUse, VaultScope};
+use wtctl_config::Config;
+use wtctl_model::{GeneratedValue, InUse, VaultScope};
 
 use super::config;
 use super::error::Error;
 use super::folder::{self, Claim};
 use super::output::Warning;
 use super::{client, git, resources};
-use crate::orchestrator::{self, Resolved, Sources, VariablesError};
+use crate::orchestrator::{self, Missing, Resolved, Sources, VariablesError};
 use crate::protocol::Asker;
 
 #[derive(Serialize)]
@@ -75,33 +76,7 @@ pub(super) async fn env(namespace: Option<String>) -> Result<Env, Error> {
         Some(name) if config.namespaces.contains_key(name) => name,
         Some(name) => return Err(in_force.no_such_namespace(name)),
     };
-    let needed = orchestrator::needed_from_vault(config, name);
-    let vault = if needed.is_empty() {
-        Vec::new()
-    } else {
-        let scope = VaultScope::Environment {
-            id: environment.clone(),
-            project: config.project.to_string(),
-        };
-        client::vault_values(scope, needed).await?
-    };
-    let outputs = if config.needs_outputs(name) {
-        resources::outputs(&environment).await?
-    } else {
-        BTreeMap::new()
-    };
-    let sources = Sources {
-        environment: &environment,
-        generated,
-        vault,
-        outputs,
-        shell: |name: &str| std::env::var_os(name),
-    };
-    let resolved = orchestrator::variables(config, name, sources);
-    let resolved = resolved.map_err(|error| match error {
-        VariablesError::NoValue(_) => client::wrong_answer(&error.to_string()),
-        VariablesError::TooLong(_) => Error::VariableTooLong(error.to_string()),
-    })?;
+    let resolved = resolve(config, &environment, name, generated).await?;
     let mut env = Env {
         environment,
         namespace: name.to_owned(),
@@ -112,12 +87,55 @@ pub(super) async fn env(namespace: Option<String>) -> Result<Env, Error> {
         match resolved {
             Resolved::Value(value) => env.variables.push(Variable { name, value }),
             Resolved::Missing(reason) => {
-                let message = format!("{}.{name} is not set, because {reason}", env.namespace);
+                let message = not_set(&env.namespace, &name, &reason);
                 env.not_set.push(Warning { name, message });
             }
         }
     }
     Ok(env)
+}
+
+/// Why a program does not get the variable `name` of `namespace`.
+pub(super) fn not_set(namespace: &str, name: &str, reason: &Missing) -> String {
+    format!("{namespace}.{name} is not set, because {reason}")
+}
+
+/// What each variable of the namespace comes to in the environment. `generated` are the values
+/// that the server made there. Whoever gives variables to somebody has to use this, so that
+/// everybody gets the same.
+pub(super) async fn resolve(
+    config: &Config,
+    environment: &str,
+    namespace: &str,
+    generated: Vec<GeneratedValue>,
+) -> Result<BTreeMap<String, Resolved>, Error> {
+    let needed = orchestrator::needed_from_vault(config, namespace);
+    let vault = if needed.is_empty() {
+        Vec::new()
+    } else {
+        let scope = VaultScope::Environment {
+            id: environment.to_owned(),
+            project: config.project.to_string(),
+        };
+        client::vault_values(scope, needed).await?
+    };
+    let outputs = if config.needs_outputs(namespace) {
+        resources::outputs(environment).await?
+    } else {
+        BTreeMap::new()
+    };
+    let sources = Sources {
+        environment,
+        generated,
+        vault,
+        outputs,
+        shell: |name: &str| std::env::var_os(name),
+    };
+    let resolved = orchestrator::variables(config, namespace, sources);
+    resolved.map_err(|error| match error {
+        VariablesError::NoValue(_) => client::wrong_answer(&error.to_string()),
+        VariablesError::TooLong(_) => Error::VariableTooLong(error.to_string()),
+    })
 }
 
 impl fmt::Display for Env {

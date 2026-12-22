@@ -5,6 +5,7 @@
 //! does not print.
 
 mod copying;
+mod env_files;
 mod kinds;
 mod resources;
 mod rotate;
@@ -13,8 +14,11 @@ mod settings;
 mod testing;
 mod variables;
 mod vault;
+mod way;
+mod workshop;
 
-pub(crate) use copying::{Copied, Finished, Workshop, copy};
+pub(crate) use copying::{Copied, Finished, copy};
+pub(crate) use env_files::{EnvFileContent, EnvFileWritten, NotWritten, write_env_files};
 pub(crate) use kinds::AdapterKinds;
 pub(crate) use resources::{
     Action, Leftover, NotSetUp, Outcome, Prepared, Reason, Records, Removed, Report, Resources,
@@ -26,3 +30,4 @@ pub(crate) use variables::{Missing, Resolved, Sources, VariablesError, variables
 pub(crate) use vault::{
     NoVaultValue, Standing, State, needed_from_vault, needed_from_vault_by_resources, standings,
 };
+pub(crate) use workshop::Workshop;

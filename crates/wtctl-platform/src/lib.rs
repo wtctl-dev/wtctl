@@ -43,7 +43,9 @@ pub use lock::{AutoStartLock, ServerLock};
 pub use log_file::open_log;
 pub use path::path_from_bytes;
 pub use port::is_port_in_use;
-pub use private_file::{create_private_file, read_private_file, write_private_file};
+pub use private_file::{
+    create_private_file, put_private_file, read_private_file, write_private_file,
+};
 pub use remove::remove_all;
 pub use replace::replace;
 pub use signals::StopSignals;

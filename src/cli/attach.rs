@@ -7,6 +7,7 @@ use wtctl_model::{GeneratedValue, InUse, ResourceName};
 
 use super::client::Removal;
 use super::copies::{Copies, Copy};
+use super::env_files::{self, EnvFile, EnvFiles, LeftOut};
 use super::error::Error;
 use super::folder::{self, Draft};
 use super::output::Warning;
@@ -22,7 +23,8 @@ pub(super) struct Attach {
     /// The file that was chosen in place of the config of the project.
     config: Option<String>,
     /// One for each value of the vault that the config refers to and does not get, for each
-    /// thing that was left behind, and for what could not be copied. They are sorted by name.
+    /// thing that was left behind, for what could not be copied, for each variable that is not in
+    /// an env file, and for each such file that git does not ignore. They are sorted by name.
     warnings: Vec<Warning>,
     /// There was such a file, and now there is none.
     #[serde(skip)]
@@ -31,6 +33,8 @@ pub(super) struct Attach {
     resources: Vec<Resource>,
     /// What the project lists of the main checkout. They are sorted by path.
     copies: Vec<Copy>,
+    /// They are sorted by path.
+    env_files: Vec<EnvFile>,
 }
 
 #[derive(Serialize)]
@@ -98,6 +102,18 @@ pub(super) async fn attach(
     let mut warnings: Vec<_> = missing.iter().map(Warning::from).collect();
     warnings.extend(report.leftovers.iter().map(Warning::from));
     warnings.extend(not_copied);
+    // A copy can be an env file of the main checkout, with the values from there.
+    let env_files = match env_files(&root, &in_force.config, &environment).await {
+        Ok((env_files, not_written)) => {
+            warnings.extend(not_written);
+            env_files
+        }
+        Err(error) => {
+            // A failure has no result that could say what is gone.
+            let removed = report.removed.iter().map(Warning::from);
+            return Err(error.after(removed.chain(warnings).collect()));
+        }
+    };
     warnings.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(Attach {
         worktree: root.display().to_string(),
@@ -108,7 +124,22 @@ pub(super) async fn attach(
         has_gone_back: before.is_some() && config.is_none(),
         resources: report.outcomes.into_iter().map(Resource::from).collect(),
         copies,
+        env_files,
     })
+}
+
+/// Writes the env files, and returns them with the warnings about them.
+async fn env_files(
+    root: &Path,
+    config: &Config,
+    environment: &str,
+) -> Result<(Vec<EnvFile>, Vec<Warning>), Error> {
+    let EnvFiles { files, left_out } = env_files::write(root, config, environment).await?;
+    let mut warnings = env_files::not_ignored(root, &files).await?;
+    // There is a warning about each missing value of the vault already.
+    let left_out = left_out.iter().filter(|l| !l.is_missing_in_vault());
+    warnings.extend(left_out.map(<Warning as From<&LeftOut>>::from));
+    Ok((files, warnings))
 }
 
 /// Detaches a worktree that was just attached, unless its environment has a resource by now.
@@ -289,6 +320,7 @@ impl fmt::Display for Attach {
             has_gone_back,
             resources,
             copies,
+            env_files,
         } = self;
         if *created {
             write!(f, "attached {worktree} to new environment {environment}")?;
@@ -310,6 +342,9 @@ impl fmt::Display for Attach {
         }
         for copy in copies.iter().filter(|copy| !copy.is_kept()) {
             write!(f, "\n{copy}")?;
+        }
+        for file in env_files.iter().filter(|file| !file.is_kept()) {
+            write!(f, "\n{file}")?;
         }
         Ok(())
     }
@@ -343,6 +378,7 @@ mod tests {
                 resource("f", Action::Renewed),
             ],
             copies: Vec::new(),
+            env_files: Vec::new(),
         };
         assert_eq!(
             attach.to_string(),

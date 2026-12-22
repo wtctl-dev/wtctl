@@ -5,7 +5,9 @@ use serde::Serialize;
 use wtctl_model::{Rotation, Scope, VariableName};
 
 use super::config::{self, InForce};
+use super::env_files::{self, EnvFile, EnvFiles};
 use super::error::Error;
+use super::output::Warning;
 use super::state::State;
 use super::{args, client, git, resources};
 use crate::orchestrator;
@@ -18,6 +20,16 @@ pub(super) struct Rotate {
     scope: Scope,
     #[serde(flatten)]
     rotation: Rotation,
+    /// They are sorted by path.
+    env_files: Vec<EnvFile>,
+    /// One for each variable that is not in an env file. They are sorted by name.
+    warnings: Vec<Warning>,
+}
+
+impl Rotate {
+    pub(super) fn warnings(&self) -> &[Warning] {
+        &self.warnings
+    }
 }
 
 pub(super) async fn rotate(args: args::Rotate) -> Result<Rotate, Error> {
@@ -34,11 +46,20 @@ pub(super) async fn rotate(args: args::Rotate) -> Result<Rotate, Error> {
     let generated = wanted.iter().map(|w| &w.variable).chain(made).collect();
     check(&scope, &generated, &in_force)?;
 
-    let rotation = resources::rotate(in_force.config, &environment, &scope).await?;
+    let InForce { config, .. } = in_force;
+    let rotation = resources::rotate(config.clone(), &environment, &scope).await?;
+    // A file can hold a value of any namespace.
+    let written = env_files::write(&root, &config, &environment).await;
+    let EnvFiles { files, left_out } =
+        written.map_err(|error| Error::RotatedOnly(Box::new(error)))?;
+    let mut warnings: Vec<_> = left_out.iter().map(Warning::from).collect();
+    warnings.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(Rotate {
         environment,
         scope,
         rotation,
+        env_files: files,
+        warnings,
     })
 }
 
@@ -117,14 +138,21 @@ impl fmt::Display for Rotate {
                     removed,
                     renewed,
                 },
+            env_files,
+            warnings: _,
         } = self;
+        let written = env_files.iter().filter(|file| !file.is_kept());
         if rotated.is_empty() && removed.is_empty() && renewed.is_empty() {
             match scope {
                 Scope::Environment => write!(f, "environment {environment}"),
                 Scope::Namespace(namespace) => write!(f, "namespace {namespace}"),
                 Scope::Variable(variable) => write!(f, "{variable}"),
             }?;
-            return f.write_str(" has no generated value to rotate");
+            f.write_str(" has no generated value to rotate")?;
+            for file in written {
+                write!(f, "\n{file}")?;
+            }
+            return Ok(());
         }
         if !rotated.is_empty() {
             writeln!(f, "rotated in environment {environment}: {}", list(rotated))?;
@@ -142,6 +170,9 @@ impl fmt::Display for Rotate {
                 f,
                 "gave new values to resources of environment {environment}: {renewed}"
             )?;
+        }
+        for file in written {
+            writeln!(f, "{file}")?;
         }
         f.write_str("running programs keep the old values until they are started again")
     }

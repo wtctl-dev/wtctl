@@ -315,7 +315,7 @@ and may change until 1.0.
 ### Project config
 
 - **CFG-1** (phase 1). The committed config declares a project's namespaces,
-  resources, variables, hooks, files to copy and cache directories. Files to copy
+  resources, variables, env files, hooks, files to copy and cache directories. Files to copy
   can also be listed in `.worktreeinclude` (see CAC-5). The config is one file at
   the root, or is split as CFG-3 says. A file can be TOML
   (`wtctl.toml`) or YAML (`wtctl.yaml` or `wtctl.yml`), with one schema for
@@ -376,10 +376,10 @@ and may change until 1.0.
 - **VAR-2** (phase 1). `wtctl exec` runs a command with the variables,
   `wtctl shell` opens a shell that has them, and `wtctl env` prints them.
 - **VAR-3** (phase 1). wtctl writes an env file only where the config asks
-  for one, for tools that read files.
-- **VAR-4** (phase 1). In an env file, wtctl writes inside a clearly marked
-  block and never changes lines the developer wrote. It refuses to write into
-  a file that git tracks.
+  for one, for tools that read files. It holds what `wtctl exec` gives a
+  program. `wtctl attach` and `wtctl rotate` write it.
+- **VAR-4** (phase 1). wtctl replaces the whole env file, whatever is in it and
+  whoever wrote it. It warns when git tracks the file or does not ignore it.
 - **VAR-5** (phase 1). The server allocates ports that are unique across all
   of the user's projects, records them, and frees them when the environment
   is removed. A suspended environment keeps its port numbers.
@@ -703,6 +703,13 @@ The documentation must state each of these plainly.
   apart between environments, and away from other users. It does not hide an
   environment's secrets from the agent working in it, or from any process
   running as the same user.
+- **An env file is replaced as a whole.** The first `wtctl attach` after a
+  project names a `.env` in its config replaces the one that a developer wrote,
+  in every checkout, and git has no copy of it. Keys that are still needed go
+  into the config or the vault first.
+- **An env file holds secrets in plain text.** Only the user can read it, but it
+  stays in the worktree after `wtctl detach`, and can be committed when git does
+  not ignore it.
 - **A shared namespace shares data.** A worktree that shares a namespace with
   the main checkout writes into the main checkout's data.
 - **The role of a database is a superuser.** Frameworks have to create databases

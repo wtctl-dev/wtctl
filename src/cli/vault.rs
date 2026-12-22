@@ -29,6 +29,9 @@ pub(super) struct Set {
     /// Those that were asked for and that nobody gave.
     #[serde(skip)]
     skipped: Vec<VaultName>,
+    /// The config names files that a value can be in.
+    #[serde(skip)]
+    has_env_files: bool,
 }
 
 #[derive(Serialize)]
@@ -47,15 +50,16 @@ pub(super) struct Remove {
 
 impl Owner {
     /// The project of the current worktree, or its environment, which it must have
-    /// then.
-    async fn find(is_environment: bool) -> Result<Self, Error> {
+    /// then. The config is the one that this worktree uses.
+    async fn find(is_environment: bool) -> Result<(Self, Config), Error> {
         if !is_environment {
-            return Ok(Self::new(&in_force().await?.config, None));
+            let config = in_force().await?.config;
+            return Ok((Self::new(&config, None), config));
         }
         let root = git::root().await?;
         let (environment, chosen) = state::State::of(&root).await?.attached(&root)?;
         let config = config::in_force(&root, chosen.as_deref()).await?.config;
-        Ok(Self::new(&config, Some(environment)))
+        Ok((Self::new(&config, Some(environment)), config))
     }
 
     fn new(config: &Config, environment: Option<String>) -> Self {
@@ -108,7 +112,7 @@ pub(super) async fn set(name: Option<VaultName>, is_environment: bool) -> Result
     let Some(name) = name else {
         return set_missing().await;
     };
-    let owner = Owner::find(is_environment).await?;
+    let (owner, config) = Owner::find(is_environment).await?;
     let typed = if io::stdin().is_terminal() {
         let mut terminal = open_terminal()?;
         ask(&mut terminal, &owner, &name, "")?
@@ -123,6 +127,7 @@ pub(super) async fn set(name: Option<VaultName>, is_environment: bool) -> Result
         owner,
         stored: vec![name],
         skipped: Vec::new(),
+        has_env_files: has_env_files(&config),
     })
 }
 
@@ -138,6 +143,7 @@ async fn set_missing() -> Result<Set, Error> {
         owner,
         stored: Vec::new(),
         skipped: Vec::new(),
+        has_env_files: has_env_files(&config),
     };
     let Some(first) = missing.first() else {
         return Ok(set);
@@ -182,7 +188,7 @@ pub(super) async fn list_values() -> Result<List, Error> {
 }
 
 pub(super) async fn remove(name: VaultName, is_environment: bool) -> Result<Remove, Error> {
-    let owner = Owner::find(is_environment).await?;
+    let (owner, _) = Owner::find(is_environment).await?;
     let removed = client::remove_vault_value(owner.scope(), name.clone()).await?;
     Ok(Remove {
         owner,
@@ -205,6 +211,11 @@ pub(super) async fn missing(
     } else {
         Vec::new()
     })
+}
+
+fn has_env_files(config: &Config) -> bool {
+    let mut namespaces = config.namespaces.values();
+    namespaces.any(|namespace| !namespace.env_files.is_empty())
 }
 
 fn gaps(standings: &[Standing]) -> Vec<NoVaultValue> {
@@ -284,6 +295,7 @@ impl fmt::Display for Set {
             owner,
             stored,
             skipped,
+            has_env_files,
         } = self;
         match (stored.is_empty(), skipped.is_empty()) {
             (true, true) => write!(
@@ -299,7 +311,11 @@ impl fmt::Display for Set {
                 list(stored),
                 list(skipped)
             ),
+        }?;
+        if *has_env_files && !stored.is_empty() {
+            f.write_str("\n`wtctl attach` writes what is stored into the env files of a worktree")?;
         }
+        Ok(())
     }
 }
 

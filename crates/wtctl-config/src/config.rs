@@ -3,11 +3,12 @@ use std::fmt;
 
 use wtctl_model::{Generator, Id, ResourceName, Setting, SettingText, VariableName};
 
+use crate::env_file::EnvFile;
 use crate::pattern::Pattern;
 use crate::template::Template;
 
 /// What the config of a project says.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     /// The root config, as a message names it.
     pub file: String,
@@ -21,19 +22,21 @@ pub struct Config {
 }
 
 /// One app of the project.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Namespace {
     /// Its folder below the root of the worktree, with `/` between the parts,
     /// or `.` for the root.
     pub path: String,
     pub variables: BTreeMap<String, Value>,
+    /// The files that all of these are written into.
+    pub env_files: Vec<EnvFile>,
     pub resources: BTreeMap<String, Resource>,
     /// What to copy from the main checkout, although git does not track it.
     pub copy: Vec<Pattern>,
 }
 
 /// Something that an environment owns, as the config declares it.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Resource {
     pub kind: String,
     /// All others.
@@ -88,7 +91,7 @@ pub enum Node<'a> {
 }
 
 /// Where the value of a variable comes from.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Value {
     /// It is in the config.
     Text(Template),

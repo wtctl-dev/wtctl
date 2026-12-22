@@ -26,11 +26,12 @@ context: |
   cleanup. Adapters call each tool's own CLI, return values and never call
   each other.
 
-  wtctl only modifies or removes resources it created and recorded. Commands
-  are safe to re-run, and destructive operations need a confirmation or an
-  explicit flag. The one exception is `wtctl attach`, which removes a resource
-  that the config no longer has, and creates one whose settings changed from
-  scratch. It says so.
+  wtctl only modifies or removes resources it created and recorded. The one
+  exception is an env file that the config names, which wtctl replaces whoever
+  wrote it. Commands are safe to re-run, and destructive operations need a
+  confirmation or an explicit flag. The one exception to that is `wtctl
+  attach`, which removes a resource that the config no longer has, and creates
+  one whose settings changed from scratch. It says so.
 
   Use the project vocabulary: project, environment, resource, adapter,
   namespace, start state, golden copy, pool, lease, hook, project config,

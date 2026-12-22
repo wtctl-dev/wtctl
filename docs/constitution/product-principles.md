@@ -5,7 +5,8 @@ Every design and every change must keep these.
 ## Safe by default
 
 - wtctl only modifies or removes resources it created, and it records every
-  one.
+  one. The one exception is an env file that the config names, which wtctl
+  replaces whoever wrote it.
 - After a crash, the recorded state is enough to find and remove what was left
   behind.
 - Commands are safe to re-run. A repeated command either completes the work or

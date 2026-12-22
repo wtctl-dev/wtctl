@@ -5,6 +5,7 @@ use serde_saphyr::Spanned;
 use wtctl_model::Id;
 
 use super::copy::copy;
+use super::env_files::{DeclaredEnvFile, env_files};
 use super::folder::{Folder, folder};
 use super::namespaces::{DeclaredNamespace, Namespaces, namespace_name};
 use super::report::Report;
@@ -24,6 +25,7 @@ pub(super) struct Root {
     pub(super) include: Option<(u64, Include)>,
     pub(super) namespace: Option<(u64, Option<String>)>,
     pub(super) variables: Option<(u64, BTreeMap<String, DeclaredVariable>)>,
+    pub(super) env_files: Option<(u64, Vec<DeclaredEnvFile>)>,
     pub(super) resources: Option<(u64, BTreeMap<String, DeclaredResource>)>,
     pub(super) copy: Option<(u64, Vec<Pattern>)>,
 }
@@ -42,10 +44,12 @@ impl Root {
         }
         let namespace = self.namespace.as_ref().map(|(line, _)| *line);
         let variables = self.variables.as_ref().map(|(line, _)| *line);
+        let env_files = self.env_files.as_ref().map(|(line, _)| *line);
         let resources = self.resources.as_ref().map(|(line, _)| *line);
         let copy = self.copy.as_ref().map(|(line, _)| *line);
         let content = [
             ("variables", variables),
+            ("env_files", env_files),
             ("resources", resources),
             ("copy", copy),
         ];
@@ -141,6 +145,7 @@ impl Section for Root {
                 let resources = section(Resources::default(), values, report)?;
                 self.resources = Some((line, resources.by_name));
             }
+            "env_files" => self.env_files = Some((line, env_files(values, report)?)),
             "copy" => self.copy = Some((line, copy(values, report)?)),
             _ => unknown(line, values, report)?,
         }
@@ -398,6 +403,20 @@ mod tests {
                 refused_by: Both,
             },
             Case {
+                text: path(".git"),
+                line: Some(5),
+                key: "namespaces.app.path",
+                words: "is in `.git`",
+                refused_by: Both,
+            },
+            Case {
+                text: path("a/.Wtctl/b"),
+                line: Some(5),
+                key: "namespaces.app.path",
+                words: "is in `.wtctl`",
+                refused_by: Both,
+            },
+            Case {
                 text: config("  a: {path: apps/web}\n  b:\n    path: ./apps/web/\n"),
                 line: Some(6),
                 key: "namespaces.b.path",
@@ -439,6 +458,20 @@ mod tests {
                 line: Some(2),
                 key: "copy",
                 words: "`namespaces`",
+                refused_by: Both,
+            },
+            Case {
+                text: root("env_files: [.env]\nnamespaces: {a: {path: .}}"),
+                line: Some(2),
+                key: "env_files",
+                words: "`namespaces`",
+                refused_by: Both,
+            },
+            Case {
+                text: root("include: [web]\nenv_files: [.env]"),
+                line: Some(3),
+                key: "env_files",
+                words: "add `namespace`",
                 refused_by: Both,
             },
             Case {

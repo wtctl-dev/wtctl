@@ -1,4 +1,5 @@
 use super::report::Place;
+use crate::name::working_folder;
 
 /// A folder, and where a config names it.
 #[derive(Clone)]
@@ -25,6 +26,11 @@ pub(super) fn folder(written: &str) -> Result<String, String> {
     if parts.contains(&"..") {
         return Err(format!(
             "`{written}` holds `..`; write it relative to the root of the worktree"
+        ));
+    }
+    if let Some(folder) = working_folder(&parts) {
+        return Err(format!(
+            "`{written}` is in `{folder}`, which is not for apps; choose another folder"
         ));
     }
     Ok(if parts.is_empty() {

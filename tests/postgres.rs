@@ -231,6 +231,19 @@ fn a_database_lives_as_long_as_its_environment() {
 }
 
 #[test]
+fn a_database_that_is_gone_is_named_although_an_env_file_fails() {
+    let world = World::new(DEV);
+    world.attach();
+    let config = format!("project: {}\nnamespace: api\nenv_files: [.env]\n", world.id);
+    fs::write(world.project.join("wtctl.yaml"), config).unwrap();
+    fs::create_dir(world.project.join(".env")).unwrap();
+    let failed = world.wtctl(&["attach"]).code(1);
+    let gone = "warning: the resource api.dev was removed";
+    assert_says(&failed, &["error[environment_file_failed]", gone]);
+    world.assert_nothing_is_left();
+}
+
+#[test]
 fn an_environment_can_have_two_databases_and_an_app_can_make_more() {
     let world = World::new("dev: {kind: postgres}, test: {kind: postgres}");
     world.attach();

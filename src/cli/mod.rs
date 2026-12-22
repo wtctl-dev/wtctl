@@ -26,6 +26,7 @@ mod rotate;
 mod schema;
 mod server;
 mod service;
+mod skill;
 mod state;
 mod status;
 mod table;
@@ -42,7 +43,7 @@ use std::process::ExitCode;
 use serde::Serialize;
 use wtctl_model::ErrorCode;
 
-use args::{Command, Request, ServerCommand, Switch, VaultCommand};
+use args::{Command, Request, ServerCommand, SkillCommand, Switch, VaultCommand};
 use attach::Attach;
 use cleanup::Cleanup;
 use detach::Detach;
@@ -115,6 +116,10 @@ pub(crate) async fn run(args: &[OsString]) -> Outcome {
         },
         Command::Schema => output::success(&schema::schema(), format),
         Command::Validate => report(validate::validate().await, format),
+        Command::Skill { command } => match command {
+            SkillCommand::Install { agents } => report(skill::install(agents).await, format),
+            SkillCommand::Remove(which) => report(skill::remove(which), format),
+        },
         Command::Server { command: None } => return Outcome::RunServer(format),
         Command::Server {
             command: Some(command),

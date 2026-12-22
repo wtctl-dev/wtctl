@@ -1,13 +1,14 @@
-//! Everything that differs between operating systems: where wtctl keeps its
-//! files, the lock that keeps a second server out, the local endpoint that
+//! Everything that differs between operating systems: where the home folder is, and where
+//! wtctl keeps its files, the lock that keeps a second server out, the local endpoint that
 //! only its owner can use, the signals that ask a program to stop, what makes a
 //! program independent of whoever started it, how a program takes the place of
 //! this one, how to find out whether a port is in use, and what it takes to have
 //! the server started at login. It also holds the number that tells a file from its
 //! copy, the form that a path has outside wtctl, files that only their owner can
-//! open, how to ask on a terminal for what it must not show, and how to discard what was
-//! typed there before a question. And it copies files, sharing their data with the original
-//! where the file system can, and removes folders that are not writable.
+//! open, how to ask on a terminal for what it must not show, how to leave one as it was after
+//! a list, and how to discard what was typed there before a question. And it copies files,
+//! sharing their data with the original where the file system can, and removes folders that
+//! are not writable.
 //!
 //! It knows nothing about what is said over the endpoint, and it does not
 //! print.
@@ -18,6 +19,7 @@ mod detach;
 mod directories;
 mod endpoint;
 mod file_number;
+mod hidden_cursor;
 mod hidden_input;
 mod lock;
 mod log_file;
@@ -27,6 +29,7 @@ mod private_file;
 mod remove;
 mod replace;
 mod signals;
+mod terminal;
 mod typed_ahead;
 
 pub use auto_start::{Content, ContentError, Harmless, Invocation, Registration};
@@ -35,9 +38,10 @@ pub use copy::{
     make_folder_writable,
 };
 pub use detach::detach;
-pub use directories::{Directories, NoDirectories};
+pub use directories::{Directories, NoDirectories, home};
 pub use endpoint::{Caller, ConnectError, Listener, Stream, connect};
 pub use file_number::file_number;
+pub use hidden_cursor::HiddenCursor;
 pub use hidden_input::{AskError, HiddenInput};
 pub use lock::{AutoStartLock, ServerLock};
 pub use log_file::open_log;

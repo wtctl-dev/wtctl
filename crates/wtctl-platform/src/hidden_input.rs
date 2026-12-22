@@ -1,4 +1,3 @@
-use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::sync::Arc;
 use std::thread;
@@ -6,11 +5,11 @@ use std::time::Duration;
 
 use rustix::io::ioctl_fionread;
 use rustix::termios::{
-    LocalModes, OptionalActions, QueueSelector, SpecialCodeIndex, SpecialCodes, Termios, tcflush,
-    tcgetattr, tcsetattr,
+    LocalModes, OptionalActions, QueueSelector, SpecialCodeIndex, SpecialCodes, tcflush, tcsetattr,
 };
 
 use crate::signals::EndSignals;
+use crate::terminal::Terminal;
 
 /// The terminal that this process was started from, which shows nothing of what is
 /// typed for as long as this exists.
@@ -20,13 +19,6 @@ use crate::signals::EndSignals;
 #[derive(Debug)]
 pub struct HiddenInput {
     terminal: Arc<Terminal>,
-}
-
-#[derive(Debug)]
-struct Terminal {
-    file: File,
-    /// How the terminal was set.
-    before: Termios,
 }
 
 /// Why there is no answer to a question. It does not hold what was typed.
@@ -44,9 +36,8 @@ impl HiddenInput {
     /// Call it in the async runtime. From then on, a signal that ends this process,
     /// such as that of Ctrl-C, sets the terminal back first.
     pub fn open() -> io::Result<Self> {
-        let file = OpenOptions::new().read(true).write(true).open("/dev/tty")?;
-        let before = tcgetattr(&file)?;
-        let mut hidden = before.clone();
+        let terminal = Arc::new(Terminal::open()?);
+        let mut hidden = terminal.before.clone();
         // A terminal that waits for whole lines cuts a long one without a word: macOS
         // after 1,024 bytes, and Linux after 4,096. `IEXTEN` is for more keys with a
         // meaning, some of which macOS would take out of the text.
@@ -58,20 +49,11 @@ impl HiddenInput {
         hidden.special_codes[SpecialCodeIndex::VTIME] = 0;
 
         // They are caught before there is anything to set back.
-        let mut signals = EndSignals::new()?;
-        let input = Self {
-            terminal: Arc::new(Terminal { file, before }),
-        };
+        let signals = EndSignals::new()?;
+        let input = Self { terminal };
         tcsetattr(&input.terminal.file, OptionalActions::Flush, &hidden)?;
-        // It is never stopped, because nothing else ends this process on a signal now.
-        let terminal = Arc::clone(&input.terminal);
-        tokio::spawn(async move {
-            let caught = signals.received().await;
-            terminal.restore();
-            // The line of the question has no end yet.
-            let _ = (&terminal.file).write_all(b"\n");
-            caught.end_process();
-        });
+        // The line of the question has no end yet.
+        input.terminal.restore_on(signals, "\n");
         Ok(input)
     }
 
@@ -145,11 +127,6 @@ impl Terminal {
             0 => Err(io::ErrorKind::UnexpectedEof.into()),
             count => Ok(count),
         }
-    }
-
-    fn restore(&self) {
-        // What is still to be read goes, so that no shell runs it.
-        let _ = tcsetattr(&self.file, OptionalActions::Flush, &self.before);
     }
 }
 

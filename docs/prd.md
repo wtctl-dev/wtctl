@@ -90,7 +90,7 @@ Out of scope, in addition to the list in
 ### Setting up a project
 
 1. The developer runs `wtctl init`. It writes a starter project config, with
-   the ID of the project, and the agent skill.
+   the ID of the project.
 2. The developer edits the config: which resources the project needs, which
    variables the app reads, and which hooks to run.
 3. The developer changes the app's own configuration to read those variables
@@ -99,8 +99,11 @@ Out of scope, in addition to the list in
    key, in the vault.
 5. The developer runs `wtctl attach` in the main checkout. The main checkout
    gets its own environment, with new resources.
-6. The config and the skill are committed. A teammate who clones the
-   repository runs step 4 and step 5 only.
+6. The config is committed. A teammate who clones the repository runs step 4
+   and step 5 only.
+
+Each developer also runs `wtctl skill install` once on a machine. It teaches
+the coding agents there to use wtctl, in every project.
 
 ### An agent starts work
 
@@ -625,18 +628,18 @@ it must achieve.
 ### Agents
 
 - **AGT-1** (phase 1). wtctl carries an agent skill in the standard
-  `SKILL.md` format. A subcommand writes it into the repository, where it is
-  committed, and refreshes it after wtctl is upgraded.
+  `SKILL.md` format. A subcommand installs it in the home folder, for each
+  coding agent that the developer chooses, and removes it. The skill belongs
+  to the machine, as wtctl does, and is not committed.
 - **AGT-2** (phase 1). The skill tells the agent to check that its worktree
   has an environment, to attach one before running anything, to run commands
   through wtctl, and to give the environment back with `wtctl detach --yes`
-  when the user says the task is finished. To change the config, it tells the
-  agent to read `wtctl schema` and to run `wtctl validate` afterwards.
-- **AGT-3** (phase 1). The skill states the oldest wtctl version it works
-  with. With an older binary, wtctl is not used and the user is asked to
-  upgrade.
-- **AGT-4** (phase 1). wtctl warns when the committed skill is older than the
-  binary, so someone refreshes it.
+  when the user says the task is finished. When a command asks for it, the
+  agent also starts or restarts the server. To change the config, the skill
+  tells the agent to read `wtctl schema` and to run `wtctl validate`
+  afterwards.
+- **AGT-4** (phase 1). When the server starts, it brings every installed copy
+  of the skill up to date, so that the skill matches wtctl after an upgrade.
 - **AGT-5** (phase 1). For harnesses with a worktree setup hook, the
   documentation gives a one-line snippet that runs `wtctl attach`.
 - **AGT-6** (phase 1). wtctl ships documented and tested sandbox settings for

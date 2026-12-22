@@ -46,8 +46,7 @@ pub(super) fn confirm(losses: &[Loss]) -> Result<(), Error> {
         let losses = losses.iter().map(|loss| format!("{begin} {loss}\n"));
         losses.collect::<String>()
     };
-    // The question would be in a file, and the command would seem to hang.
-    if !(io::stdin().is_terminal() && io::stderr().is_terminal()) {
+    if !can_ask() {
         return Err(Error::NoTerminal(format!(
             "there is no terminal to ask on; add `--yes` to go on without a question\n{}",
             list("This would remove").trim_end()
@@ -64,11 +63,19 @@ pub(super) fn confirm(losses: &[Loss]) -> Result<(), Error> {
         .and_then(|()| block_in_place(|| is_yes(&mut io::stdin().lock())));
     match answer {
         Ok(true) => Ok(()),
-        Ok(false) => Err(Error::NotConfirmed("the answer was not yes")),
+        Ok(false) => Err(Error::NotConfirmed(
+            "nothing was removed, because the answer was not yes",
+        )),
         Err(error) => Err(Error::NoTerminal(format!(
             "cannot ask on the terminal: {error}"
         ))),
     }
+}
+
+/// Whether there is somebody to ask. With one of the two in a file, the question would be there,
+/// and the command would seem to hang.
+pub(super) fn can_ask() -> bool {
+    io::stdin().is_terminal() && io::stderr().is_terminal()
 }
 
 /// Reads one line, and returns whether it is a yes.

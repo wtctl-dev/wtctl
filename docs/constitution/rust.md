@@ -33,6 +33,7 @@ crates/
   wtctl-exec/
   wtctl-adapters/
   wtctl-registry/
+  wtctl-skill/
 ```
 
 ### The application
@@ -54,6 +55,7 @@ crates/
 | `wtctl-exec` | Running external programs. It is the only place a process is started. | model, platform |
 | `wtctl-adapters` | The adapter trait and the built-in adapters. Each brings the JSON Schema for the settings of its kind. | model, exec |
 | `wtctl-registry` | Durable state, the allocation of ports and IDs, and the vault: the key and the encryption of secret values. | model, platform |
+| `wtctl-skill` | The skill that teaches coding agents to use wtctl: its text, the agents it can be installed for, and its files in the home folder. | nothing |
 
 - A crate never depends on the application, and never on a crate outside its
   "may depend on" column.

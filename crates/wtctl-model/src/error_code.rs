@@ -70,6 +70,10 @@ pub enum ErrorCode {
     NotConfirmed,
     /// The program that the command was given cannot be started.
     ExecFailed,
+    /// Something that wtctl did not write is where the agent skill belongs.
+    SkillExists,
+    /// The agent skill cannot be read, written or removed.
+    SkillFailed,
 }
 
 impl ErrorCode {
@@ -110,6 +114,8 @@ impl ErrorCode {
             Self::NoTerminal => "no_terminal",
             Self::NotConfirmed => "not_confirmed",
             Self::ExecFailed => "exec_failed",
+            Self::SkillExists => "skill_exists",
+            Self::SkillFailed => "skill_failed",
         }
     }
 
@@ -151,7 +157,9 @@ impl ErrorCode {
             | Self::VaultValueInvalid
             | Self::NoTerminal
             | Self::NotConfirmed
-            | Self::ExecFailed => 1,
+            | Self::ExecFailed
+            | Self::SkillExists
+            | Self::SkillFailed => 1,
         }
     }
 }

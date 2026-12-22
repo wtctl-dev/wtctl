@@ -4,9 +4,10 @@ wtctl (worktree control) gives every git worktree its own complete development
 environment, so several coding agents or developers can work on one repository
 in parallel without colliding.
 
-> **Status: early development.** Nothing here is usable yet. The repository
-> holds the project scaffold, and the first phase is being specified. This
-> README describes what wtctl is being built to do.
+> **Status: early development.** There is no release yet, and anything may
+> still change. The commands that this README shows work today in a wtctl that
+> you [build from source](#building-from-source). The list of what wtctl will
+> do also holds what is planned, such as hooks and pooling.
 
 Website: [wtctl.dev](https://wtctl.dev)
 
@@ -45,8 +46,9 @@ stack.
   create, lease, return and destroy.
 - **Pooling.** Worktrees can be kept and reused, so dependencies and build
   caches stay warm.
-- **Agent support.** Every command can print machine-readable output, and an
-  agent skill ships with the CLI.
+- **Agent support.** Every command can print machine-readable output, and wtctl
+  installs [a skill](#teach-your-coding-agents) that teaches coding agents to
+  use it.
 
 wtctl does not start or supervise your application. You start the app as you
 would in any repository. wtctl does start backing services, such as a database,
@@ -167,6 +169,30 @@ that is used. `${root.PORT}` is the default value everywhere, and
 **A generated value is shared unless the variant has a generator too.** Without
 its own `PORT`, the tests would run on the port of the app. `wtctl rotate`
 replaces the values of the app and of all its variants.
+
+## Teach your coding agents
+
+wtctl carries an agent skill. With it, an agent such as Claude Code or Codex
+attaches its worktree, runs the app and its tests through wtctl, and leaves the
+environment in place until you say that the task is finished. Install it once on
+your machine, for every project:
+
+```sh
+wtctl skill install                          # tick your agents in a list
+wtctl skill install --agents claude,codex    # or name them; this removes none
+wtctl skill remove --agents codex            # or --all
+```
+
+The skill goes into the folders in your home folder where agents look for skills,
+such as `~/.claude/skills/wtctl`. Many agents share `~/.agents/skills`, so what is
+installed for one of them is there for all. `wtctl skill install --help` lists the
+names. For an agent that is not among them and reads the shared folder, use
+`other`.
+
+After an upgrade of wtctl, the skill is brought up to date when the server is
+started again, as by `wtctl server restart`. **Changes that you made to the file
+are then lost.** To keep a version of your own, remove the line `generated-by`
+from it. wtctl then leaves the file alone.
 
 ## Roadmap
 

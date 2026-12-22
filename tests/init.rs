@@ -42,6 +42,7 @@ created [DIR]/project/wtctl.yaml
 its project ID is [..]
 its base branch is main, because git knows no default branch of origin
 commit the file; every worktree follows the version that is committed on main
+run `wtctl skill install` to teach your coding agents to use wtctl
 
 "#]])
         .stderr_eq(str![""]);
@@ -115,6 +116,7 @@ created [DIR]/project/wtctl.yaml
 its project ID is [..]
 its base branch is development, as given
 commit the file; every worktree follows the version that is committed on development
+run `wtctl skill install` to teach your coding agents to use wtctl
 
 "#]]);
     assert_eq!(setting(&repository, "base_branch"), r#""development""#);
@@ -143,6 +145,7 @@ created [DIR]/clone/wtctl.yaml
 its project ID is [..]
 its base branch is master, the default branch of origin
 commit the file; every worktree follows the version that is committed on master
+run `wtctl skill install` to teach your coding agents to use wtctl
 
 "#]]);
     assert_eq!(setting(&clone, "base_branch"), r#""master""#);
@@ -202,10 +205,7 @@ fn an_existing_config_is_left_alone() {
 
         let again = sandbox.wtctl_in(&repository, &["init"]).code(0);
         let printed = String::from_utf8_lossy(&again.get_output().stdout).into_owned();
-        assert!(
-            printed.ends_with(&format!("/project/{name}\n")),
-            "{printed}"
-        );
+        assert!(printed.contains(&format!("/project/{name}\n")), "{printed}");
         sandbox
             .wtctl_in(&repository, &["init", "--json"])
             .code(0)
@@ -256,6 +256,7 @@ fn a_config_on_the_base_branch_is_not_joined_by_another() {
         .code(0)
         .stdout_eq(str![[r#"
 there is a config already: main:wtctl.yml
+run `wtctl skill install` to teach your coding agents to use wtctl
 
 "#]]);
     sandbox
@@ -402,4 +403,34 @@ fn a_command_needs_git() {
 error[git_failed]: git was not found; install it, or add its folder to the PATH
 
 "#]]);
+}
+
+#[test]
+fn init_names_the_skill_until_an_agent_has_it() {
+    let sandbox = Sandbox::new();
+    let repository = sandbox.repository("project", "main");
+    sandbox.commit(&repository);
+
+    // The first one creates the config, and the second one finds it.
+    for _ in 0..2 {
+        let output = sandbox.wtctl_in(&repository, &["init"]).code(0);
+        let printed = String::from_utf8_lossy(&output.get_output().stdout).into_owned();
+        assert!(printed.contains("`wtctl skill install`"), "{printed}");
+        assert!(!sandbox.path.join("home").exists());
+    }
+
+    sandbox
+        .wtctl(&["skill", "install", "--agents", "kiro"])
+        .code(0);
+    sandbox
+        .wtctl_in(&repository, &["init"])
+        .code(0)
+        .stdout_eq(str![[r#"
+there is a config already: [DIR]/project/wtctl.yaml
+
+"#]]);
+    fs::remove_file(repository.join("wtctl.yaml")).unwrap();
+    let output = sandbox.wtctl_in(&repository, &["init"]).code(0);
+    let printed = String::from_utf8_lossy(&output.get_output().stdout).into_owned();
+    assert!(!printed.contains("skill"), "{printed}");
 }

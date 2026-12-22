@@ -1,0 +1,46 @@
+{
+  "description": "A database of its own on a Postgres server that already runs, with a role that owns it.",
+  "type": "object",
+  "properties": {
+    "kind": true,
+    "server": {
+      "description": "The server that the database is on. Whatever is left out is as `psql` has it in the shell, so without `server`, it is the one that `psql` reaches.",
+      "type": ["object", "null"],
+      "properties": {
+        "host": {
+          "description": "The name or the address of the server, or the folder of its Unix socket.",
+          "type": ["string", "number", "null"],
+          "examples": ["localhost"]
+        },
+        "port": {
+          "description": "The port of the server.",
+          "type": ["integer", "string", "null"],
+          "minimum": 1,
+          "maximum": 65535,
+          "pattern": "^([0-9]+|.*\\$\\{.*)?$",
+          "examples": [5433, "${shell.DB_PORT}"]
+        },
+        "user": {
+          "description": "The user that creates the database and the role. It has to be a superuser.",
+          "type": ["string", "number", "boolean", "null"],
+          "examples": ["postgres"]
+        },
+        "password": {
+          "description": "The password of the user. The config is committed, so it belongs in the vault.",
+          "type": ["string", "number", "boolean", "null"],
+          "examples": ["${vault.PG_PASSWORD}"]
+        }
+      },
+      "additionalProperties": false,
+      "examples": [
+        { "port": 5433 },
+        { "host": "localhost", "user": "postgres", "password": "${vault.PG_PASSWORD}" }
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "examples": [
+    { "kind": "postgres" },
+    { "kind": "postgres", "server": { "port": 5433 } }
+  ]
+}

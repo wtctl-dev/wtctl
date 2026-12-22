@@ -26,16 +26,22 @@ server.
 ### 1. Running psql
 
 ```
-psql -X -w -At -v ON_ERROR_STOP=1 -d postgres [-h host] [-p port] [-U user]
+psql -X -w -q -At -v ON_ERROR_STOP=1 -d postgres [-h host] [-p port] [-U user]
 ```
 
 - `-X` leaves out the `.psqlrc` of the developer, whose settings could change the output. `-w` never asks
   for a password.
+- `-q` leaves out the name of each statement that was run.
 - The statements go in on standard input. A password in them is then not in the list of processes.
 - The password of the user goes in as `PGPASSWORD`, in the environment of that one process.
 - `PGCONNECT_TIMEOUT` is set to 10 seconds unless the shell has it, so that a wrong host does not hang.
 - It connects to the database `postgres`. Without a name, `psql` takes that of the user, which often
   does not exist.
+
+For `psql`, an address counts more than a host, whether it is in `PGHOSTADDR` or in a service. So whenever
+wtctl gives a host, it also gives an empty `hostaddr`, which leaves both out. The password of a service
+counts more than `PGPASSWORD`, so `PGSERVICE` is taken away when the host, the port, the user and the
+password are all known.
 
 `-h`, `-p` and `-U` are given only for what the settings or the record have. The rest is up to `psql`:
 its variables, its service file and its password file.
@@ -48,13 +54,16 @@ its variables, its service file and its password file.
 socket, `HOST` is the folder of the socket. The record has these three, the name, and whether there was a
 password in the settings. From then on, all three are given to `psql`.
 
+With `PGHOSTADDR` in the shell and no `host` in the settings, the address becomes the host. `psql` goes there,
+and `HOST` would hold only the name that belongs to it, which can lead to another server.
+
 The password that `psql` found by itself, in `PGPASSWORD` or in a file, is not recorded, because wtctl
 cannot see which one was used. `cleanup` in a shell without it then fails to connect, and warns. Whoever
 wants to avoid this stores the password in the vault and refers to it.
 
 ### 3. The steps
 
-`check`, once for each server:
+`check`, for each resource:
 
 1. Is there a `psql`?
 2. Does it connect?
@@ -65,7 +74,8 @@ When `server` refers to an output of another resource, only the first step is do
 `create`:
 
 1. If there is no role, create it. If there is, set its password and rights.
-2. If there is no database, create it, with the role as its owner.
+2. If there is no database, create it, with the role as its owner. It is a copy of `template0`, which is always
+   empty. `template1` can have tables in it, and cannot be copied while somebody is connected to it.
 3. Connect as the role, with the address from the outputs.
 
 `renew` does the first and the third step. `remove`:
@@ -115,7 +125,8 @@ The password is a generated text of 32 characters, and secret.
 
 A server writes a statement that failed to its log, and some write every statement. With a password in it,
 this would leave the password there. So each run that sets one first turns off `log_statement`,
-`log_min_error_statement` and `log_min_duration_statement` for its own session, which a superuser may do.
+`log_min_error_statement`, `log_min_duration_statement` and the two settings that log a sample of the
+statements, for its own session, which a superuser may do.
 
 What `psql` says on standard error becomes the reason in the message. It repeats a statement only for a
 mistake in its syntax, and the adapter takes the password out of the text all the same.
@@ -136,13 +147,24 @@ default, and nothing else would change.
 
 - **In the plain run:** the settings, the schema, the outputs with a socket, an IPv6 address and a name, the
   statements for a name with a hyphen, and through the binary, a missing `psql`.
-- **With `test-postgres`:** one test for each scenario that needs a server. The server is the one that `psql`
-  reaches, and the tests need a superuser there. They run with a server in a container and with a native
-  one, because only the second has a socket.
+- **With `test-postgres`:** one test for each scenario that needs a server. They check what wtctl does
+  through `psql`, and not how `psql` connects. The server is the one that `psql` reaches, and the tests need
+  a superuser there. They know nothing of Docker.
 - The whole way is tested once: `attach` in two worktrees, a table in one, `rotate`, a changed setting, and
   `detach`.
-- A server with few rights, one that listens only on its socket, and one that is stopped are set up by the
-  tests themselves where that is possible with roles, and tried by hand otherwise.
+- A user with few rights is a role that the test creates. A server that cannot be reached is a port where
+  nothing listens.
+
+`scripts/test-postgres.sh` gives the tests a server, so that only Docker and `psql` have to be installed. It
+starts a `postgres:17` container with a name of its own, on a free port of `127.0.0.1` and without a lasting
+volume. It waits for the server, sets `PGHOST`, `PGPORT`, `PGUSER` and `PGPASSWORD`, runs the tests, and
+removes the container, also when they fail. Whoever has a server runs the tests without the script.
+
+One test connects through a socket, for a server that `psql` reaches and the app does not. The script shares
+the folder of the container's socket and names it in `WTCTL_TEST_POSTGRES_SOCKET`. The test gives this folder
+to `psql` as its host, with port 5432, where the container does not listen on `localhost`. Whoever runs the
+tests without the script sets the variable too. Docker on macOS cannot share a socket like this, so the test
+needs another way there.
 
 A test removes its databases and roles, also when it fails.
 

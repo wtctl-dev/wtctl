@@ -12,9 +12,11 @@ publish = false
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+wtctl-exec.workspace = true
 wtctl-model.workspace = true
 
 [dev-dependencies]
+jsonschema.workspace = true
 tokio.workspace = true
 
 [lints]

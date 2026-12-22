@@ -1325,10 +1325,12 @@ dependencies = [
 name = "wtctl-adapters"
 version = "0.1.0"
 dependencies = [
+ "jsonschema",
  "serde",
  "serde_json",
  "thiserror",
  "tokio",
+ "wtctl-exec",
  "wtctl-model",
 ]
 

@@ -173,7 +173,7 @@ its place. This section says where tests go and how they run.
 
   | Feature | Needs | Run with |
   | --- | --- | --- |
-  | `test-postgres` | A Postgres server | `cargo test --features test-postgres` |
+  | `test-postgres` | A Postgres server and `psql` | `scripts/test-postgres.sh`, which starts a server in Docker, or `cargo test --features test-postgres` |
   | `test-docker` | Docker | `cargo test --features test-docker` |
   | `test-apps` | The example apps' toolchains | `cargo test --features test-apps` |
 

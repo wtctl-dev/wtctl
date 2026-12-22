@@ -33,6 +33,14 @@ rustix = { workspace = true, features = ["pty", "termios"] }
 snapbox.workspace = true
 tempfile.workspace = true
 
+[features]
+# Each turns on the tests that need a service. See docs/constitution/rust.md.
+test-postgres = []
+
+[[test]]
+name = "postgres"
+required-features = ["test-postgres"]
+
 [lints]
 workspace = true
 

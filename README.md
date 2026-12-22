@@ -51,6 +51,50 @@ wtctl does not start or supervise your application. You start the app as you
 would in any repository. wtctl does start backing services, such as a database,
 when an environment needs its own.
 
+## A database for each worktree
+
+wtctl gives each worktree a database of its own on a Postgres server that
+already runs, natively or in a container. It calls `psql`, which has to be
+installed, and uses the server that `psql` reaches in your shell. This goes in
+`wtctl.yaml`, next to the ID that `wtctl init` gave your project:
+
+```yaml
+project: w8n3r6ty
+namespace: root
+resources:
+  dev: { kind: postgres }
+  test: { kind: postgres }
+variables:
+  DATABASE_URL: ${resource.dev.URL}
+  TEST_DATABASE_URL: ${resource.test.URL}
+```
+
+To name the server in the config, add `server` with any of `host`, `port`,
+`user` and `password`. The config is committed, so store the password with
+`wtctl vault set PG_PASSWORD`:
+
+```yaml
+resources:
+  dev:
+    kind: postgres
+    server: { host: localhost, port: 5433, user: postgres, password: "${vault.PG_PASSWORD}" }
+```
+
+The user has to be a superuser, and the server Postgres 13 or newer.
+
+```sh
+wtctl attach                                  # creates the databases
+wtctl exec sh -c 'psql "$DATABASE_URL"'       # runs a program with the variables
+wtctl rotate                                  # new passwords, same data
+wtctl detach                                  # removes the databases
+```
+
+A database starts empty, so run your migrations with `wtctl exec`. Your app has
+to take the address from its variables. Besides `URL`, a database has `HOST`,
+`PORT`, `NAME`, `USER` and `PASSWORD`. If a framework names its test database
+itself, point it at the one that wtctl made. wtctl never deletes a database that
+your app created. It then leaves the role there too, and says so.
+
 ## Roadmap
 
 The order is planned and may change. The
@@ -77,6 +121,12 @@ supported as Linux. Native Windows has no date yet.
   committed, leaking between environments, or being read by other users. It
   does not hide an environment's secrets from the agent working in that
   worktree, or from any process running as the same user.
+
+- **An app can reach every database on the server.** The role that wtctl makes
+  for a database is a superuser, so that frameworks can create databases and
+  install extensions. An app gets only the address of its own database, but with
+  that role it can change and delete every other one on the same server. Use a
+  server that holds nothing but development data.
 
 wtctl's secrets handling is for local development only.
 
@@ -111,6 +161,7 @@ git clone https://github.com/wtctl-dev/wtctl.git
 cd wtctl
 cargo build
 cargo test
+scripts/test-postgres.sh    # needs Docker and psql
 ```
 
 ## Website

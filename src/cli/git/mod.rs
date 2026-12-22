@@ -12,16 +12,18 @@ pub(super) use selection::Selection;
 /// The base branch of a repository that says nothing about it.
 pub(super) const USUAL_BRANCH: &str = "main";
 
-const VARIABLES: [(&str, Option<&str>); 9] = [
+const VARIABLES: [(&str, Option<&str>); 10] = [
     // Git tells some failures apart only in words.
     ("LC_ALL", Some("C")),
     // In a clone that does not hold every file, git would get a missing one from
     // the remote.
     ("GIT_NO_LAZY_FETCH", Some("1")),
-    // They do not go together with `--literal-pathspecs`.
+    // How git reads a path is up to the arguments. The first three do not go together with
+    // `--literal-pathspecs`, and `check-ignore` refuses to run with the last one.
     ("GIT_GLOB_PATHSPECS", None),
     ("GIT_NOGLOB_PATHSPECS", None),
     ("GIT_ICASE_PATHSPECS", None),
+    ("GIT_LITERAL_PATHSPECS", None),
     // Git sets these for its hooks, and they would take the place of the
     // current folder.
     ("GIT_DIR", None),
@@ -287,6 +289,23 @@ pub(super) async fn files(branch: &Branch, paths: &[String]) -> Result<Texts, Er
         texts.insert(path.to_owned(), text);
     }
     Ok(texts)
+}
+
+/// Whether git ignores a file. It does not ignore one that it tracks.
+pub(super) async fn is_ignored(file: &Path) -> Result<bool, Error> {
+    let (Some(folder), Some(name)) = (file.parent(), file.file_name()) else {
+        return Ok(false);
+    };
+    // Git takes a name that starts with `:` for an instruction, but not a path that does not.
+    let path = Path::new(".").join(name);
+    let args = ["check-ignore", "--quiet", "--"].map(OsStr::new);
+    // From elsewhere, git refuses a file in a submodule.
+    let output = git_in(folder, &[args.as_slice(), &[path.as_os_str()]].concat()).await?;
+    match output.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err(failure(&output)),
+    }
 }
 
 /// Asks git something that it answers with status 1 when there is no such

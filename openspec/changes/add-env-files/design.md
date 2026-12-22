@@ -86,14 +86,20 @@ not read.
 The text is compared with the file first. If they are the same, only the permissions are put right, which
 does not change the modification time. Otherwise the file is made in `.wtctl` with mode 0600 and renamed.
 The rename replaces a link and not what it leads to, and nobody reads half a file. A draft next to the file
-could stay there after a crash, with secrets in it and not ignored by git.
+could stay there after a crash, with secrets in it and not ignored by git. The folder for the draft is made only when
+a file differs, so a worktree that is right already need not be writable.
 
 `write_private_file` in `wtctl-platform` does this with a draft next to the file. It gets a second form that is
 given the place of the draft.
 
 Before that, each folder from the root of the worktree to the file is looked at without following links. A link
 ends the command. If the folder of the namespace is missing, its files are skipped. If a folder below that is
-missing, the path is most likely wrong, so the command fails.
+missing, the path is most likely wrong, so the command fails. An empty folder of a namespace counts as missing: git keeps none, except
+for a submodule that was not fetched, and it does not fetch one into a folder that has a file.
+
+A config is shared, and the file system of macOS ignores case. So `.git` and `.wtctl` are refused in any case, and two
+files that differ only in case are one, on every system. The two folders are refused as the folder of a namespace too,
+because the path of a file starts there.
 
 On Windows, the mode has no meaning, and a file that is open cannot be replaced. Both are behind that one
 function.
@@ -108,9 +114,15 @@ files come after that, so the worktree stays attached.
 
 ### 6. Git
 
-`git --literal-pathspecs check-ignore -z` gets all files at once and prints those that git ignores. It leaves out a
+`git check-ignore --quiet` is asked about each file, and says with its status whether git ignores it. It says no for a
 file that git tracks, also when a pattern covers it, so one question answers both. This was tried with git 2.53.
 Only `attach` asks.
+
+- Each question is asked in the folder of the file. Asked at the root, git refuses a file in a submodule, and an app
+  can be one.
+- `--literal-pathspecs` does not work with this command. The path starts with `./` instead, so that git does not take
+  a name with a `:` at the start for an instruction. `GIT_LITERAL_PATHSPECS`, which git sets for its hooks, is cleared
+  for the same reason.
 
 ### 7. Warnings
 

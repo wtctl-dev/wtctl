@@ -39,17 +39,23 @@ pub fn read_private_file(path: &Path) -> io::Result<Vec<u8>> {
 pub fn write_private_file(path: &Path, content: &[u8]) -> io::Result<()> {
     let mut draft = path.as_os_str().to_owned();
     draft.push(".new");
+    put_private_file(Path::new(&draft), path, content)
+}
+
+/// The same, with the unfinished file at `draft`, which has to be on the same file system. A
+/// link at `path` is replaced, and what it leads to stays as it is.
+pub fn put_private_file(draft: &Path, path: &Path, content: &[u8]) -> io::Result<()> {
     let mut file = OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
         .mode(MODE)
-        .open(&draft)?;
+        .open(draft)?;
     // An attempt that was cut short can have left it there.
     file.set_permissions(Permissions::from_mode(MODE))?;
     file.write_all(content)?;
     file.sync_all()?;
-    fs::rename(&draft, path)?;
+    fs::rename(draft, path)?;
     // The new name is on disk only once its folder is.
     match path.parent() {
         Some(folder) => File::open(folder)?.sync_all(),

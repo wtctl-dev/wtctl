@@ -117,6 +117,13 @@ pub(super) enum Error {
         source: io::Error,
     },
 
+    /// `wtctl rotate` has replaced the values, and there is no way back.
+    #[error(
+        "the values were replaced, but the env files do not have them yet: {0}; run `wtctl attach` \
+         to write them"
+    )]
+    RotatedOnly(Box<Error>),
+
     /// A server in the foreground writes its log on standard error instead.
     #[error(
         "the server could not use its database; the reason is in its log, {}, \
@@ -254,7 +261,9 @@ impl Error {
             Self::NotConfirmed(_) => ErrorCode::NotConfirmed,
             Self::ExecFailed { .. } => ErrorCode::ExecFailed,
             Self::Server { code, .. } => *code,
-            Self::CutShort { source, .. } | Self::AfterWarnings { source, .. } => source.code(),
+            Self::RotatedOnly(source)
+            | Self::CutShort { source, .. }
+            | Self::AfterWarnings { source, .. } => source.code(),
         }
     }
 }

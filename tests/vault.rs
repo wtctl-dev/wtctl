@@ -599,7 +599,7 @@ warning: the vault has no value STRIPE_KEY; store it with `wtctl vault set STRIP
         .wtctl_in(&linked, &["attach", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktree":"[DIR]/linked","environment":"[..]","created":true,"config":null,"warnings":[{"name":"MAIL_TOKEN","message":"the vault has no value MAIL_TOKEN; store it with `wtctl vault set MAIL_TOKEN`"},{"name":"STRIPE_KEY","message":"the vault has no value STRIPE_KEY; store it with `wtctl vault set STRIPE_KEY`"}],"resources":[],"copies":[]}}
+{"schema_version":1,"data":{"worktree":"[DIR]/linked","environment":"[..]","created":true,"config":null,"warnings":[{"name":"MAIL_TOKEN","message":"the vault has no value MAIL_TOKEN; store it with `wtctl vault set MAIL_TOKEN`"},{"name":"STRIPE_KEY","message":"the vault has no value STRIPE_KEY; store it with `wtctl vault set STRIPE_KEY`"}],"resources":[],"copies":[],"env_files":[]}}
 
 "#]])
         .stderr_eq(str![""]);
@@ -620,7 +620,7 @@ warning: the vault has no value MAIL_TOKEN; store it with `wtctl vault set MAIL_
         .wtctl_in(&linked, &["attach", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktree":"[DIR]/linked","environment":"[..]","created":false,"config":null,"warnings":[{"name":"MAIL_TOKEN","message":"the vault has no value MAIL_TOKEN; store it with `wtctl vault set MAIL_TOKEN`"}],"resources":[],"copies":[]}}
+{"schema_version":1,"data":{"worktree":"[DIR]/linked","environment":"[..]","created":false,"config":null,"warnings":[{"name":"MAIL_TOKEN","message":"the vault has no value MAIL_TOKEN; store it with `wtctl vault set MAIL_TOKEN`"}],"resources":[],"copies":[],"env_files":[]}}
 
 "#]]);
 }

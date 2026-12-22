@@ -123,11 +123,15 @@ warn as `env` does. `attach` SHALL NOT warn twice about one value of the vault t
 
 ### Requirement: A file that is right already
 wtctl SHALL leave a file alone whose content is what it would write, so that a program that watches the file
-sees no change.
+sees no change. When every file is right, the command SHALL NOT fail because `.wtctl` cannot be written to.
 
 #### Scenario: Attach is run twice
 - **WHEN** `wtctl attach` is run twice, and nothing has changed in between
 - **THEN** the second run does not change the modification time of the file
+
+#### Scenario: Nothing can be written
+- **WHEN** every env file is right, nothing can be written to `.wtctl`, and `wtctl attach` is run
+- **THEN** the command does not fail because of the env files
 
 ### Requirement: Who can read the file
 Only the user SHALL be able to read and write the file, also when others could do so before.
@@ -164,23 +168,33 @@ that the link leads to. When a folder on the way to it is a symbolic link, the c
 - **THEN** `wtctl attach` fails, and nothing is written in the other folder
 
 ### Requirement: An app that the branch does not have
-When the worktree does not have the folder of a namespace, wtctl SHALL write none of its files, and SHALL NOT
-create the folder.
+When the worktree does not have the folder of a namespace, or the folder is empty, wtctl SHALL write none of its
+files, and SHALL NOT create the folder. Git leaves an empty folder for a submodule that was not fetched.
 
 #### Scenario: An older branch
 - **WHEN** the config in force has `web` in `apps/web` with `env_files: [.env]`, the branch of the worktree has no
   `apps/web`, and `wtctl attach` is run
 - **THEN** the command succeeds, and the worktree has no `apps/web`
 
+#### Scenario: A submodule that was not fetched
+- **WHEN** `apps/web` is a submodule, `web` has `env_files: [.env]`, and `wtctl attach` is run in a new worktree
+- **THEN** the command succeeds, and `apps/web` is still empty
+
 ### Requirement: A file that cannot be written
 When a file cannot be written, the command SHALL fail with the error code `environment_file_failed`, and the
 message SHALL name the path. The file SHALL be as before, or complete. After a failure in `rotate`, the message
-SHALL also say that the values are replaced and that `wtctl attach` writes the files.
+SHALL also say that the values are replaced and that `wtctl attach` writes the files. After a failure in `attach`,
+standard error SHALL also name each resource that was removed.
 
 #### Scenario: There is a folder in its place
 - **WHEN** the root namespace has `env_files: [.env]`, `.env` is a folder, and `wtctl attach` is run
 - **THEN** the command fails with the error code `environment_file_failed`, and the message names `.env`
 - **AND** the worktree is attached
+
+#### Scenario: A resource was removed before
+- **WHEN** a database was taken out of the config, an env file cannot be written, and `wtctl attach` is run
+- **THEN** the command fails with the error code `environment_file_failed`
+- **AND** a line on standard error says that the database was removed
 
 ### Requirement: Env files in the output
 In JSON, `data` of `attach` and `rotate` SHALL also hold `env_files`, a list of objects with the strings `path`,

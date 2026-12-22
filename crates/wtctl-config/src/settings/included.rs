@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use serde::de::MapAccess;
 
 use super::copy::copy;
+use super::env_files::{DeclaredEnvFile, env_files};
 use super::namespaces::namespace_name;
 use super::report::Report;
 use super::resources::{DeclaredResource, Resources};
@@ -15,6 +16,7 @@ use crate::Pattern;
 pub(super) struct Included {
     pub(super) namespace: Option<(u64, Option<String>)>,
     pub(super) variables: BTreeMap<String, DeclaredVariable>,
+    pub(super) env_files: Vec<DeclaredEnvFile>,
     pub(super) resources: BTreeMap<String, DeclaredResource>,
     pub(super) copy: Vec<Pattern>,
 }
@@ -35,6 +37,7 @@ impl Section for Included {
             "resources" => {
                 self.resources = section(Resources::default(), values, report)?.by_name;
             }
+            "env_files" => self.env_files = env_files(values, report)?,
             "copy" => self.copy = copy(values, report)?,
             "project" | "base_branch" | "include" => {
                 report.broken(line, "it belongs in the root config only");

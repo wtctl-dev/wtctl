@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use serde::de::MapAccess;
 
 use super::copy::copy;
+use super::env_files::{DeclaredEnvFile, env_files};
 use super::folder::folder;
 use super::report::Report;
 use super::resources::{DeclaredResource, Resources};
@@ -19,6 +20,7 @@ pub(super) const ONLY_FOR_ROOT: &str = "the name `root` is for the namespace who
 pub(crate) struct DeclaredNamespace {
     pub(crate) path: String,
     pub(crate) variables: BTreeMap<String, DeclaredVariable>,
+    pub(crate) env_files: Vec<DeclaredEnvFile>,
     pub(crate) resources: BTreeMap<String, DeclaredResource>,
     pub(crate) copy: Vec<Pattern>,
 }
@@ -97,6 +99,7 @@ impl Section for OneNamespace {
             "resources" => {
                 self.content.resources = section(Resources::default(), values, report)?.by_name;
             }
+            "env_files" => self.content.env_files = env_files(values, report)?,
             "copy" => self.content.copy = copy(values, report)?,
             _ => unknown(line, values, report)?,
         }

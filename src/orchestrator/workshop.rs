@@ -14,13 +14,18 @@ pub(crate) struct Workshop {
 impl Workshop {
     /// Removes what an earlier run has left there.
     pub(crate) fn open(worktree: &Path) -> io::Result<Self> {
-        let folder = worktree.join(WORKTREE_FOLDER).join("copies");
+        let folder = Self::folder(worktree);
         remove_all(&folder)?;
         create_private_folder(&folder)?;
         Ok(Self {
             worktree: worktree.to_owned(),
             folder,
         })
+    }
+
+    /// Where it is, whether or not it is there.
+    pub(super) fn folder(worktree: &Path) -> PathBuf {
+        worktree.join(WORKTREE_FOLDER).join("copies")
     }
 
     /// Where something with this name can be made.

@@ -22,8 +22,8 @@ the namespace, with `/` between its parts. References SHALL NOT exist in it. In 
 
 ### Requirement: An env file wtctl cannot use
 A config SHALL NOT be valid when a path of `env_files` is empty, is absolute, names the folder of the namespace
-itself, has `..`, `.git` or `.wtctl` as a part, or holds a line break or a NUL character. The message SHALL say
-what is wrong with it.
+itself, has `..`, `.git` or `.wtctl` as a part, or holds a line break or a NUL character. `.git` and `.wtctl`
+SHALL be refused in upper and lower case. The message SHALL say what is wrong with it.
 
 #### Scenario: A file outside the folder
 - **WHEN** `web` has `env_files: [../../.env]`
@@ -33,21 +33,55 @@ what is wrong with it.
 - **WHEN** the root namespace has `env_files: [.git/config]`
 - **THEN** the config is not valid
 
+#### Scenario: A file of git in another case
+- **WHEN** the root namespace has `env_files: [.GIT/config]`
+- **THEN** the config is not valid
+
 #### Scenario: A single text
 - **WHEN** a namespace has `env_files: .env`
 - **THEN** the config is not valid
 - **AND** the message says that it must be a list
 
 ### Requirement: One env file for one namespace
-A config SHALL NOT be valid when `env_files` names the same file twice, in one namespace or in two. The message
-SHALL name the file and both namespaces.
+A config SHALL NOT be valid when `env_files` names the same file twice, in one namespace or in two. Paths that
+differ only in case SHALL count as the same file, on every system. The message SHALL name the file and both
+namespaces.
 
 #### Scenario: A namespace above
 - **WHEN** the root namespace has `env_files: [apps/web/.env]`, and `web` in `apps/web` has `env_files: [./.env]`
 - **THEN** the config is not valid
 - **AND** the message names `apps/web/.env`, `root` and `web`
 
+#### Scenario: Another case
+- **WHEN** a namespace has `env_files: [.env, .ENV]`
+- **THEN** the config is not valid
+
 ## MODIFIED Requirements
+
+### Requirement: The folder of a namespace
+`path` SHALL be the folder of the namespace, relative to the root of the
+worktree, with `/` between its parts. `.` is the root. It SHALL NOT be absolute
+or hold `..`, and SHALL NOT have `.git` or `.wtctl` as a part, in upper or lower
+case. The same SHALL hold for a folder in `include`. Two namespaces SHALL NOT have
+the same folder. One MAY be inside that of another.
+
+#### Scenario: A folder outside the worktree
+- **WHEN** the `path` of a namespace is `../other`
+- **THEN** the config is not valid
+
+#### Scenario: The folder of git
+- **WHEN** the `path` of a namespace is `.git`, and it has `env_files: [config]`
+- **THEN** the config is not valid
+
+#### Scenario: The same folder twice
+- **WHEN** one namespace has the `path` `apps/web` and another has
+  `./apps/web/`
+- **THEN** the config is not valid
+
+#### Scenario: A folder that this branch does not have
+- **WHEN** the folder of a namespace does not exist in the worktree and a
+  command other than `validate` is run
+- **THEN** the command does not fail because of it
 
 ### Requirement: The two forms are not mixed
 `namespaces` together with `include`, `namespace`, `variables`, `env_files`,

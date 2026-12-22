@@ -6,6 +6,7 @@
 mod config;
 mod create;
 mod disk;
+mod env_file;
 mod file;
 mod kinds;
 mod name;
@@ -22,6 +23,7 @@ mod testing;
 pub use config::{Config, Namespace, Node, Resource, Value};
 pub use create::create;
 pub use disk::{base_branch, read, validate};
+pub use env_file::{EnvFile, EnvFileError};
 pub use file::{NAME, find, paths_in};
 pub use kinds::Kinds;
 pub use parts::{Parts, Source};

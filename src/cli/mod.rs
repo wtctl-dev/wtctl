@@ -13,6 +13,7 @@ mod confirm;
 mod copies;
 mod detach;
 mod env;
+mod env_files;
 mod environments;
 mod error;
 mod exec;
@@ -48,6 +49,7 @@ use detach::Detach;
 use env::Env;
 use error::Error;
 use output::{Format, Warning};
+use rotate::Rotate;
 use service::AutoStart;
 
 /// What is left to do once the CLI has run.
@@ -99,7 +101,9 @@ pub(crate) async fn run(args: &[OsString]) -> Outcome {
             output::failure(&exec::exec(namespace, command).await, format)
         }
         Command::Shell { namespace } => output::failure(&exec::shell(namespace).await, format),
-        Command::Rotate(args) => report(rotate::rotate(args).await, format),
+        Command::Rotate(args) => {
+            report_with_warnings(rotate::rotate(args).await, Rotate::warnings, format)
+        }
         Command::Vault { command } => match command {
             VaultCommand::Set { name, environment } => {
                 report(vault::set(name, environment).await, format)

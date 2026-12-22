@@ -4,7 +4,6 @@
 //! a copy is in its place only once it is complete.
 
 mod tree;
-mod workshop;
 
 use std::fs;
 use std::io;
@@ -17,8 +16,9 @@ use wtctl_platform::{
     remove_all,
 };
 
+use super::way::{self, Blocked};
+use super::workshop::Workshop;
 use tree::{Tree, belongs_elsewhere};
-pub(crate) use workshop::Workshop;
 
 /// An item that was dealt with. Its path starts at the root of the worktree.
 #[derive(Debug)]
@@ -51,6 +51,12 @@ impl NotCopied {
             path: path.to_owned(),
             source,
         }
+    }
+}
+
+impl From<Blocked> for NotCopied {
+    fn from(Blocked { path, source }: Blocked) -> Self {
+        Self { path, source }
     }
 }
 
@@ -121,7 +127,7 @@ fn copy_item(
     if way.any(|folder| belongs_elsewhere(&main_checkout.join(folder), from)) {
         return Ok(None);
     }
-    check_way(worktree, item)?;
+    way::check(worktree, item)?;
     let to = worktree.join(item);
     if unless_gone(to.symlink_metadata())
         .map_err(NotCopied::at(&to))?
@@ -152,24 +158,6 @@ fn copy_item(
         Some(CopiedFile::Cloned) => Copied::Cloned,
         Some(CopiedFile::InFull) | None => Copied::InFull,
     }))
-}
-
-/// Refuses an item when the way to it leads out of the worktree, or cannot be a way.
-fn check_way(worktree: &Path, item: &Path) -> Result<(), NotCopied> {
-    let mut way = worktree.to_owned();
-    for part in item.parent().into_iter().flat_map(Path::components) {
-        way.push(part);
-        let failed = NotCopied::at(&way);
-        match unless_gone(way.symlink_metadata()).map_err(&failed)? {
-            None => break,
-            Some(found) if found.is_dir() => {}
-            Some(found) if found.is_symlink() => {
-                return Err(failed(io::Error::other("it is a symbolic link")));
-            }
-            Some(_) => return Err(failed(io::Error::other("it is not a folder"))),
-        }
-    }
-    Ok(())
 }
 
 /// Creates the folders that are missing on the way to an item, as open to other users as those

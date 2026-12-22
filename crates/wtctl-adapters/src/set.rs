@@ -90,6 +90,10 @@ impl Adapters {
         self.of(kind)?.create(record, values).await
     }
 
+    pub async fn renew(&self, kind: &str, record: &Value, values: &Values) -> Result<(), Failure> {
+        self.of(kind)?.renew(record, values).await
+    }
+
     pub async fn remove(
         &self,
         kind: &str,
@@ -122,6 +126,7 @@ trait AnyAdapter: Send + Sync {
         name: &'a str,
     ) -> Answer<'a, Plan<Value>>;
     fn create<'a>(&'a self, record: &'a Value, values: &'a Values) -> Answer<'a, ()>;
+    fn renew<'a>(&'a self, record: &'a Value, values: &'a Values) -> Answer<'a, ()>;
     fn remove<'a>(&'a self, record: &'a Value, values: &'a Values) -> Answer<'a, Vec<LeftBehind>>;
 }
 
@@ -170,6 +175,10 @@ impl<A: Adapter> AnyAdapter for A {
 
     fn create<'a>(&'a self, record: &'a Value, values: &'a Values) -> Answer<'a, ()> {
         Box::pin(async move { Adapter::create(self, &read::<A>(record)?, values).await })
+    }
+
+    fn renew<'a>(&'a self, record: &'a Value, values: &'a Values) -> Answer<'a, ()> {
+        Box::pin(async move { Adapter::renew(self, &read::<A>(record)?, values).await })
     }
 
     fn remove<'a>(&'a self, record: &'a Value, values: &'a Values) -> Answer<'a, Vec<LeftBehind>> {
@@ -235,6 +244,10 @@ mod tests {
         }
 
         async fn create(&self, _: &u32, _: &Values) -> Result<(), Failure> {
+            Ok(())
+        }
+
+        async fn renew(&self, _: &u32, _: &Values) -> Result<(), Failure> {
             Ok(())
         }
 

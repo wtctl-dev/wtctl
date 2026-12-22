@@ -2,7 +2,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::VariableName;
+use crate::{ResourceName, ValueOwner, VariableName};
 
 /// What makes up the value of a variable for an environment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,7 +103,9 @@ pub struct GeneratedValue {
     pub variable: VariableName,
     /// The one that made it.
     pub generator: Generator,
-    pub value: String,
+    /// There is none when it cannot be decrypted, and stays because a resource uses it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
 }
 
 /// So that no secret gets into a log by accident.
@@ -138,6 +140,17 @@ pub struct ListedValue {
     pub value: Option<String>,
 }
 
+/// What to do with a value that a resource uses, when its generator was changed or it
+/// cannot be decrypted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InUse {
+    /// It stays as it is, because nobody is there to give the resource a new one.
+    Keep,
+    /// The caller renews the resource afterwards.
+    Replace,
+}
+
 /// Which values of an environment to replace.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -149,11 +162,14 @@ pub enum Scope {
 
 impl Scope {
     #[must_use]
-    pub fn holds(&self, variable: &VariableName) -> bool {
+    pub fn holds(&self, owner: &ValueOwner) -> bool {
         match self {
             Self::Environment => true,
-            Self::Namespace(namespace) => *namespace == variable.namespace,
-            Self::Variable(only) => only == variable,
+            Self::Namespace(namespace) => namespace == owner.namespace(),
+            Self::Variable(only) => match owner {
+                ValueOwner::Variable(variable) => only == variable,
+                ValueOwner::Resource { .. } => false,
+            },
         }
     }
 }
@@ -165,6 +181,9 @@ pub struct Rotation {
     pub rotated: Vec<VariableName>,
     /// The config no longer asks for them.
     pub removed: Vec<VariableName>,
+    /// The resources that need the new values. They count as unfinished until they have
+    /// them.
+    pub renewed: Vec<ResourceName>,
 }
 
 #[cfg(test)]
@@ -183,7 +202,7 @@ mod tests {
                     length: TextLength::default(),
                     secret,
                 },
-                value: "k7m2x9qd".to_owned(),
+                value: Some("k7m2x9qd".to_owned()),
             };
             format!("{made:?}").contains("k7m2x9qd")
         };

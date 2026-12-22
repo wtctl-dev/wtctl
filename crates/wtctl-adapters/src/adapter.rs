@@ -61,6 +61,14 @@ pub trait Adapter: Send + Sync + 'static {
         values: &Values,
     ) -> impl Future<Output = Result<(), Failure>> + Send;
 
+    /// Puts the values in place of those that the resource has, and keeps its data. Nobody
+    /// may still have the old ones, and it may have some of the new ones already.
+    fn renew(
+        &self,
+        record: &Self::Record,
+        values: &Values,
+    ) -> impl Future<Output = Result<(), Failure>> + Send;
+
     /// Removes what is there of the resource, and succeeds when that is nothing. It
     /// returns the parts that have to stay.
     fn remove(

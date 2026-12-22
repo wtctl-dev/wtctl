@@ -102,7 +102,7 @@ fn listed(mut resources: Vec<ListedResource>) -> Vec<Resource> {
             kind: record.kind,
             state: match state {
                 ResourceState::Ready => Progress::Ready,
-                ResourceState::Creating => Progress::Unfinished,
+                ResourceState::Creating | ResourceState::Renewing => Progress::Unfinished,
             },
         }
     });

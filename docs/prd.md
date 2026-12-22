@@ -408,13 +408,17 @@ and may change until 1.0.
 - **GEN-2** (phase 1). The CLI tells the server which values the config asks
   for, and the server makes those that are missing and replaces those whose
   generator was changed. So after a change to the config, it is enough to start
-  a program again. A value the config no longer asks for is kept until it is
-  rotated or the environment is removed.
+  a program again. A value that a resource uses is replaced only by
+  `wtctl attach` and `wtctl rotate`, which give the resource the new one. A value
+  the config no longer asks for is kept until it is rotated or the environment is
+  removed.
 - **GEN-3** (phase 1). Ports come from fixed ranges that are built into the
   server. The config can name a range as a hint, and cannot change one.
 - **GEN-4** (phase 1). `wtctl rotate` replaces one generated value or all of a
-  namespace, and with `--all` those of the whole environment. It removes those
-  that the config no longer asks for.
+  namespace, and with `--all` those of the whole environment. The values of the
+  resources there are among them, and every resource that uses a replaced value
+  gets the new one and keeps its data. It removes those that the config no longer
+  asks for, unless a resource still uses them.
 - **GEN-5** (phase 1). A generator can make random text. A generated value is
   secret only if the config says so. It is then kept in the vault.
 

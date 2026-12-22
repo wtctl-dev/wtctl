@@ -6,13 +6,14 @@
 
 mod store;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use rusqlite::Transaction;
 use wtctl_model::{
     ListedResource, ResourceName, ResourceRecord, ResourceSecret, ResourceState, SettingsHash,
-    StoredResource, StoredResourceValue, WantedResourceValue,
+    StoredResource, StoredResourceValue, ValueOwner, VariableName, WantedResourceValue,
+    affected_by,
 };
 
 use crate::generated_value::{MadeValues, Values};
@@ -151,6 +152,41 @@ impl<'a> Resources<'a> {
         Ok(())
     }
 
+    /// The variables whose values any of them uses.
+    pub(crate) fn used_variables(&self) -> Result<BTreeSet<VariableName>, ChangeError> {
+        let resources = self.store.read(self.environment)?.into_iter();
+        let used = resources.flat_map(|resource| resource.record.uses.variables);
+        Ok(used.collect())
+    }
+
+    /// Calls every resource unfinished that needs a new value, now that those of these owners
+    /// were replaced, and returns them. One that is still to be created is not among them,
+    /// because it gets the new value then.
+    pub(crate) fn mark(
+        &self,
+        replaced: &BTreeSet<ValueOwner>,
+    ) -> Result<Vec<ResourceName>, ChangeError> {
+        let resources = self.store.read(self.environment)?;
+        let affected = affected_by(replaced, &resources.iter().map(|listed| &listed.record));
+        let mut marked = Vec::new();
+        for ListedResource { record, state } in resources {
+            if !affected.contains(&record.name) {
+                continue;
+            }
+            match state {
+                ResourceState::Creating => continue,
+                ResourceState::Renewing => {}
+                ResourceState::Ready => {
+                    let state = ResourceState::Renewing;
+                    self.store
+                        .set_state(self.environment, &record.name, state)?;
+                }
+            }
+            marked.push(record.name);
+        }
+        Ok(marked)
+    }
+
     fn record(
         &self,
         record: ResourceRecord,
@@ -159,7 +195,10 @@ impl<'a> Resources<'a> {
     ) -> Result<RecordedResource, ChangeError> {
         let state = ResourceState::Creating;
         self.store.insert(self.environment, &record, state)?;
-        let MadeValues { values, lost } = self.values.make_for_resource(&record.name, wanted)?;
+        let made = self.values.make_for_resource(&record.name, wanted)?;
+        // When it takes the place of a former one, others can still have the values of that.
+        self.mark(&made.owners)?;
+        let MadeValues { values, lost } = made.outcome;
 
         self.store.delete_secrets(self.environment, &record.name)?;
         self.store_secrets(&record.name, &secrets)?;
@@ -240,7 +279,7 @@ mod tests {
     use std::fs;
 
     use serde_json::json;
-    use wtctl_model::{Generator, PortRange, Scope, TextLength, Uses, VariableName, WantedValue};
+    use wtctl_model::{Generator, InUse, PortRange, Scope, TextLength, Uses, WantedValue};
 
     use super::*;
     use crate::generated_value::take_ports;
@@ -314,9 +353,11 @@ mod tests {
                 generator: PORT,
             };
             let environment = self.environment.clone();
-            let made = self.registry.make_values(environment, vec![wanted], None);
+            let made = self
+                .registry
+                .make_values(environment, vec![wanted], InUse::Replace, None);
             let [made] = made.await?.unwrap().values.try_into().unwrap();
-            Ok(made.value)
+            Ok(made.value.unwrap())
         }
 
         async fn rows(&self, table: &'static str) -> u32 {
@@ -540,9 +581,8 @@ mod tests {
         let listed = sandbox.registry.values(id()).await.unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].value.as_ref(), Some(&port));
-        let rotation = sandbox
-            .registry
-            .rotate_values(id(), Vec::new(), Scope::Environment);
+        let scope = Scope::Variable(listed[0].variable.clone());
+        let rotation = sandbox.registry.rotate_values(id(), Vec::new(), scope);
         assert_eq!(rotation.await.unwrap().unwrap().removed.len(), 1);
         assert_eq!(sandbox.read().await, [recorded.resource]);
     }

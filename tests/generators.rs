@@ -5,7 +5,6 @@
     reason = "snapbox writes every snapshot in this form"
 )]
 
-#[expect(dead_code, reason = "each test file uses only a part of it")]
 mod sandbox;
 
 use std::fs::{self, Permissions};
@@ -421,7 +420,7 @@ fn rotate_can_replace_a_part() {
         .wtctl_in(&api_folder, &["rotate", "--namespace", "web", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"environment":"[..]","rotated":[{"namespace":"web","name":"PORT"}],"removed":[]}}
+{"schema_version":1,"data":{"environment":"[..]","rotated":[{"namespace":"web","name":"PORT"}],"removed":[],"renewed":[]}}
 
 "#]]);
     let third = ports();
@@ -512,7 +511,7 @@ running programs keep the old values until they are started again
         .wtctl_in(&project, &["rotate", "--namespace", "web", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"environment":"[..]","rotated":[{"namespace":"web","name":"PORT"}],"removed":[{"namespace":"web","name":"OLD_PORT"}]}}
+{"schema_version":1,"data":{"environment":"[..]","rotated":[{"namespace":"web","name":"PORT"}],"removed":[{"namespace":"web","name":"OLD_PORT"}],"renewed":[]}}
 
 "#]]);
     // The namespace itself can be gone as well.
@@ -543,6 +542,57 @@ running programs keep the old values until they are started again
         .code(0)
         .stdout_eq(str![[r#"
 environment [..] has no generated value to rotate
+
+"#]]);
+}
+
+/// Records a resource that uses the variable `KEY` of the namespace `app`, as `attach` does.
+fn record_user_of_key(sandbox: &Sandbox, environment: &str) {
+    let request = json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "request": "record_resource",
+        "environment": environment,
+        "record": {
+            "name": {"namespace": "app", "name": "dev"},
+            "kind": "newer",
+            "details": {"record": null, "stands_for": {}},
+            "uses": {"resources": [], "variables": [{"namespace": "app", "name": "KEY"}]},
+            "settings": {"form": 1, "hash": "a"},
+        },
+        "wanted": [],
+        "secrets": [],
+    });
+    let answer = sandbox.exchange(&format!("{request}\n"));
+    assert!(answer.contains("\"creating\""), "{answer}");
+}
+
+#[test]
+fn a_program_gets_the_old_value_while_a_resource_uses_it() {
+    let sandbox = Sandbox::new();
+    let server = sandbox.serve(&[]);
+    let project = sandbox.project(&config("KEY: {generate: text, secret: true}"));
+    sandbox.wtctl_in(&project, &["attach"]).code(0);
+    let environment = sandbox.data(&project, &["status"])["environment"].take();
+    record_user_of_key(&sandbox, environment.as_str().unwrap());
+
+    let first = sandbox.variable(&project, "KEY");
+    let longer = config("KEY: {generate: text, secret: true, length: 64}");
+    write(&project, &longer);
+    assert_eq!(sandbox.variable(&project, "KEY"), first);
+
+    sandbox.wtctl(&["server", "stop"]).code(0);
+    server.exited();
+    fs::remove_file(sandbox.key()).unwrap();
+    let _server = sandbox.serve(&[]);
+    sandbox
+        .wtctl_in(&project, &["exec", "/bin/sh", "-c", "echo ${KEY-none}"])
+        .code(0)
+        .stdout_eq(str![[r#"
+none
+
+"#]])
+        .stderr_eq(str![[r#"
+warning: app.KEY is not set, because the value app.KEY cannot be decrypted; run `wtctl attach` to replace it
 
 "#]]);
 }

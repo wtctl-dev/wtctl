@@ -322,7 +322,7 @@ fn summary(problems: &[Problem]) -> String {
 fn missing_message(missing: &[Missing]) -> String {
     let missing: Vec<_> = missing.iter().map(ToString::to_string).collect();
     let missing = missing.join("; ");
-    format!("the resources cannot be created without values that are missing: {missing}")
+    format!("the resources need values that are missing: {missing}")
 }
 
 fn not_found_message(not_found: &[String], removed: &[String]) -> String {
@@ -375,8 +375,8 @@ mod tests {
         assert_eq!(error.code(), ErrorCode::ValueMissing);
         assert_eq!(
             error.to_string(),
-            "the resources cannot be created without values that are missing: the shell has no \
-             variable DB_HOST; the vault has no value PG_ADMIN; store it with \
+            "the resources need values that are missing: the shell has no variable DB_HOST; \
+             the vault has no value PG_ADMIN; store it with \
              `wtctl vault set PG_ADMIN`"
         );
     }

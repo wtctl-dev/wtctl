@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use wtctl_adapters::{Adapters, Failure};
 use wtctl_config::{Config, Node, Part, Reference, Resource, Template, Value};
 use wtctl_model::{
-    OutputName, ResourceName, SettingPath, SettingText, Uses, VariableName, VaultName,
+    OutputName, ResourceName, SettingPath, SettingText, Uses, ValueOwner, VariableName, VaultName,
 };
 
 use super::resources::{Declared, Fragment, Named};
@@ -181,9 +181,13 @@ impl<S: Fn(&str) -> Option<OsString>> Known<'_, S> {
         let mut made = self.sources.generated.iter();
         let made = made.find(|made| made.variable == *variable);
         let made = made.ok_or_else(|| NotExpanded::NoValue(variable.clone()))?;
+        let value = made.value.clone().ok_or_else(|| {
+            let owner = ValueOwner::Variable(variable.clone());
+            NotExpanded::Missing(Missing::Unreadable(owner))
+        })?;
         Ok(vec![Piece::Generated {
             variable: variable.clone(),
-            value: made.value.clone(),
+            value,
         }])
     }
 
@@ -400,7 +404,7 @@ namespaces:
                     length: TextLength::default(),
                     secret: true,
                 },
-                value: "t0ken".to_owned(),
+                value: Some("t0ken".to_owned()),
             }],
             vault: vec![StoredVaultValue {
                 name: "ADMIN".parse().unwrap(),
@@ -575,14 +579,16 @@ resources:
         let expected = format!("password pw of {first}");
         assert!(world.content("local/app_app").contains(&expected));
 
-        // The copy is that of the new one, for whoever removes the resource.
+        // The new one has another address.
         let report = world.set_up(with("2")).await.unwrap();
-        assert_eq!(actions(&report), ["app.app kept", "app.dev rebuilt"]);
+        assert_eq!(actions(&report), ["app.app renewed", "app.dev rebuilt"]);
         let second = url().await;
         assert_ne!(first, second);
         let stored = world.stored().await;
         let secret = stored[0].secrets[0].text.as_ref().unwrap();
         assert_eq!(secret.as_str(), format!("pw of {second}"));
+        let expected = format!("password pw of {second}");
+        assert!(world.content("local/app_app").contains(&expected));
         assert!(!stored[0].record.details.to_string().contains("fake://"));
     }
 }

@@ -7,13 +7,12 @@
 mod handler;
 mod store;
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::Transaction;
 use wtctl_model::{
-    GeneratedValue, Generator, ListedValue, ResourceName, Rotation, Scope, StoredResourceValue,
-    ValueOwner, WantedResourceValue, WantedValue,
+    GeneratedValue, Generator, InUse, ListedValue, ResourceName, Rotation, Scope,
+    StoredResourceValue, ValueOwner, VariableName, WantedResourceValue, WantedValue,
 };
 
 use crate::vault::Vault;
@@ -33,54 +32,14 @@ pub struct MadeValues<T> {
     pub lost: usize,
 }
 
-/// The values of variables. It leaves those of resources alone.
+/// What came of a change that can replace values.
+pub(crate) struct Changed<T> {
+    pub(crate) outcome: T,
+    /// Whose value is a new one.
+    pub(crate) owners: BTreeSet<ValueOwner>,
+}
+
 impl Registry {
-    /// Makes the values that the environment does not have, replaces those that
-    /// another generator has made, and returns all that are wanted. There is
-    /// nothing to return when there is no such environment.
-    ///
-    /// It counts as a use of the environment. `path` is the root of the worktree,
-    /// when the command is `attach`.
-    pub async fn make_values(
-        &self,
-        environment: String,
-        wanted: Vec<WantedValue>,
-        path: Option<String>,
-    ) -> Result<Option<MadeValues<GeneratedValue>>, ChangeError> {
-        let vault = Arc::clone(&self.vault);
-        self.change(move |transaction| {
-            if environment::record_use(transaction, &environment, path.as_deref())? {
-                let values = Values::new(transaction, &vault, &environment);
-                values.make_for_variables(wanted).map(Some)
-            } else {
-                Ok(None)
-            }
-        })
-        .await
-    }
-
-    /// Destroys the values that the environment has, and makes new ones for those
-    /// that are wanted. It does not touch what is outside the scope.
-    /// There is nothing to return when there is no such environment. It counts as
-    /// a use of the environment.
-    pub async fn rotate_values(
-        &self,
-        environment: String,
-        wanted: Vec<WantedValue>,
-        scope: Scope,
-    ) -> Result<Option<Rotation>, ChangeError> {
-        let vault = Arc::clone(&self.vault);
-        self.change(move |transaction| {
-            if environment::record_use(transaction, &environment, None)? {
-                let values = Values::new(transaction, &vault, &environment);
-                values.rotate(wanted, &scope).map(Some)
-            } else {
-                Ok(None)
-            }
-        })
-        .await
-    }
-
     /// Every value that the environment has, sorted by namespace and variable, but
     /// of a secret only that it is there. It counts as a use of the environment.
     pub async fn values(&self, environment: String) -> Result<Vec<ListedValue>, ChangeError> {
@@ -108,6 +67,17 @@ impl Registry {
 struct Wanted {
     owner: ValueOwner,
     generator: Generator,
+    /// When there is one, it is not replaced, whichever generator made it and whether or
+    /// not it can be decrypted.
+    is_kept: bool,
+}
+
+/// A value that the owner has now.
+struct Current {
+    /// The one that made it.
+    generator: Generator,
+    /// There is none when it cannot be decrypted.
+    text: Option<String>,
 }
 
 /// The values of one environment, as one change sees them.
@@ -180,7 +150,7 @@ impl<'a> Values<'a> {
         &self,
         resource: &ResourceName,
         wanted: Vec<WantedResourceValue>,
-    ) -> Result<MadeValues<StoredResourceValue>, ChangeError> {
+    ) -> Result<Changed<MadeValues<StoredResourceValue>>, ChangeError> {
         self.destroy_of(resource, &wanted)?;
         let asked: Vec<_> = wanted
             .iter()
@@ -190,50 +160,86 @@ impl<'a> Values<'a> {
                     value: name.clone(),
                 },
                 generator: *generator,
+                is_kept: false,
             })
             .collect();
-        let MadeValues { values, lost } = self.make(&asked)?;
-        let values = wanted.into_iter().zip(values);
-        let values = values.map(|(wanted, text)| StoredResourceValue {
+        let Changed { outcome, owners } = self.make(&asked)?;
+        let values = wanted.into_iter().zip(outcome.values);
+        let values = values.map(|(wanted, current)| StoredResourceValue {
             name: wanted.name,
-            text: Some(text.into()),
+            text: current.text.map(Into::into),
         });
-        Ok(MadeValues {
-            values: values.collect(),
-            lost,
+        Ok(Changed {
+            outcome: MadeValues {
+                values: values.collect(),
+                lost: outcome.lost,
+            },
+            owners,
         })
     }
 
-    fn make_for_variables(
+    /// Makes the values of variables that are missing, and replaces those that another
+    /// generator has made or that cannot be decrypted. `used` are the variables that a
+    /// resource uses, and `in_use` says what to do with their values. It goes for the values
+    /// of resources too, and those are asked for by the generators that made them.
+    pub(crate) fn make_for_variables(
         &self,
         wanted: Vec<WantedValue>,
-    ) -> Result<MadeValues<GeneratedValue>, ChangeError> {
-        let asked: Vec<_> = wanted
+        used: &BTreeSet<VariableName>,
+        in_use: InUse,
+    ) -> Result<Changed<MadeValues<GeneratedValue>>, ChangeError> {
+        let mut asked: Vec<_> = wanted
             .iter()
             .map(|wanted| Wanted {
                 owner: ValueOwner::Variable(wanted.variable.clone()),
                 generator: wanted.generator,
+                is_kept: match in_use {
+                    InUse::Keep => used.contains(&wanted.variable),
+                    InUse::Replace => false,
+                },
             })
             .collect();
-        let MadeValues { values, lost } = self.make(&asked)?;
-        let values = wanted.into_iter().zip(values);
-        let values = values.map(|(wanted, value)| GeneratedValue {
+        match in_use {
+            InUse::Keep => {}
+            InUse::Replace => asked.extend(self.of_every_resource()?),
+        }
+        let Changed { outcome, owners } = self.make(&asked)?;
+        // Those of resources come last, and are not among what was wanted.
+        let values = wanted.into_iter().zip(outcome.values);
+        let values = values.map(|(wanted, current)| GeneratedValue {
             variable: wanted.variable,
-            generator: wanted.generator,
-            value,
+            generator: current.generator,
+            value: current.text,
         });
-        Ok(MadeValues {
-            values: values.collect(),
-            lost,
+        Ok(Changed {
+            outcome: MadeValues {
+                values: values.collect(),
+                lost: outcome.lost,
+            },
+            owners,
         })
+    }
+
+    /// The values that resources have, as each resource asked for them.
+    fn of_every_resource(&self) -> Result<Vec<Wanted>, ChangeError> {
+        let stored = self.store.read(self.environment)?.into_iter();
+        let of_resources = stored.filter_map(|(owner, stored)| match owner {
+            ValueOwner::Variable(_) => None,
+            ValueOwner::Resource { .. } => Some(Wanted {
+                owner,
+                generator: stored.generator,
+                is_kept: false,
+            }),
+        });
+        Ok(of_resources.collect())
     }
 
     /// Makes the values that are missing, and those that another generator has made or
     /// that cannot be decrypted.
-    fn make(&self, wanted: &[Wanted]) -> Result<MadeValues<String>, ChangeError> {
+    fn make(&self, wanted: &[Wanted]) -> Result<Changed<MadeValues<Current>>, ChangeError> {
         /// What there is of a value before any is made.
         enum Found {
-            Usable(String),
+            Usable(Current),
             /// It has to be made. The one that it replaces is destroyed.
             Missing {
                 replaced: Option<Stored>,
@@ -243,58 +249,101 @@ impl<'a> Values<'a> {
         let mut stored = self.store.read(self.environment)?;
         let mut found = Vec::new();
         let mut lost = 0;
-        for Wanted { owner, generator } in wanted {
-            let old = stored.remove(owner);
-            if let Some(old) = &old {
-                if old.generator == *generator {
-                    if let Some(text) = self.text(owner, &old.value) {
-                        found.push(Found::Usable(text));
-                        continue;
-                    }
-                    lost += 1;
-                }
-                self.destroy(owner, old)?;
+        for Wanted {
+            owner,
+            generator,
+            is_kept,
+        } in wanted
+        {
+            let Some(old) = stored.remove(owner) else {
+                found.push(Found::Missing { replaced: None });
+                continue;
+            };
+            let text = self.text(owner, &old.value);
+            let is_as_wanted = old.generator == *generator;
+            if *is_kept || (is_as_wanted && text.is_some()) {
+                let generator = old.generator;
+                found.push(Found::Usable(Current { generator, text }));
+                continue;
             }
-            found.push(Found::Missing { replaced: old });
+            if is_as_wanted {
+                lost += 1;
+            }
+            self.destroy(owner, &old)?;
+            found.push(Found::Missing {
+                replaced: Some(old),
+            });
         }
 
         // Only now, so that what was given back can be taken again.
-        let values = wanted.iter().zip(found).map(|(wanted, found)| match found {
-            Found::Usable(text) => Ok(text),
-            Found::Missing { replaced } => {
-                self.create(&wanted.owner, wanted.generator, replaced.as_ref())
-            }
-        });
-        Ok(MadeValues {
-            values: values.collect::<Result<_, _>>()?,
-            lost,
+        let mut values = Vec::new();
+        let mut owners = BTreeSet::new();
+        for (wanted, found) in wanted.iter().zip(found) {
+            values.push(match found {
+                Found::Usable(current) => current,
+                Found::Missing { replaced } => {
+                    let Wanted {
+                        owner, generator, ..
+                    } = wanted;
+                    let text = self.create(owner, *generator, replaced.as_ref())?;
+                    owners.insert(owner.clone());
+                    Current {
+                        generator: *generator,
+                        text: Some(text),
+                    }
+                }
+            });
+        }
+        Ok(Changed {
+            outcome: MadeValues { values, lost },
+            owners,
         })
     }
 
-    fn rotate(&self, wanted: Vec<WantedValue>, scope: &Scope) -> Result<Rotation, ChangeError> {
+    /// Destroys the values in the scope, and makes new ones for those that are wanted and
+    /// for those of resources. A value that nobody wants stays when it is among the `used`
+    /// ones, which a resource uses. The outcome names no resource to renew yet.
+    pub(crate) fn rotate(
+        &self,
+        wanted: Vec<WantedValue>,
+        scope: &Scope,
+        used: &BTreeSet<VariableName>,
+    ) -> Result<Changed<Rotation>, ChangeError> {
+        let wanted = wanted.into_iter().map(|wanted| Wanted {
+            owner: ValueOwner::Variable(wanted.variable),
+            generator: wanted.generator,
+            is_kept: false,
+        });
+        let wanted = wanted.chain(self.of_every_resource()?);
+        let wanted: Vec<_> = wanted.filter(|w| scope.holds(&w.owner)).collect();
+        let owners: BTreeSet<_> = wanted.iter().map(|w| w.owner.clone()).collect();
+
         let mut old = self.store.read(self.environment)?;
-        old.retain(|owner, _| matches!(owner, ValueOwner::Variable(name) if scope.holds(name)));
+        old.retain(|owner, _| {
+            let is_used = matches!(owner, ValueOwner::Variable(name) if used.contains(name));
+            scope.holds(owner) && (owners.contains(owner) || !is_used)
+        });
         // All of them come first, so that what was given back can be taken again.
         for (owner, stored) in &old {
             self.destroy(owner, stored)?;
         }
 
         let mut rotated = Vec::new();
-        for WantedValue {
-            variable,
-            generator,
+        for Wanted {
+            owner, generator, ..
         } in wanted
         {
-            if scope.holds(&variable) {
-                let owner = ValueOwner::Variable(variable.clone());
-                self.create(&owner, generator, old.remove(&owner).as_ref())?;
-                rotated.push(variable);
-            }
+            self.create(&owner, generator, old.remove(&owner).as_ref())?;
+            rotated.extend(owner.into_variable());
         }
         let removed = old.into_keys().filter_map(ValueOwner::into_variable);
-        Ok(Rotation {
-            rotated,
-            removed: removed.collect(),
+        Ok(Changed {
+            outcome: Rotation {
+                rotated,
+                removed: removed.collect(),
+                renewed: Vec::new(),
+            },
+            owners,
         })
     }
 
@@ -386,11 +435,14 @@ mod tests {
         ) -> Result<Vec<u16>, ChangeError> {
             let made = self
                 .registry
-                .make_values(environment.to_owned(), wanted(ranges), None)
+                .make_values(environment.to_owned(), wanted(ranges), InUse::Replace, None)
                 .await?;
             let mut made = made.unwrap().values;
             made.sort_by(|a, b| a.variable.cmp(&b.variable));
-            Ok(made.iter().map(|v| v.value.parse().unwrap()).collect())
+            Ok(made
+                .iter()
+                .map(|v| v.value.as_ref().unwrap().parse().unwrap())
+                .collect())
         }
 
         async fn rotate(
@@ -492,9 +544,11 @@ mod tests {
                     secret: false,
                 },
             };
-            let made = sandbox.registry.make_values(id.clone(), vec![wanted], None);
+            let made = sandbox
+                .registry
+                .make_values(id.clone(), vec![wanted], InUse::Replace, None);
             let [made] = made.await.unwrap().unwrap().values.try_into().unwrap();
-            made.value
+            made.value.unwrap()
         };
 
         let first = text("32").await;
@@ -523,10 +577,12 @@ mod tests {
             };
             let mut wanted = vec![text(0, secret), text(1, false)];
             wanted.extend(self::wanted(&[PortRange::Common; 3]).pop());
-            let made = sandbox.registry.make_values(id.clone(), wanted, None);
+            let made = sandbox
+                .registry
+                .make_values(id.clone(), wanted, InUse::Replace, None);
             let MadeValues { mut values, lost } = made.await.unwrap().unwrap();
             values.sort_by(|a, b| a.variable.cmp(&b.variable));
-            let values: Vec<_> = values.into_iter().map(|v| v.value).collect();
+            let values: Vec<_> = values.into_iter().map(|v| v.value.unwrap()).collect();
             (values, lost)
         };
         let [database, key] = ["wtctl.db", "vault.key"].map(|name| sandbox.dir.path().join(name));
@@ -587,7 +643,7 @@ mod tests {
             content.windows(bytes.len()).any(|found| found == bytes)
         };
 
-        let made = registry.make_values(id.clone(), wanted.clone(), None);
+        let made = registry.make_values(id.clone(), wanted.clone(), InUse::Replace, None);
         made.await.unwrap();
         let first = sealed().await;
         assert!(is_in_database(&first));
@@ -661,6 +717,7 @@ mod tests {
         let expected = Rotation {
             rotated: vec![variable(0), variable(1)],
             removed: vec![variable(2)],
+            renewed: Vec::new(),
         };
         assert_eq!(rotation, expected);
         let after = sandbox.ports(&id).await;
@@ -687,6 +744,7 @@ mod tests {
         let expected = Rotation {
             rotated: vec![variable(0)],
             removed: Vec::new(),
+            renewed: Vec::new(),
         };
         assert_eq!(rotation, expected);
         let after = sandbox.ports(&id).await;
@@ -700,6 +758,7 @@ mod tests {
         let expected = Rotation {
             rotated: Vec::new(),
             removed: vec![variable(2)],
+            renewed: Vec::new(),
         };
         assert_eq!(rotation, expected);
         assert_eq!(sandbox.ports(&id).await, after[..2]);
@@ -720,7 +779,9 @@ mod tests {
         };
         let mut wanted = vec![port("api", "P"), port("web", "OLD"), port("web", "P")];
         let registry = &sandbox.registry;
-        let made = registry.make_values(id.clone(), wanted.clone(), None).await;
+        let made = registry
+            .make_values(id.clone(), wanted.clone(), InUse::Replace, None)
+            .await;
         made.unwrap();
         let before = sandbox.ports(&id).await;
         let _used = listen(&before[2]);
@@ -731,6 +792,7 @@ mod tests {
         let expected = Rotation {
             rotated: vec![port("web", "P").variable],
             removed: vec![old],
+            renewed: Vec::new(),
         };
         assert_eq!(rotation.unwrap(), Some(expected));
         let after = sandbox.ports(&id).await;
@@ -780,7 +842,7 @@ mod tests {
         assert_eq!(sandbox.ports(&id).await, [""; 0]);
         let made = sandbox
             .registry
-            .make_values(id, Vec::new(), None)
+            .make_values(id, Vec::new(), InUse::Replace, None)
             .await
             .unwrap();
         assert_eq!(made, None);

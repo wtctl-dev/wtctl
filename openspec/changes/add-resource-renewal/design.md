@@ -67,11 +67,16 @@ The next `attach` removes the resource, and the next `rotate` the value.
 
 ```
  read the resources -> look up what renewing needs: fail when it is missing
+   -> compare with the config: fail when `attach` has to come first
    -> replace the values -> renew each marked resource -> report
 ```
 
 The scope covers the values of a resource by its namespace. `Scope::Variable` covers only that
 variable, and the resources that use it are renewed all the same.
+
+`attach` has to come first when a resource needs the config for its new value and has other
+settings there, or is gone from it, and when it uses an unfinished resource that is not renewed
+too. Renewing it then would store a value that nobody has.
 
 After the values are replaced, there is no way back. When `renew` fails, the command fails, and
 its message says that `wtctl attach` finishes it. Until then, an app that is started gets the new
@@ -96,5 +101,7 @@ Nothing here differs between Linux and macOS, or would on Windows.
 
 - [`rotate` can now fail after it has replaced values] → The message says what to run. The resource is
   shown as unfinished by `wtctl status`.
+- [Two commands at once in one worktree could leave a resource with the first of two new values] →
+  Commands are taken to run one after the other in a worktree, so nothing guards against it.
 - [More is renewed than needed, because every link counts] → Renewing keeps the data and can be
   repeated, so it costs only time.

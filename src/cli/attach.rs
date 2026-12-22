@@ -3,7 +3,7 @@ use std::path::Path;
 
 use serde::Serialize;
 use wtctl_config::Config;
-use wtctl_model::{GeneratedValue, ResourceName};
+use wtctl_model::{GeneratedValue, InUse, ResourceName};
 
 use super::client::Removal;
 use super::error::Error;
@@ -198,7 +198,8 @@ impl Worktree<'_> {
     async fn make_values(&self, environment: &str) -> Result<Vec<GeneratedValue>, Error> {
         let wanted = orchestrator::wanted_values(self.in_force);
         let path = Some(self.path());
-        match client::make_values(environment.to_owned(), wanted, path).await? {
+        let made = client::make_values(environment.to_owned(), wanted, InUse::Replace, path);
+        match made.await? {
             Some(made) => Ok(made),
             // Another command can have detached the worktree since.
             None => Err(Error::NotAttached {
@@ -245,6 +246,7 @@ impl fmt::Display for Resource {
             Action::Kept => write!(f, "kept {resource}"),
             Action::Created => write!(f, "created {resource}"),
             Action::Finished => write!(f, "finished {resource}, which was begun earlier"),
+            Action::Renewed => write!(f, "gave {resource} its new values; it kept its data"),
             Action::Rebuilt => write!(
                 f,
                 "created {resource} from scratch, without the data it had, because its settings \
@@ -324,6 +326,7 @@ mod tests {
                 resource("c", Action::Finished),
                 resource("d", Action::Rebuilt),
                 resource("e", Action::Removed),
+                resource("f", Action::Renewed),
             ],
         };
         assert_eq!(
@@ -333,7 +336,8 @@ mod tests {
              finished the resource api.c, which was begun earlier\n\
              created the resource api.d from scratch, without the data it had, because its \
              settings have changed\n\
-             removed the resource api.e, because the config no longer has it"
+             removed the resource api.e, because the config no longer has it\n\
+             gave the resource api.f its new values; it kept its data"
         );
         let json = serde_json::to_value(&attach).unwrap();
         let expected = serde_json::json!({

@@ -5,8 +5,8 @@ use std::ffi::OsString;
 use wtctl_adapters::Failure;
 use wtctl_config::{Config, Part, Reference, Template, Value};
 use wtctl_model::{
-    GeneratedValue, OutputName, Outputs, ResourceName, StoredVaultValue, VariableName, VaultName,
-    WantedValue,
+    GeneratedValue, OutputName, Outputs, ResourceName, StoredVaultValue, ValueOwner, VariableName,
+    VaultName, WantedValue,
 };
 
 use super::vault::NoVaultValue;
@@ -67,6 +67,8 @@ pub(crate) enum Missing {
     NotUtf8(String),
     #[error(transparent)]
     Vault(#[from] NoVaultValue),
+    #[error("the value {0} cannot be decrypted; run `wtctl attach` to replace it")]
+    Unreadable(ValueOwner),
     #[error("the environment has no resource {0} yet; run `wtctl attach` to create it")]
     NoResource(ResourceName),
     #[error(
@@ -154,8 +156,11 @@ pub(crate) fn variables(
             Value::Text(template) => known.fill(name, template)?,
             Value::Generated(_) => made
                 .remove(name)
-                .map(Resolved::Value)
-                .ok_or_else(|| VariablesError::NoValue(name.clone()))?,
+                .ok_or_else(|| VariablesError::NoValue(name.clone()))?
+                .map_or_else(
+                    || Resolved::Missing(Missing::Unreadable(ValueOwner::Variable(name.clone()))),
+                    Resolved::Value,
+                ),
         };
         known.variables.insert(name, resolved);
     }
@@ -270,7 +275,7 @@ mod tests {
             generator: Generator::Port {
                 range: PortRange::Common,
             },
-            value: "21374".to_owned(),
+            value: Some("21374".to_owned()),
         }
     }
 
@@ -455,6 +460,27 @@ OTHER: ${api.resource.other.URL}",
         };
         let found = variables(&config("URL: ${api.PORT}"), "app", sources);
         assert_eq!(found, Err(VariablesError::NoValue(port().variable)));
+    }
+
+    #[test]
+    fn a_value_that_cannot_be_decrypted_is_missing_until_the_next_attach() {
+        let sources = Sources {
+            environment: ENVIRONMENT,
+            generated: vec![GeneratedValue {
+                value: None,
+                ..port()
+            }],
+            vault: Vec::new(),
+            outputs: BTreeMap::new(),
+            shell,
+        };
+        let found = variables(&config("URL: ${api.PORT}"), "app", sources).unwrap();
+        let missing = Missing::Unreadable(ValueOwner::Variable(port().variable));
+        assert_eq!(
+            missing.to_string(),
+            "the value api.PORT cannot be decrypted; run `wtctl attach` to replace it"
+        );
+        assert_eq!(found["URL"], Resolved::Missing(missing));
     }
 
     #[test]

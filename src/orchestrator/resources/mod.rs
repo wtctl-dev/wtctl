@@ -10,6 +10,7 @@ mod hash;
 mod order;
 mod outcome;
 mod records;
+mod renew;
 mod set_up;
 mod take_down;
 #[cfg(test)]

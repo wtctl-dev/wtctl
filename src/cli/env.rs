@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::Serialize;
-use wtctl_model::VaultScope;
+use wtctl_model::{InUse, VaultScope};
 
 use super::config;
 use super::error::Error;
@@ -66,7 +66,8 @@ pub(super) async fn env(namespace: Option<String>) -> Result<Env, Error> {
     // This also finds out whether the server knows the environment. Without one,
     // it does not matter which namespace was meant, so this comes first.
     let wanted = orchestrator::wanted_values(config);
-    let Some(generated) = client::make_values(environment.clone(), wanted, None).await? else {
+    let generated = client::make_values(environment.clone(), wanted, InUse::Keep, None);
+    let Some(generated) = generated.await? else {
         return Err(Error::NotAttached { worktree: root });
     };
     let name = match &namespace {

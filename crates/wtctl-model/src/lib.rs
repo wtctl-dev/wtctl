@@ -17,13 +17,14 @@ mod vault;
 pub use environment::EnvironmentRecord;
 pub use error_code::ErrorCode;
 pub use generator::{
-    GeneratedValue, Generator, ListedValue, PortRange, Rotation, Scope, TextLength, WantedValue,
+    GeneratedValue, Generator, InUse, ListedValue, PortRange, Rotation, Scope, TextLength,
+    WantedValue,
 };
 pub use id::Id;
 pub use output::{Output, OutputName, Outputs};
 pub use resource::{
     ListedResource, ResourceName, ResourceRecord, ResourceSecret, ResourceState, ResourceText,
-    SettingsHash, StoredResource, StoredResourceValue, Uses, WantedResourceValue,
+    SettingsHash, StoredResource, StoredResourceValue, Uses, WantedResourceValue, affected_by,
 };
 pub use setting::{Setting, SettingContent, SettingPath, SettingProblem, SettingText, TextSetting};
 pub use value_owner::ValueOwner;

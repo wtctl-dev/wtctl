@@ -2,6 +2,7 @@
 //! told to fail.
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,12 +13,18 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use wtctl_adapters::{Adapter, Adapters, Failure, LeftBehind, Plan, Values};
 use wtctl_model::{
-    Generator, Id, Output, OutputName, Outputs, ResourceName, ResourceRecord, ResourceSecret,
-    ResourceState, Setting, SettingContent, SettingPath, SettingProblem, SettingText, SettingsHash,
-    StoredResource, TextLength, Uses, WantedResourceValue,
+    GeneratedValue, Generator, Id, InUse, Output, OutputName, Outputs, ResourceName,
+    ResourceRecord, ResourceSecret, ResourceState, Rotation, Scope, Setting, SettingContent,
+    SettingPath, SettingProblem, SettingText, SettingsHash, StoredResource, StoredVaultValue,
+    TextLength, Uses, VaultName, VaultScope, WantedResourceValue, WantedValue,
 };
 use wtctl_registry::{ChangeError, Files, Registry};
 
+use super::super::rotate::{NotRotated, ValueRecords};
+use super::super::settings;
+use super::super::testing::read;
+use super::super::variables::{Sources, wanted_values};
+use super::super::vault::needed_from_vault_by_resources;
 use super::{Action, Declared, Fragment, Leftover, Named, NotSetUp, Records, Report, Resources};
 
 const PROJECT: &str = "w8n3r6ty";
@@ -105,6 +112,7 @@ pub(in crate::orchestrator) enum FakeStep {
     Create,
     /// When a part is there.
     CreateHalf,
+    Renew,
     Remove,
 }
 
@@ -142,6 +150,7 @@ pub(in crate::orchestrator) fn actions(report: &Report) -> Vec<String> {
             Action::Kept => "kept",
             Action::Created => "created",
             Action::Finished => "finished",
+            Action::Renewed => "renewed",
             Action::Rebuilt => "rebuilt",
             Action::Removed => "removed",
         };
@@ -211,6 +220,60 @@ impl World {
         }
     }
 
+    /// Makes the values that this config asks for, and sets up its resources, as `attach`
+    /// does.
+    pub(in crate::orchestrator) async fn attach(
+        &self,
+        config: &str,
+    ) -> Result<Report, Box<(Report, NotSetUp<String>)>> {
+        let config = read(config.to_owned());
+        let TestRecords {
+            registry,
+            environment,
+            ..
+        } = &self.resources.records;
+        let wanted = wanted_values(&config);
+        let made = registry.make_values(environment.clone(), wanted, InUse::Replace, None);
+        let needed = needed_from_vault_by_resources(&config);
+        let vault = self.resources.records.vault_values(&config.project, needed);
+        let sources = Sources {
+            environment,
+            generated: made.await.unwrap().unwrap().values,
+            vault: vault.await.unwrap(),
+            outputs: BTreeMap::new(),
+            shell: no_shell,
+        };
+        let declared = settings::declared(&config, &self.resources.adapters, &sources);
+        self.set_up(declared.unwrap()).await
+    }
+
+    pub(in crate::orchestrator) async fn rotate(
+        &self,
+        config: &str,
+        scope: Scope,
+    ) -> Result<Rotation, NotRotated<String>> {
+        let environment = &self.resources.records.environment;
+        let mut leftovers = Vec::new();
+        let config = read(config.to_owned());
+        let rotated = self
+            .resources
+            .rotate(config, &scope, environment, no_shell, &mut leftovers);
+        rotated.await
+    }
+
+    /// Stores a value in the vault, or removes it.
+    pub(in crate::orchestrator) async fn set_vault_value(&self, name: &str, value: Option<&str>) {
+        let registry = &self.resources.records.registry;
+        let (scope, name) = (VaultScope::Project(PROJECT.to_owned()), name.parse());
+        let name: VaultName = name.unwrap();
+        if let Some(value) = value {
+            let value = value.as_bytes().to_vec().try_into().unwrap();
+            registry.set_vault_value(scope, name, value).await.unwrap();
+        } else {
+            registry.remove_vault_value(scope, name).await.unwrap();
+        }
+    }
+
     /// Returns what stays, in both cases.
     pub(in crate::orchestrator) async fn take_down(&self) -> Result<Vec<Leftover>, Vec<Leftover>> {
         let mut leftovers = Vec::new();
@@ -269,6 +332,12 @@ impl World {
         fs::read_to_string(self.path(file)).unwrap()
     }
 
+    /// Puts something in the resource, as the app does.
+    pub(in crate::orchestrator) fn add_data(&self, file: &str, data: &str) {
+        let content = format!("{}\ndata {data}", self.content(file));
+        fs::write(self.path(file), content).unwrap();
+    }
+
     /// Makes a file because of which a part of the resource has to stay.
     pub(in crate::orchestrator) fn use_by_the_app(&self, file: &str) {
         let mut path = self.path(file).into_os_string();
@@ -296,6 +365,7 @@ impl World {
             let state = match state {
                 ResourceState::Ready => "ready",
                 ResourceState::Creating => "unfinished",
+                ResourceState::Renewing => "renewing",
             };
             format!("{} {state}", record.name)
         });
@@ -341,6 +411,10 @@ impl World {
             .record(record, Vec::new(), Vec::new());
         recorded.await.unwrap();
     }
+}
+
+const fn no_shell(_: &str) -> Option<OsString> {
+    None
 }
 
 /// The name of a resource without the part that is the same for all of them.
@@ -463,7 +537,39 @@ impl Records for TestRecords {
     }
 }
 
-/// A resource is a file with its size, its password and a token that is made for it.
+impl ValueRecords for TestRecords {
+    async fn values(&self, wanted: Vec<WantedValue>) -> Result<Vec<GeneratedValue>, String> {
+        let environment = self.environment.clone();
+        let made = self
+            .registry
+            .make_values(environment, wanted, InUse::Keep, None);
+        Ok(self.send("values", made).await?.unwrap().values)
+    }
+
+    async fn rotate(&self, wanted: Vec<WantedValue>, scope: &Scope) -> Result<Rotation, String> {
+        let environment = self.environment.clone();
+        let rotated = self
+            .registry
+            .rotate_values(environment, wanted, scope.clone());
+        Ok(self.send("rotate", rotated).await?.unwrap())
+    }
+
+    async fn vault_values(
+        &self,
+        project: &Id,
+        names: Vec<VaultName>,
+    ) -> Result<Vec<StoredVaultValue>, String> {
+        let scope = VaultScope::Environment {
+            id: self.environment.clone(),
+            project: project.to_string(),
+        };
+        let values = self.registry.vault_values(scope, names);
+        self.send("vault", values).await
+    }
+}
+
+/// A resource is a file with its size, its password and a token that is made for it. The app
+/// can add lines to it.
 struct Fake(Arc<State>);
 
 struct Settings {
@@ -495,6 +601,16 @@ impl Fake {
     fn log(&self, what: &str, name: &str) {
         let line = format!("{what} {}", short(name));
         self.0.log.lock().unwrap().push(line);
+    }
+
+    /// What the file holds of the values.
+    fn lines(record: &Record, values: &Values) -> Result<String, Failure> {
+        let password = match &record.password {
+            Some(path) => format!("\npassword {}", values.setting(path)?),
+            None => String::new(),
+        };
+        let token = values.made("token")?;
+        Ok(format!("size {}\ntoken {token}{password}", record.size))
     }
 
     fn path(&self, record: &Record) -> PathBuf {
@@ -595,13 +711,22 @@ impl Adapter for Fake {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, "").unwrap();
         self.take(FakeStep::CreateHalf, &record.name)?;
-        let password = match &record.password {
-            Some(path) => format!("\npassword {}", values.setting(path)?),
-            None => String::new(),
-        };
-        let token = values.made("token")?;
-        let content = format!("size {}\ntoken {token}{password}", record.size);
-        fs::write(&path, content).unwrap();
+        fs::write(&path, Self::lines(record, values)?).unwrap();
+        Ok(())
+    }
+
+    async fn renew(&self, record: &Record, values: &Values) -> Result<(), Failure> {
+        self.log("renew", &record.name);
+        self.take(FakeStep::Renew, &record.name)?;
+        let mut content = Self::lines(record, values)?;
+        let path = self.path(record);
+        for data in fs::read_to_string(&path).unwrap().lines() {
+            if data.starts_with("data ") {
+                content.push('\n');
+                content.push_str(data);
+            }
+        }
+        fs::write(path, content).unwrap();
         Ok(())
     }
 

@@ -32,10 +32,25 @@ kept.
 ### Requirement: What rotate needs for resources
 `rotate` SHALL replace nothing and fail with the error code `value_missing` when renewing a
 resource needs a value that is missing or cannot be decrypted, other than those that it
-replaces.
+replaces. It SHALL replace nothing, fail with the error code `resource_failed` and name
+`wtctl attach` when a resource that needs a new value uses an output of an unfinished one that
+is not renewed with it, or when the config, which has other settings for it or no longer has
+it, is needed to tell its new value.
 
 #### Scenario: The admin password is missing
 - **WHEN** a resource needs `${vault.PG_ADMIN}`, that value was removed, and `wtctl rotate` is
   run
 - **THEN** the command fails with the error code `value_missing`
+- **AND** every generated value is the same as before
+
+#### Scenario: The settings were changed
+- **WHEN** a resource uses `KEY`, another of its settings is changed in the config, and
+  `wtctl rotate KEY` is run before `wtctl attach`
+- **THEN** the command fails with the error code `resource_failed`, and names `wtctl attach`
+- **AND** every generated value is the same as before
+
+#### Scenario: What it uses is unfinished
+- **WHEN** `web` uses an output of `dev`, creating `dev` again was cut short, and
+  `wtctl rotate --all` is run
+- **THEN** the command fails with the error code `resource_failed`, and names `wtctl attach`
 - **AND** every generated value is the same as before

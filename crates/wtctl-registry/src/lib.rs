@@ -7,6 +7,7 @@
 mod environment;
 mod generated_value;
 mod layout;
+mod renewal;
 mod resource;
 #[cfg(test)]
 mod testing;

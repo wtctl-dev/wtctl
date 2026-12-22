@@ -8,6 +8,7 @@
 )]
 
 mod sandbox;
+mod terminal;
 
 use std::fs::{self, Permissions};
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -18,6 +19,7 @@ use serde_json::{Value, json};
 use snapbox::str;
 
 use sandbox::Sandbox;
+use terminal::{STDERR, STDOUT, Terminal};
 
 impl Sandbox {
     /// Creates a repository with a committed config.
@@ -459,7 +461,7 @@ fn detaching_removes_the_environment_and_nothing_else() {
 
     sandbox.attach(&project, &[]);
     sandbox
-        .wtctl_in(&project, &["detach"])
+        .wtctl_in(&project, &["detach", "--yes"])
         .code(0)
         .stdout_eq(str![[r#"
 detached [DIR]/app and removed its environment [..]
@@ -489,7 +491,7 @@ detached [DIR]/app and removed its environment [..]
 "#]]);
 
     let id = sandbox.attach(&project, &[]);
-    let detached = sandbox.json(&project, &["detach"]);
+    let detached = sandbox.json(&project, &["detach", "--yes"]);
     assert_eq!(detached["data"]["environment"], json!(id));
 }
 
@@ -530,7 +532,7 @@ fn a_branch_without_a_config_can_be_detached() {
     assert!(!project.join("wtctl.yaml").exists());
 
     assert_eq!(sandbox.state(&project), attached_to(&id));
-    sandbox.wtctl_in(&project, &["detach"]).code(0);
+    sandbox.wtctl_in(&project, &["detach", "--yes"]).code(0);
     assert!(!project.join(".wtctl").exists());
 }
 
@@ -843,7 +845,7 @@ fn cleanup_removes_the_environment_of_a_deleted_worktree() {
     fs::remove_dir_all(&gone).unwrap();
 
     sandbox
-        .wtctl_in(&project, &["cleanup", &id])
+        .wtctl_in(&project, &["cleanup", "--yes", &id])
         .code(0)
         .stdout_eq(str![[r#"
 removed environment [..], last known path [DIR]/gone
@@ -876,7 +878,10 @@ fn cleanup_removes_several_environments() {
     });
 
     sandbox
-        .wtctl_in(&project, &["cleanup", &ids[1], &ids[0], &ids[1], "--json"])
+        .wtctl_in(
+            &project,
+            &["cleanup", "--yes", &ids[1], &ids[0], &ids[1], "--json"],
+        )
         .code(0)
         .stdout_eq(str![[r#"
 {"schema_version":1,"data":{"removed":["[..]","[..]"],"warnings":[]}}
@@ -895,12 +900,12 @@ fn cleanup_works_outside_a_repository() {
     let elsewhere = sandbox.path.join("elsewhere");
     fs::create_dir(&elsewhere).unwrap();
 
-    let removed = sandbox.json(&elsewhere, &["cleanup", &id]);
+    let removed = sandbox.json(&elsewhere, &["cleanup", "--yes", &id]);
     assert_eq!(removed["data"]["removed"], json!([id]));
 
     // A second run finds nothing, and says so.
     sandbox
-        .wtctl_in(&elsewhere, &["cleanup", &id, "--json"])
+        .wtctl_in(&elsewhere, &["cleanup", "--yes", &id, "--json"])
         .code(1)
         .stdout_eq(str![[r#"
 {"schema_version":1,"error":{"code":"environment_not_found","message":"the server knows no environment [..]; nothing was removed","removed":[],"not_found":["[..]"]}}
@@ -918,7 +923,7 @@ fn cleanup_works_in_a_linked_worktree_whose_repository_is_gone() {
     fs::remove_dir_all(&project).unwrap();
     let before = files(&linked);
 
-    let removed = sandbox.json(&linked, &["cleanup", &id]);
+    let removed = sandbox.json(&linked, &["cleanup", "--yes", &id]);
     assert_eq!(removed["data"]["removed"], json!([id]));
     assert_eq!(files(&linked), before);
 }
@@ -961,7 +966,7 @@ fn cleanup_removes_what_it_finds_and_names_the_rest() {
     let id = sandbox.attach(&gone, &[]);
     fs::remove_dir_all(&gone).unwrap();
 
-    let failed = sandbox.json(&project, &["cleanup", "zz9zz9zz", &id]);
+    let failed = sandbox.json(&project, &["cleanup", "--yes", "zz9zz9zz", &id]);
     let error = &failed["error"];
     assert_eq!(error["code"], "environment_not_found");
     assert_eq!(error["removed"], json!([id]));
@@ -1007,7 +1012,7 @@ fn a_resource_that_cannot_be_removed_is_a_warning_and_goes_with_its_environment(
     let id = sandbox.attach(&project, &[]);
     record_unknown_resource(&sandbox, &id);
     sandbox
-        .wtctl_in(&project, &["detach"])
+        .wtctl_in(&project, &["detach", "--yes"])
         .code(0)
         .stdout_eq(str![[r#"
 detached [DIR]/app and removed its environment [..]
@@ -1026,7 +1031,7 @@ warning: the resource api.dev was left behind, a resource of the kind `newer` wi
         fs::remove_dir_all(gone.join(".wtctl")).unwrap();
         id
     });
-    let removed = sandbox.json(&project, &["cleanup", &ids[0]]);
+    let removed = sandbox.json(&project, &["cleanup", "--yes", &ids[0]]);
     assert_eq!(removed["data"]["removed"], json!([ids[0]]));
     let warnings = removed["data"]["warnings"].as_array().unwrap();
     assert_eq!(warnings.len(), 1);
@@ -1034,7 +1039,7 @@ warning: the resource api.dev was left behind, a resource of the kind `newer` wi
 
     // The document of a failure does not hold it, and nothing else knows of it.
     sandbox
-        .wtctl_in(&project, &["cleanup", &ids[1], "zz9zz9zz", "--json"])
+        .wtctl_in(&project, &["cleanup", "--yes", &ids[1], "zz9zz9zz", "--json"])
         .code(1)
         .stdout_eq(str![[r#"
 {"schema_version":1,"error":{"code":"environment_not_found","message":"the server knows no environment zz9zz9zz; removed environment [..]","removed":["[..]"],"not_found":["zz9zz9zz"]}}
@@ -1044,6 +1049,165 @@ warning: the resource api.dev was left behind, a resource of the kind `newer` wi
 warning: the resource api.dev was left behind, [..]
 
 "#]]);
+}
+
+#[test]
+fn without_a_terminal_nothing_is_removed_and_the_flag_is_named() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project("app");
+    let id = sandbox.attach(&project, &[]);
+    sandbox
+        .wtctl_in(&project, &["detach"])
+        .code(1)
+        .stdout_eq(str![""])
+        .stderr_eq(str![[r#"
+error[no_terminal]: there is no terminal to ask on; add `--yes` to go on without a question
+This would remove environment [..] of [DIR]/app
+
+"#]]);
+
+    record_unknown_resource(&sandbox, &id);
+    sandbox
+        .command(snapbox::cmd::cargo_bin!("wtctl"))
+        .current_dir(&project)
+        .args(["vault", "set", "STRIPE_KEY", "--environment"])
+        .stdin("own")
+        .assert()
+        .code(0);
+    sandbox
+        .wtctl_in(&project, &["detach"])
+        .code(1)
+        .stdout_eq(str![""])
+        .stderr_eq(str![[r#"
+error[no_terminal]: there is no terminal to ask on; add `--yes` to go on without a question
+This would remove environment [..] of [DIR]/app, with:
+  api.dev     newer
+  STRIPE_KEY  value of the vault for this environment
+
+"#]]);
+    assert_eq!(sandbox.state(&project), attached_to(&id));
+
+    fs::remove_dir_all(project.join(".wtctl")).unwrap();
+    sandbox
+        .wtctl_in(&project, &["cleanup", "zz9zz9zz", &id])
+        .code(1)
+        .stdout_eq(str![""])
+        .stderr_eq(str![[r#"
+error[no_terminal]: there is no terminal to ask on; add `--yes` to go on without a question
+This would remove environment [..], last known path [DIR]/app, with:
+  api.dev     newer
+  STRIPE_KEY  value of the vault for this environment
+
+"#]]);
+    assert_eq!(sandbox.unmatched_ids(&project), [id]);
+}
+
+#[test]
+fn detach_goes_on_only_after_a_yes() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project("app");
+    let id = sandbox.attach(&project, &[]);
+
+    let mut terminal = Terminal::run(&sandbox, &project, "detach");
+    terminal.wait_for("Go on? [y/N] ");
+    terminal.press("\r");
+    let (status, screen) = terminal.ended();
+    assert_eq!(status.code(), Some(1));
+    assert!(screen.contains("error[not_confirmed]"), "{screen}");
+    assert_eq!(sandbox.state(&project), attached_to(&id));
+
+    let stdout = sandbox.path.join("stdout");
+    let mut terminal = Terminal::run_into((STDOUT, &stdout), &sandbox, &project, "detach --json");
+    terminal.wait_for("Go on? [y/N] ");
+    terminal.press("y\r");
+    let (status, screen) = terminal.ended();
+    assert!(status.success(), "{screen}");
+    assert!(screen.starts_with(&format!("This removes environment {id} of ")));
+    // It is one document, and nothing else.
+    let document: Value = serde_json::from_slice(&fs::read(stdout).unwrap()).unwrap();
+    assert_eq!(document["data"]["environment"], json!(id));
+    assert_eq!(sandbox.state(&project), ("not_attached".to_owned(), None));
+}
+
+#[test]
+fn only_an_answer_to_a_question_that_was_seen_counts() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project("app");
+    let id = sandbox.attach(&project, &[]);
+
+    // This is typed long before wtctl can ask.
+    let mut terminal = Terminal::run(&sandbox, &project, "detach");
+    terminal.press("y\r");
+    terminal.wait_for("Go on? [y/N] ");
+    terminal.press("\r");
+    let (_, screen) = terminal.ended();
+    assert!(screen.contains("error[not_confirmed]"), "{screen}");
+
+    let stderr = sandbox.path.join("stderr");
+    let terminal = Terminal::run_into((STDERR, &stderr), &sandbox, &project, "detach");
+    let (status, _) = terminal.ended();
+    assert_eq!(status.code(), Some(1));
+    let error = fs::read_to_string(stderr).unwrap();
+    assert!(error.starts_with("error[no_terminal]"), "{error}");
+    assert_eq!(sandbox.state(&project), attached_to(&id));
+}
+
+#[test]
+fn what_changes_during_the_question_is_not_removed() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project("app");
+    sandbox.attach(&project, &[]);
+
+    let mut terminal = Terminal::run(&sandbox, &project, "detach");
+    terminal.wait_for("Go on? [y/N] ");
+    sandbox.wtctl_in(&project, &["detach", "--yes"]).code(0);
+    let new = sandbox.attach(&project, &[]);
+    terminal.press("y\r");
+    let (_, screen) = terminal.ended();
+    assert!(screen.contains("error[not_confirmed]"), "{screen}");
+    assert_eq!(sandbox.state(&project), attached_to(&new));
+
+    // The folder of a worktree is away only for a while.
+    let linked = sandbox.linked_worktree(&project, "linked");
+    let id = sandbox.attach(&linked, &[]);
+    let aside = sandbox.path.join("aside");
+    fs::rename(&linked, &aside).unwrap();
+    let mut terminal = Terminal::run(&sandbox, &project, &format!("cleanup {id}"));
+    terminal.wait_for("Go on? [y/N] ");
+    fs::rename(&aside, &linked).unwrap();
+    terminal.press("y\r");
+    let (_, screen) = terminal.ended();
+    assert!(screen.contains("error[environment_attached]"), "{screen}");
+    assert_eq!(sandbox.state(&linked), attached_to(&id));
+}
+
+#[test]
+fn cleanup_asks_once_for_all_environments() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project("app");
+    let ids = ["one", "two"].map(|name| {
+        let worktree = sandbox.linked_worktree(&project, name);
+        let id = sandbox.attach(&worktree, &[]);
+        fs::remove_dir_all(&worktree).unwrap();
+        id
+    });
+
+    let arguments = format!("cleanup {} {}", ids[0], ids[1]);
+    let mut terminal = Terminal::run(&sandbox, &project, &arguments);
+    terminal.wait_for("Go on? [y/N] ");
+    terminal.press("y\r");
+    let (status, screen) = terminal.ended();
+    assert!(status.success(), "{screen}");
+    assert_eq!(screen.matches("Go on?").count(), 1, "{screen}");
+    for id in &ids {
+        assert!(screen.contains(&format!("This removes environment {id}, last known path ")));
+    }
+    assert_eq!(sandbox.unmatched(&project), json!([]));
 }
 
 #[test]

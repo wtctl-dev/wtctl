@@ -98,6 +98,12 @@ pub(super) fn warnings(warnings: &[Warning]) {
     let _ = io::stderr().write_all(lines.as_bytes());
 }
 
+/// Prints a question where it does not mix with the result. The answer follows on the
+/// same line.
+pub(super) fn question(text: &str) -> io::Result<()> {
+    io::stderr().write_all(text.as_bytes())
+}
+
 pub(super) fn failure(error: &Error, format: Format) -> ExitCode {
     let code = error.code();
     let status = ExitCode::from(code.exit_status());

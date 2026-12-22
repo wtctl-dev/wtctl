@@ -106,6 +106,11 @@ pub(crate) enum Request {
     ListVaultValues {
         scope: VaultScope,
     },
+    /// The answer names every value that is stored for the environment itself, for
+    /// whichever project. It does not count as a use.
+    ListEnvironmentVaultNames {
+        environment: String,
+    },
     /// Records a resource as unfinished, makes the values that it needs, and stores its
     /// secrets. The answer holds all of it. Sent again, it finds the values that were
     /// made before.
@@ -230,6 +235,9 @@ pub(crate) struct Found {
     /// Only the answer to `Request::ListVaultValues` holds them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) listed_vault_values: Vec<ListedVaultValue>,
+    /// Only the answer to `Request::ListEnvironmentVaultNames` holds them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) vault_names: Vec<VaultName>,
     /// `Request::RemoveVaultValue` found a value to remove.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub(crate) vault_value_removed: bool,

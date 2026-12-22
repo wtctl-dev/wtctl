@@ -7,7 +7,8 @@
 its `.wtctl` folder. It SHALL change nothing else in the worktree, and SHALL
 NOT affect another environment. It SHALL ask first, and SHALL list the
 resources of the environment and the values of the vault that are stored for
-it.
+it. When the worktree has another environment by the time of the answer, it
+SHALL change nothing and fail with the error code `not_confirmed`.
 
 #### Scenario: An attached worktree
 - **WHEN** `wtctl detach` is run in an attached worktree
@@ -19,6 +20,11 @@ it.
 - **WHEN** the environment has the resource `dev` of `api` and its own value `STRIPE_KEY`, and
   `wtctl detach` asks
 - **THEN** the question names the ID of the environment, `api.dev` and `STRIPE_KEY`
+
+#### Scenario: Another environment during the question
+- **WHEN** `wtctl detach` asks, the worktree is detached and attached again elsewhere, and `y`
+  is typed
+- **THEN** the command fails with the error code `not_confirmed`, and the new environment stays
 
 ### Requirement: Detaching again
 In a worktree that is not attached and is not a copy, `detach` SHALL succeed.
@@ -65,3 +71,8 @@ SHALL be a command line wtctl cannot accept.
 #### Scenario: It would fail anyway
 - **WHEN** `wtctl cleanup` is run with the ID of an environment that a worktree there still has
 - **THEN** the command fails with the error code `environment_attached`, and nothing is asked
+
+#### Scenario: A worktree comes back during the question
+- **WHEN** `wtctl cleanup` asks, the folder of the worktree with that environment is moved back,
+  and `y` is typed
+- **THEN** the command fails with the error code `environment_attached`, and nothing is removed

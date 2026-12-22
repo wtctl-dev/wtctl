@@ -53,7 +53,8 @@ None.
 
 ## Impact
 
-- **Code:** a module in `cli` that asks. `detach` and `cleanup` use it.
+- **Code:** a module in `cli` that asks. `detach` and `cleanup` use it. The private protocol gains a
+  request for the names of the values that the vault has only for one environment.
 - **Public interface:** the flag, and the error code `not_confirmed`. Scripts that run `detach` or
   `cleanup` have to add `--yes`.
 

@@ -150,6 +150,9 @@ pub(super) enum Error {
     #[error("{0}")]
     NoTerminal(String),
 
+    #[error("nothing was removed, because {0}")]
+    NotConfirmed(&'static str),
+
     #[error("cannot run `{}`: {source}", program.display())]
     ExecFailed {
         program: OsString,
@@ -248,6 +251,7 @@ impl Error {
             Self::VariableTooLong(_) => ErrorCode::VariableTooLong,
             Self::VaultValueInvalid { .. } => ErrorCode::VaultValueInvalid,
             Self::NoTerminal(_) => ErrorCode::NoTerminal,
+            Self::NotConfirmed(_) => ErrorCode::NotConfirmed,
             Self::ExecFailed { .. } => ErrorCode::ExecFailed,
             Self::Server { code, .. } => *code,
             Self::CutShort { source, .. } | Self::AfterWarnings { source, .. } => source.code(),

@@ -9,6 +9,7 @@ mod auto_start;
 mod cleanup;
 mod client;
 mod config;
+mod confirm;
 mod detach;
 mod env;
 mod environments;
@@ -76,9 +77,15 @@ pub(crate) async fn run(args: &[OsString]) -> Outcome {
             let attached = attach::attach(even_a_copy, config.as_deref(), default_config);
             report_with_warnings(attached.await, Attach::warnings, format)
         }
-        Command::Detach => report_with_warnings(detach::detach().await, Detach::warnings, format),
-        Command::Cleanup { environments } => {
-            let cleaned_up = cleanup::cleanup(environments);
+        Command::Detach { confirmation } => {
+            let detached = detach::detach(confirmation);
+            report_with_warnings(detached.await, Detach::warnings, format)
+        }
+        Command::Cleanup {
+            environments,
+            confirmation,
+        } => {
+            let cleaned_up = cleanup::cleanup(environments, confirmation);
             report_with_warnings(cleaned_up.await, Cleanup::warnings, format)
         }
         Command::Status { all: false } => report(status::current().await, format),

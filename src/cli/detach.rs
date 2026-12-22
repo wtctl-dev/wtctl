@@ -1,11 +1,15 @@
 use std::fmt;
+use std::path::Path;
 
 use serde::Serialize;
 
+use super::args::Confirmation;
+use super::confirm::{self, Loss, Place};
 use super::error::Error;
+use super::folder::{self, Claim};
 use super::output::Warning;
 use super::state::State;
-use super::{folder, git, resources};
+use super::{git, resources};
 
 #[derive(Serialize)]
 pub(super) struct Detach {
@@ -22,13 +26,21 @@ impl Detach {
     }
 }
 
-pub(super) async fn detach() -> Result<Detach, Error> {
+pub(super) async fn detach(confirmation: Confirmation) -> Result<Detach, Error> {
     let root = git::root().await?;
     let environment = match State::of(&root).await? {
         State::Attached { environment, .. } => Some(environment),
         State::Copied => return Err(Error::WorktreeCopied { worktree: root }),
         State::NotAttached | State::Unknown { .. } => None,
     };
+    if let Some(environment) = &environment
+        && !confirmation.yes
+    {
+        let place = Place::Worktree(root.clone());
+        confirm::confirm(&[Loss::of(environment.clone(), place).await?])?;
+        refuse_another(&root, environment)?;
+    }
+
     // The folder goes last. If this is cut short, it is still there to say that
     // there is something left to do.
     let mut warnings = Vec::new();
@@ -46,6 +58,20 @@ pub(super) async fn detach() -> Result<Detach, Error> {
         environment,
         warnings,
     })
+}
+
+/// Fails when the worktree was given another environment than `confirmed` while the
+/// question was open. Nobody has agreed to lose that one.
+fn refuse_another(root: &Path, confirmed: &str) -> Result<(), Error> {
+    match folder::read(root)? {
+        Claim::Environment { id, .. } if id != confirmed => Err(Error::NotConfirmed(
+            "the worktree has another environment by now",
+        )),
+        Claim::Copied => Err(Error::WorktreeCopied {
+            worktree: root.to_owned(),
+        }),
+        Claim::Environment { .. } | Claim::NoEnvironment => Ok(()),
+    }
 }
 
 impl fmt::Display for Detach {

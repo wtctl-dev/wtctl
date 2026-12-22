@@ -166,7 +166,10 @@ fn a_secret_stays_until_its_key_is_lost() {
     let status = sandbox.data(&project, &["status"]);
     let names: Vec<_> = status["leftovers"].as_array().unwrap().iter().collect();
     assert_eq!(names.len(), 2, "{status}");
-    assert_eq!(names[0], &json!({"namespace": "app", "name": "KEY"}));
+    assert_eq!(
+        names[0],
+        &json!({"namespace": "app", "variant": null, "name": "KEY"})
+    );
     assert!(!status.to_string().contains(&again.0));
 }
 
@@ -315,8 +318,8 @@ web.PORT has the port 2[..]
     assert_eq!(
         sandbox.data(&project, &["status"])["ports"],
         json!([
-            {"namespace": "api", "name": "PORT", "port": api},
-            {"namespace": "web", "name": "PORT", "port": web},
+            {"namespace": "api", "variant": null, "name": "PORT", "port": api},
+            {"namespace": "web", "variant": null, "name": "PORT", "port": web},
         ])
     );
 
@@ -420,7 +423,7 @@ fn rotate_can_replace_a_part() {
         .wtctl_in(&api_folder, &["rotate", "--namespace", "web", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"environment":"[..]","rotated":[{"namespace":"web","name":"PORT"}],"removed":[],"renewed":[],"env_files":[],"warnings":[]}}
+{"schema_version":1,"data":{"environment":"[..]","rotated":[{"namespace":"web","variant":null,"name":"PORT"}],"removed":[],"renewed":[],"env_files":[],"warnings":[]}}
 
 "#]]);
     let third = ports();
@@ -489,8 +492,8 @@ the config no longer asks for web.TEXT; run `wtctl rotate TEXT --namespace web` 
     assert_eq!(
         sandbox.data(&project, &["status"])["leftovers"],
         json!([
-            {"namespace": "web", "name": "OLD_PORT"},
-            {"namespace": "web", "name": "TEXT"},
+            {"namespace": "web", "variant": null, "name": "OLD_PORT"},
+            {"namespace": "web", "variant": null, "name": "TEXT"},
         ])
     );
 
@@ -511,7 +514,7 @@ running programs keep the old values until they are started again
         .wtctl_in(&project, &["rotate", "--namespace", "web", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"environment":"[..]","rotated":[{"namespace":"web","name":"PORT"}],"removed":[{"namespace":"web","name":"OLD_PORT"}],"renewed":[],"env_files":[],"warnings":[]}}
+{"schema_version":1,"data":{"environment":"[..]","rotated":[{"namespace":"web","variant":null,"name":"PORT"}],"removed":[{"namespace":"web","variant":null,"name":"OLD_PORT"}],"renewed":[],"env_files":[],"warnings":[]}}
 
 "#]]);
     // The namespace itself can be gone as well.
@@ -556,7 +559,7 @@ fn record_user_of_key(sandbox: &Sandbox, environment: &str) {
             "name": {"namespace": "app", "name": "dev"},
             "kind": "newer",
             "details": {"record": null, "stands_for": {}},
-            "uses": {"resources": [], "variables": [{"namespace": "app", "name": "KEY"}]},
+            "uses": {"resources": [], "variables": [{"namespace": "app", "variant": null, "name": "KEY"}]},
             "settings": {"form": 1, "hash": "a"},
         },
         "wanted": [],
@@ -642,7 +645,7 @@ fn status_works_with_a_config_that_cannot_be_used() {
         .wtctl_in(&project, &["status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktree":"[DIR]/app","branch":"main","environment":"[..]","state":"attached","current":true,"config":null,"ports":[{"namespace":"app","name":"PORT","port":[..]}],"leftovers":null,"resources":[]}}
+{"schema_version":1,"data":{"worktree":"[DIR]/app","branch":"main","environment":"[..]","state":"attached","current":true,"config":null,"ports":[{"namespace":"app","variant":null,"name":"PORT","port":[..]}],"leftovers":null,"resources":[]}}
 
 "#]]);
     sandbox

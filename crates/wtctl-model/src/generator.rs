@@ -157,7 +157,11 @@ pub enum InUse {
 pub enum Scope {
     Environment,
     Namespace(String),
-    Variable(VariableName),
+    /// The variable of this name in the namespace, with its value in every variant.
+    Variable {
+        namespace: String,
+        name: String,
+    },
 }
 
 impl Scope {
@@ -166,8 +170,10 @@ impl Scope {
         match self {
             Self::Environment => true,
             Self::Namespace(namespace) => namespace == owner.namespace(),
-            Self::Variable(only) => match owner {
-                ValueOwner::Variable(variable) => only == variable,
+            Self::Variable { namespace, name } => match owner {
+                ValueOwner::Variable(variable) => {
+                    variable.namespace == *namespace && variable.name == *name
+                }
                 ValueOwner::Resource { .. } => false,
             },
         }
@@ -189,15 +195,13 @@ pub struct Rotation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::SetName;
 
     #[test]
     fn only_a_secret_is_left_out_of_the_debug_form() {
         let shown = |secret| {
             let made = GeneratedValue {
-                variable: VariableName {
-                    namespace: "app".to_owned(),
-                    name: "KEY".to_owned(),
-                },
+                variable: SetName::default_of("app").variable("KEY"),
                 generator: Generator::Text {
                     length: TextLength::default(),
                     secret,

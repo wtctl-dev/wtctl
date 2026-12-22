@@ -37,7 +37,7 @@ pub(super) struct Current {
     ports: Vec<Port>,
     /// The generated values that the config no longer asks for. Without a config
     /// that can be used, nobody knows.
-    leftovers: Option<Vec<VariableName>>,
+    leftovers: Option<Vec<Leftover>>,
     /// Those that the environment has, sorted by name.
     resources: Vec<Resource>,
 }
@@ -50,6 +50,17 @@ struct Resource {
     state: Progress,
 }
 
+/// A generated value that the config no longer asks for.
+#[derive(Serialize)]
+struct Leftover {
+    #[serde(flatten)]
+    variable: VariableName,
+    /// The values that the config asks for and that are replaced by the command that removes
+    /// this one.
+    #[serde(skip)]
+    also_replaced: Vec<VariableName>,
+}
+
 /// How far a resource is.
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -60,9 +71,8 @@ enum Progress {
 
 #[derive(Serialize)]
 struct Port {
-    namespace: String,
-    /// The name of the variable.
-    name: String,
+    #[serde(flatten)]
+    variable: VariableName,
     #[serde(rename = "port")]
     number: u16,
 }
@@ -109,14 +119,23 @@ fn listed(mut resources: Vec<ListedResource>) -> Vec<Resource> {
     resources.collect()
 }
 
-fn leftovers(config: &Config, values: &[ListedValue]) -> Vec<VariableName> {
+fn leftovers(config: &Config, values: &[ListedValue]) -> Vec<Leftover> {
     let wanted = orchestrator::wanted_values(config);
     let wanted: HashSet<_> = wanted.into_iter().map(|wanted| wanted.variable).collect();
     let names = values.iter().map(|value| &value.variable);
-    names
-        .filter(|name| !wanted.contains(name))
-        .cloned()
-        .collect()
+    let (kept, left): (Vec<_>, Vec<_>) = names.partition(|name| wanted.contains(name));
+    let left = left.into_iter().map(|variable| {
+        // `rotate` replaces a variable in every variant.
+        let is_same = |other: &VariableName| {
+            (&other.namespace, &other.name) == (&variable.namespace, &variable.name)
+        };
+        let also_replaced = kept.iter().filter(|other| is_same(other));
+        Leftover {
+            variable: variable.clone(),
+            also_replaced: also_replaced.map(|other| (*other).clone()).collect(),
+        }
+    });
+    left.collect()
 }
 
 fn ports(values: Vec<ListedValue>) -> Result<Vec<Port>, Error> {
@@ -130,8 +149,7 @@ fn ports(values: Vec<ListedValue>) -> Result<Vec<Port>, Error> {
                     return Err(client::wrong_answer(&reason));
                 };
                 ports.push(Port {
-                    namespace: listed.variable.namespace,
-                    name: listed.variable.name,
+                    variable: listed.variable,
                     number,
                 });
             }
@@ -287,13 +305,8 @@ impl fmt::Display for Worktree {
 impl fmt::Display for Current {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.worktree)?;
-        for Port {
-            namespace,
-            name,
-            number,
-        } in &self.ports
-        {
-            write!(f, "\n{namespace}.{name} has the port {number}")?;
+        for Port { variable, number } in &self.ports {
+            write!(f, "\n{variable} has the port {number}")?;
         }
         for Resource {
             namespace,
@@ -311,13 +324,21 @@ impl fmt::Display for Current {
                 Progress::Unfinished => "unfinished; run `wtctl attach` to finish it",
             })?;
         }
-        for name in self.leftovers.iter().flatten() {
+        for Leftover {
+            variable,
+            also_replaced,
+        } in self.leftovers.iter().flatten()
+        {
             write!(
                 f,
-                "\nthe config no longer asks for {name}; run `wtctl rotate {} --namespace {}` to \
-                 remove its value",
-                name.name, name.namespace
+                "\nthe config no longer asks for {variable}; run `wtctl rotate {} --namespace {}` \
+                 to remove its value",
+                variable.name, variable.namespace
             )?;
+            if !also_replaced.is_empty() {
+                let names: Vec<_> = also_replaced.iter().map(ToString::to_string).collect();
+                write!(f, ", which also replaces {}", names.join(", "))?;
+            }
         }
         Ok(())
     }

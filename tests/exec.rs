@@ -127,7 +127,15 @@ fn flags_after_the_program_are_not_those_of_wtctl() {
 {"schema_version":1,"error":{"code":"usage","message":"the following required arguments were not provided: <PROGRAM>..."}}
 
 "#]]);
-    // Here, `exec` is the name of a branch.
+    // Here, `exec` is the name of a variant.
+    sandbox
+        .wtctl_in(&project, &["exec", "--variant", "exec", "--json"])
+        .code(2)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"error":{"code":"usage","message":"the following required arguments were not provided: <PROGRAM>..."}}
+
+"#]]);
+    // Here, it is the name of a branch.
     sandbox
         .wtctl_in(&project, &["init", "--base-branch", "exec", "x", "--json"])
         .code(2)

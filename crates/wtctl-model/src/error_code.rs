@@ -36,6 +36,8 @@ pub enum ErrorCode {
     ConfigInvalid,
     /// The config has no namespace of that name, or none for the root.
     NamespaceNotFound,
+    /// The namespace has no variant of that name.
+    VariantNotFound,
     /// The command needs an environment, and the worktree has none.
     NotAttached,
     /// The worktree is a copy of one that has an environment.
@@ -92,6 +94,7 @@ impl ErrorCode {
             Self::ConfigNotFound => "config_not_found",
             Self::ConfigInvalid => "config_invalid",
             Self::NamespaceNotFound => "namespace_not_found",
+            Self::VariantNotFound => "variant_not_found",
             Self::NotAttached => "not_attached",
             Self::WorktreeCopied => "worktree_copied",
             Self::EnvironmentAttached => "environment_attached",
@@ -133,6 +136,7 @@ impl ErrorCode {
             | Self::ConfigNotFound
             | Self::ConfigInvalid
             | Self::NamespaceNotFound
+            | Self::VariantNotFound
             | Self::NotAttached
             | Self::WorktreeCopied
             | Self::EnvironmentAttached

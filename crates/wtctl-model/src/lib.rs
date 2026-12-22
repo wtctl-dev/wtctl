@@ -28,7 +28,7 @@ pub use resource::{
 };
 pub use setting::{Setting, SettingContent, SettingPath, SettingProblem, SettingText, TextSetting};
 pub use value_owner::ValueOwner;
-pub use variable_name::{VariableName, is_variable_name};
+pub use variable_name::{SetName, VariableName, is_variable_name};
 pub use vault::{
     ListedVaultValue, NotAVaultName, NotAVaultValue, StoredVaultValue, VaultName, VaultScope,
     VaultSource, VaultValue,

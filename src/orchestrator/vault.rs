@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use serde::{Serialize, Serializer};
 use wtctl_config::{Config, Template};
-use wtctl_model::{ListedVaultValue, VaultName, VaultSource};
+use wtctl_model::{ListedVaultValue, SetName, VaultName, VaultSource};
 
 /// Why the vault gives no value for a reference.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -91,10 +91,10 @@ impl Serialize for Standing {
     }
 }
 
-/// The values of the vault that the app of a namespace needs, those of the variables
-/// that it refers to included.
-pub(crate) fn needed_from_vault(config: &Config, namespace: &str) -> Vec<VaultName> {
-    let needed = config.needed_by(namespace).into_iter();
+/// The values of the vault that a set of variables needs, those of the variables that it
+/// refers to included.
+pub(crate) fn needed_from_vault(config: &Config, set: SetName<'_>) -> Vec<VaultName> {
+    let needed = config.needed_by(set).into_iter();
     names_in(needed.filter_map(|(_, value)| value.template()))
 }
 
@@ -164,6 +164,9 @@ resources:
         let needed = needed_from_vault_by_resources(&config).into_iter();
         let needed: Vec<_> = needed.map(|name| name.to_string()).collect();
         assert_eq!(needed, ["DIRECT", "THROUGH"]);
-        assert_eq!(needed_from_vault(&config, "app").len(), 2);
+        assert_eq!(
+            needed_from_vault(&config, SetName::default_of("app")).len(),
+            2
+        );
     }
 }

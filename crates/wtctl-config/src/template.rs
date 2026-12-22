@@ -3,7 +3,7 @@
 use std::mem;
 use std::str::FromStr;
 
-use wtctl_model::{OutputName, ResourceName, VariableName, VaultName, is_variable_name};
+use wtctl_model::{OutputName, ResourceName, SetName, VariableName, VaultName, is_variable_name};
 
 use crate::name::{is_kept, is_namespace_name, is_resource_name};
 
@@ -34,10 +34,11 @@ pub enum Reference {
 
 /// The name of a variable, as a text gives it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RelativeName {
-    /// Without one, it is the namespace that the text belongs to.
-    namespace: Option<String>,
-    name: String,
+pub enum RelativeName {
+    /// It is in the set of variables that the text belongs to.
+    Own(String),
+    /// It is the same one for every text.
+    Full(VariableName),
 }
 
 /// An output of a resource, as a text names it.
@@ -54,7 +55,7 @@ pub struct RelativeOutput {
 pub enum TemplateError {
     #[error(
         "it holds `${{{0}}}`, but a reference is `${{NAME}}`, `${{namespace.NAME}}`, \
-         `${{environment.id}}`, `${{shell.NAME}}`, `${{vault.NAME}}`, \
+         `${{namespace.variant.NAME}}`, `${{environment.id}}`, `${{shell.NAME}}`, `${{vault.NAME}}`, \
          `${{resource.name.OUTPUT}}` or `${{namespace.resource.name.OUTPUT}}`; for the text \
          `${{`, write `$${{`"
     )]
@@ -83,15 +84,24 @@ impl Template {
         texts.collect()
     }
 
-    /// The variables that it refers to when it belongs to `namespace`.
-    pub(crate) fn variables(&self, namespace: &str) -> impl Iterator<Item = VariableName> {
-        self.references().filter_map(|reference| match reference {
-            Reference::Variable(name) => Some(name.seen_from(namespace)),
-            Reference::EnvironmentId
-            | Reference::Shell(_)
-            | Reference::Vault(_)
-            | Reference::Output(_) => None,
-        })
+    /// Nothing but a reference to this variable.
+    pub(crate) fn value_of(name: VariableName) -> Self {
+        let reference = Reference::Variable(RelativeName::Full(name));
+        Self {
+            parts: vec![Part::Reference(reference)],
+        }
+    }
+
+    /// The variables that it refers to when it belongs to `set`.
+    pub(crate) fn variables(&self, set: SetName<'_>) -> impl Iterator<Item = VariableName> {
+        self.references()
+            .filter_map(move |reference| match reference {
+                Reference::Variable(name) => Some(name.seen_from(set)),
+                Reference::EnvironmentId
+                | Reference::Shell(_)
+                | Reference::Vault(_)
+                | Reference::Output(_) => None,
+            })
     }
 
     /// The outputs that it refers to when it belongs to `namespace`, each with its
@@ -185,24 +195,33 @@ impl FromStr for Reference {
                 Ok(Self::Output(output))
             }
             Some(namespace)
-                if can_be_namespace(namespace)
+                if can_name_set(namespace)
                     && let Some(name) = name.strip_prefix("resource.")
                     && let Some(output) = RelativeOutput::parse(Some(namespace), name) =>
             {
                 Ok(Self::Output(output))
             }
-            namespace if is_variable_name(name) && namespace.is_none_or(can_be_namespace) => {
-                Ok(Self::Variable(RelativeName {
-                    namespace: namespace.map(ToOwned::to_owned),
-                    name: name.to_owned(),
-                }))
+            Some(namespace) if can_name_set(namespace) => {
+                let (variant, name) = match name.split_once('.') {
+                    Some((variant, name)) => (Some(variant), name),
+                    None => (None, name),
+                };
+                if !variant.is_none_or(can_name_set) || !is_variable_name(name) {
+                    return Err(TemplateError::NotAReference(inside.to_owned()));
+                }
+                let set = SetName { namespace, variant };
+                Ok(Self::Variable(RelativeName::Full(set.variable(name))))
+            }
+            None if is_variable_name(name) => {
+                Ok(Self::Variable(RelativeName::Own(name.to_owned())))
             }
             _ => Err(TemplateError::NotAReference(inside.to_owned())),
         }
     }
 }
 
-fn can_be_namespace(name: &str) -> bool {
+/// Whether a namespace can have this name. The rules for that of a variant are the same.
+fn can_name_set(name: &str) -> bool {
     is_namespace_name(name) && !is_kept(name)
 }
 
@@ -228,12 +247,12 @@ impl RelativeOutput {
 }
 
 impl RelativeName {
-    /// The variable that is meant by a text of `namespace`.
+    /// The variable that is meant by a text of `set`.
     #[must_use]
-    pub fn seen_from(&self, namespace: &str) -> VariableName {
-        VariableName {
-            namespace: self.namespace.as_deref().unwrap_or(namespace).to_owned(),
-            name: self.name.clone(),
+    pub fn seen_from(&self, set: SetName<'_>) -> VariableName {
+        match self {
+            Self::Own(name) => set.variable(name),
+            Self::Full(name) => name.clone(),
         }
     }
 }
@@ -257,10 +276,10 @@ mod tests {
         Part::Text(text.to_owned())
     }
 
-    fn variable(namespace: Option<&str>, name: &str) -> Part {
-        Part::Reference(Reference::Variable(RelativeName {
-            namespace: namespace.map(ToOwned::to_owned),
-            name: name.to_owned(),
+    fn variable(set: Option<SetName<'_>>, name: &str) -> Part {
+        Part::Reference(Reference::Variable(match set {
+            None => RelativeName::Own(name.to_owned()),
+            Some(set) => RelativeName::Full(set.variable(name)),
         }))
     }
 
@@ -276,10 +295,16 @@ mod tests {
                 output: output.into(),
             }))
         };
+        let default_of = |namespace| Some(SetName::default_of(namespace));
+        let test_of_api = Some(SetName {
+            namespace: "api",
+            variant: Some("test"),
+        });
         for (written, parts) in [
             ("", vec![]),
             ("${PORT}", vec![variable(None, "PORT")]),
-            ("${api-2.PORT}", vec![variable(Some("api-2"), "PORT")]),
+            ("${api-2.PORT}", vec![variable(default_of("api-2"), "PORT")]),
+            ("${api.test.PORT}", vec![variable(test_of_api, "PORT")]),
             ("shop-${environment.id}", vec![text("shop-"), id()]),
             ("${shell.HOME}/data", vec![shell("HOME"), text("/data")]),
             (
@@ -292,7 +317,7 @@ mod tests {
                     variable(None, "A"),
                     variable(None, "A"),
                     text("://"),
-                    variable(Some("web"), "_b"),
+                    variable(default_of("web"), "_b"),
                     text("/}"),
                 ],
             ),
@@ -346,7 +371,9 @@ mod tests {
             "resource.dev.ports.db",
             "api.resource.dev",
             "api.resource.dev.1ST",
-            "api.dev.URL",
+            "api.Dev.URL",
+            "api.vault.KEY",
+            "api.dev.test.URL",
             "vault.resource.dev.URL",
             "api.web.resource.dev.URL",
             "${A",

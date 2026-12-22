@@ -2,10 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use wtctl_model::{OutputName, ResourceName, VariableName};
+use wtctl_model::{OutputName, ResourceName, SetName, VariableName};
 
 use crate::config::NodeName;
-use crate::settings::{DeclaredNamespace, DeclaredResource, DeclaredVariable, Place};
+use crate::settings::{DeclaredNamespace, DeclaredResource, DeclaredSet, DeclaredVariable, Place};
 use crate::{Kinds, Problem, Template};
 
 /// The outputs that each resource has.
@@ -82,6 +82,14 @@ impl Declared<'_> {
         }
     }
 
+    /// Whether a variant has it from its namespace, where its problems are reported.
+    const fn is_taken_over(&self) -> bool {
+        match self {
+            Self::Variable(variable) => variable.is_taken_over,
+            Self::Resource(_) => false,
+        }
+    }
+
     const fn place(&self) -> &Place {
         match self {
             Self::Variable(variable) => &variable.place,
@@ -96,15 +104,17 @@ pub(crate) fn order(
     namespaces: &BTreeMap<String, DeclaredNamespace>,
     outputs: &OutputNames,
 ) -> Result<Vec<NodeName>, Vec<Problem>> {
-    let variables = namespaces.iter().flat_map(|(namespace, content)| {
-        content.variables.iter().map(|(name, variable)| {
-            let name = VariableName {
-                namespace: namespace.clone(),
-                name: name.clone(),
-            };
-            (NodeName::Variable(name), Declared::Variable(variable))
-        })
-    });
+    let sets = namespaces.iter().flat_map(|(name, n)| n.sets(name));
+    let variables = sets.flat_map(
+        |DeclaredSet {
+             name, variables, ..
+         }| {
+            variables.iter().map(move |(key, variable)| {
+                let name = NodeName::Variable(name.variable(key));
+                (name, Declared::Variable(variable))
+            })
+        },
+    );
     let resources = resources(namespaces);
     let resources =
         resources.map(|(name, resource)| (NodeName::Resource(name), Declared::Resource(resource)));
@@ -114,49 +124,60 @@ pub(crate) fn order(
     let mut problems = Vec::new();
     let mut refers_to = Vec::with_capacity(names.len());
     for (name, node) in names.iter().zip(&nodes) {
-        let namespace = match name {
-            NodeName::Variable(name) => &name.namespace,
-            NodeName::Resource(name) => &name.namespace,
-        };
+        let set = name.set();
+        let mut missing = Vec::new();
         // Each one only once, however often the node refers to it.
         let mut found = BTreeSet::new();
         for (place, template) in node.templates() {
-            let variables: BTreeSet<_> = template.variables(namespace).collect();
+            let variables: BTreeSet<_> = template.variables(set).collect();
             for target in variables {
                 let target = NodeName::Variable(target);
                 if let Ok(index) = names.binary_search(&target) {
                     found.insert(index);
                 } else if let NodeName::Variable(target) = target {
-                    let has_namespace = namespaces.contains_key(&target.namespace);
-                    let problem = place.problem(missing_variable(&target, has_namespace));
-                    problems.push(Problem {
-                        missing_variable: has_namespace.then_some(target.name),
-                        ..problem
-                    });
+                    missing.push(missing_variable(&place, target, namespaces));
                 }
             }
-            let targets: BTreeSet<_> = template.outputs(namespace).collect();
+            let targets: BTreeSet<_> = template.outputs(set.namespace).collect();
             for (resource, output) in targets {
                 let has_namespace = namespaces.contains_key(&resource.namespace);
                 match outputs.get(&resource) {
                     Some(names) if names.contains(output) => {}
                     known => {
                         let message = missing_output(&resource, output, known, has_namespace);
-                        problems.push(place.problem(message));
+                        missing.push(place.problem(message));
                     }
                 }
                 found.extend(names.binary_search(&NodeName::Resource(resource)));
             }
         }
+        // A variant has everything that its namespace has. So what is missing here is missing
+        // there too.
+        if !node.is_taken_over() {
+            problems.append(&mut missing);
+        }
         refers_to.push(found.into_iter().collect());
     }
 
     let walk = Walk::through(&refers_to);
-    problems.extend(walk.circles.iter().map(|circle| {
-        let path = circle.iter().chain(circle.first());
-        let path: Vec<_> = path.map(|index| names[*index].to_string()).collect();
-        let message = format!("it refers to itself: {}", path.join(" -> "));
-        nodes[circle[0]].place().problem(message)
+    let in_circle: HashSet<_> = walk.circles.iter().flatten().copied().collect();
+    // Whether the same circle is there without the variant.
+    let is_repeated = |circle: &[usize]| {
+        circle.iter().all(|index| {
+            let default = names[*index].default();
+            let default = default.and_then(|name| names.binary_search(&name).ok());
+            nodes[*index].is_taken_over() && default.is_some_and(|i| in_circle.contains(&i))
+        })
+    };
+    let circles = walk.circles.iter().filter(|circle| !is_repeated(circle));
+    problems.extend(circles.map(|circle| {
+        // What the variant lists itself is what has to be changed.
+        let start = circle.iter().position(|i| !nodes[*i].is_taken_over());
+        let path = circle.iter().cycle().skip(start.unwrap_or_default());
+        let path: Vec<_> = path.take(circle.len() + 1).collect();
+        let names: Vec<_> = path.iter().map(|i| names[**i].to_string()).collect();
+        let message = format!("it refers to itself: {}", names.join(" -> "));
+        nodes[*path[0]].place().problem(message)
     }));
     if problems.is_empty() {
         Ok(walk.order.iter().map(|i| names[*i].clone()).collect())
@@ -167,14 +188,25 @@ pub(crate) fn order(
 
 const FOR_THE_TEXT: &str = "for the text `${`, write `$${`";
 
-fn missing_variable(target: &VariableName, has_namespace: bool) -> String {
-    let VariableName { namespace, .. } = target;
-    let reason = if has_namespace {
-        format!("`{namespace}` has no such variable")
-    } else {
-        format!("there is no namespace `{namespace}`")
+fn missing_variable(
+    place: &Place,
+    target: VariableName,
+    namespaces: &BTreeMap<String, DeclaredNamespace>,
+) -> Problem {
+    let set = target.set();
+    let SetName { namespace, variant } = set;
+    let (reason, has_set) = match (namespaces.get(namespace), variant) {
+        (None, _) => (format!("there is no namespace `{namespace}`"), false),
+        (Some(declared), Some(variant)) if !declared.variants.contains_key(variant) => {
+            (format!("`{namespace}` has no variant `{variant}`"), false)
+        }
+        (Some(_), _) => (format!("`{set}` has no such variable"), true),
     };
-    format!("it refers to `{target}`, but {reason}; {FOR_THE_TEXT}")
+    let message = format!("it refers to `{target}`, but {reason}; {FOR_THE_TEXT}");
+    Problem {
+        missing_variable: has_set.then_some(target.name),
+        ..place.problem(message)
+    }
 }
 
 /// `known` holds the outputs that there are, if there is such a resource.
@@ -268,6 +300,8 @@ impl Walk {
 mod tests {
     use std::fmt::Write;
 
+    use wtctl_model::SetName;
+
     use crate::testing::Fake;
     use crate::{Config, Node, Parts, ReadError, Source};
 
@@ -354,13 +388,75 @@ variables:
     }
 
     #[test]
+    fn a_variant_has_problems_of_its_own_only() {
+        let api = "\
+namespace: api
+variables: {PORT: 1, HOST: a}
+variants: {test: {variables: {PORT: 2}}}
+";
+        let correct = "\
+namespace: web
+variables: {NAME: shop, URL: '${api.test.PORT}'}
+variants:
+  test: {variables: {NAME: '${web.NAME}-test', URL: '${api.test.HOST}', OWN: '${NAME}'}}
+";
+        assert!(read(api, correct).is_ok());
+
+        for (web, expected) in [
+            // One mistake, although two variants take it over.
+            (
+                "variables: {A: '${NOPE}'}\nvariants: {test: {}, e2e: }",
+                &["web:2: variables.A: it refers to `web.NOPE`, but `web` has no such variable"][..],
+            ),
+            (
+                "variables: {A: '${resource.dev.URL}'}\nvariants: {test: {}}",
+                &[
+                    "web:2: variables.A: it refers to `web.resource.dev.URL`, but `web` has no resource",
+                ],
+            ),
+            (
+                "variables: {A: '${api.tset.PORT}'}",
+                &[
+                    "web:2: variables.A: it refers to `api.tset.PORT`, but `api` has no variant `tset`",
+                ],
+            ),
+            (
+                "variants: {test: {variables: {A: '${B}'}}}",
+                &[
+                    "web:2: variants.test.variables.A: it refers to `web.test.B`, but `web.test` has",
+                ],
+            ),
+            (
+                "variables: {A: '${B}', B: 1}\nvariants: {test: {variables: {B: '${A}'}}}",
+                &["web:3: variants.test.variables.B: it refers to itself: \
+                   web.test.B -> web.test.A -> web.test.B"],
+            ),
+            (
+                "variables: {A: '${B}', B: '${A}'}\nvariants: {test: {}}",
+                &["web:2: variables.A: it refers to itself: web.A -> web.B -> web.A"],
+            ),
+            // The namespace leads to this circle, but is not in it.
+            (
+                "variables: {A: '${web.test.A}'}\nvariants: {test: {}}",
+                &["web:2: variables.A: it refers to itself: web.test.A -> web.test.A"],
+            ),
+        ] {
+            let found = problems(api, &format!("namespace: web\n{web}"));
+            assert_eq!(found.len(), expected.len(), "{found:?}");
+            for (problem, words) in found.iter().zip(expected) {
+                assert!(problem.starts_with(words), "{problem}");
+            }
+        }
+    }
+
+    #[test]
     fn a_variable_comes_after_those_it_refers_to() {
         let api = "namespace: api\nvariables: {A: '${B}${C}', B: '${web.D}', C: '${web.D}', E: 1}";
         let web = "namespace: web\nvariables: {D: '${environment.id}', F: '${api.E}'}";
         let config = read(api, web).unwrap();
 
         let needed = |namespace| {
-            let needed = config.needed_by(namespace).into_iter();
+            let needed = config.needed_by(SetName::default_of(namespace)).into_iter();
             needed.map(|(name, _)| name.to_string()).collect::<Vec<_>>()
         };
         assert_eq!(needed("api"), ["web.D", "api.B", "api.C", "api.A", "api.E"]);
@@ -477,10 +573,11 @@ resources:
             web,
         );
         let config = config.unwrap();
-        let needed = config.needed_by("api").into_iter();
+        let [api, web] = ["api", "web"].map(SetName::default_of);
+        let needed = config.needed_by(api).into_iter();
         let needed: Vec<_> = needed.map(|(name, _)| name.to_string()).collect();
         assert_eq!(needed, ["api.OTHER", "api.URL"]);
-        assert!(config.needs_outputs("api") && !config.needs_outputs("web"));
+        assert!(config.needs_outputs(api) && !config.needs_outputs(web));
     }
 
     /// References can go deeper than the stack.

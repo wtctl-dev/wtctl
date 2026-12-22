@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "The project config of wtctl",
-  "description": "The file `wtctl.yaml` or `wtctl.yml`, which is committed. There is one at the root of the repository, the root config, in one of two forms. Either it declares every app under `namespaces`, or it describes the app at the root with `namespace`, `variables`, `env_files`, `resources` and `copy`, and lists the folders of the other apps in `include`. Each of those folders holds a config of its own that has only `namespace`, `variables`, `env_files`, `resources` and `copy`. A project with a single app needs no `include`, and one without an app at the root no `namespace`. The examples are, in this order: a root config with one app, a root config with two apps, a root config with `include`, and the config in the folder that it includes. After a change, run `wtctl validate`. It also checks what this schema cannot, such as whether a folder exists, whether a name is there twice and whether a reference names something that exists.",
+  "description": "The file `wtctl.yaml` or `wtctl.yml`, which is committed. There is one at the root of the repository, the root config, in one of two forms. Either it declares every app under `namespaces`, or it describes the app at the root with `namespace`, `variables`, `env_files`, `variants`, `resources` and `copy`, and lists the folders of the other apps in `include`. Each of those folders holds a config of its own that has only `namespace`, `variables`, `env_files`, `variants`, `resources` and `copy`. A project with a single app needs no `include`, and one without an app at the root no `namespace`. The examples are, in this order: a root config with one app, a root config with two apps, a root config with `include`, and the config in the folder that it includes. After a change, run `wtctl validate`. It also checks what this schema cannot, such as whether a folder exists, whether a name is there twice and whether a reference names something that exists.",
   "examples": [
     {
       "project": "w8n3r6ty",
@@ -15,6 +15,14 @@
         "LOG_LEVEL": "debug"
       },
       "env_files": [".env"],
+      "variants": {
+        "test": {
+          "variables": {
+            "PORT": { "generate": "port" },
+            "LOG_LEVEL": "warn"
+          }
+        }
+      },
       "copy": ["node_modules/"]
     },
     {
@@ -68,7 +76,7 @@
       "examples": ["main", "develop"]
     },
     "namespaces": {
-      "description": "The apps of the project by name, each with its folder, its variables, its env files, its resources and what it copies. It belongs only in a root config, in place of `namespace`, `variables`, `env_files`, `resources`, `copy` and `include`, and needs at least one app.",
+      "description": "The apps of the project by name, each with its folder, its variables, its env files, its variants, its resources and what it copies. It belongs only in a root config, in place of `namespace`, `variables`, `env_files`, `variants`, `resources`, `copy` and `include`, and needs at least one app.",
       "type": "object",
       "minProperties": 1,
       "propertyNames": { "$ref": "#/definitions/namespaceName" },
@@ -98,7 +106,7 @@
       ]
     },
     "include": {
-      "description": "The folders of the apps that have a config of their own, relative to the root of the worktree. It belongs only in a root config, in place of `namespaces`. It cannot name the root: an app there is described by `namespace`, `variables`, `env_files`, `resources` and `copy` beside it. The list may be empty only if there is such an app.",
+      "description": "The folders of the apps that have a config of their own, relative to the root of the worktree. It belongs only in a root config, in place of `namespaces`. It cannot name the root: an app there is described by `namespace`, `variables`, `env_files`, `variants`, `resources` and `copy` beside it. The list may be empty only if there is such an app.",
       "type": ["array", "null"],
       "items": {
         "allOf": [
@@ -122,6 +130,18 @@
       "description": "The files that the variables of the app that `namespace` names are written into.",
       "allOf": [{ "$ref": "#/definitions/envFiles" }],
       "examples": [[".env"]]
+    },
+    "variants": {
+      "description": "Other values for the variables of the app that `namespace` names, by name, such as `test` for its tests. `wtctl env`, `wtctl exec` and `wtctl shell` use one with `--variant <name>`.",
+      "allOf": [{ "$ref": "#/definitions/variants" }],
+      "examples": [
+        {
+          "test": {
+            "variables": { "LOG_LEVEL": "warn", "PORT": { "generate": "port" } },
+            "env_files": [".env.test"]
+          }
+        }
+      ]
     },
     "resources": {
       "description": "What the app that `namespace` names needs in each environment, such as a database.",
@@ -148,10 +168,10 @@
     "required": ["project"],
     "if": { "required": ["namespaces"] },
     "then": {
-      "properties": { "include": false, "namespace": false, "variables": false, "env_files": false, "resources": false, "copy": false }
+      "properties": { "include": false, "namespace": false, "variables": false, "env_files": false, "variants": false, "resources": false, "copy": false }
     },
     "else": {
-      "dependencies": { "variables": ["namespace"], "env_files": ["namespace"], "resources": ["namespace"], "copy": ["namespace"] },
+      "dependencies": { "variables": ["namespace"], "env_files": ["namespace"], "variants": ["namespace"], "resources": ["namespace"], "copy": ["namespace"] },
       "if": { "not": { "required": ["namespace"] } },
       "then": {
         "required": ["include"],
@@ -208,6 +228,18 @@
           "allOf": [{ "$ref": "#/definitions/envFiles" }],
           "examples": [[".env"]]
         },
+        "variants": {
+          "description": "Other values for the variables of this app, by name, such as `test` for its tests. `wtctl env`, `wtctl exec` and `wtctl shell` use one with `--variant <name>`.",
+          "allOf": [{ "$ref": "#/definitions/variants" }],
+          "examples": [
+            {
+              "test": {
+                "variables": { "LOG_LEVEL": "warn", "PORT": { "generate": "port" } },
+                "env_files": [".env.test"]
+              }
+            }
+          ]
+        },
         "resources": {
           "description": "What this app needs in each environment, such as a database.",
           "allOf": [{ "$ref": "#/definitions/resources" }],
@@ -235,7 +267,7 @@
       "description": "Files such as `.env`, for tools that read their settings from one and for programs that are started without `wtctl exec`. Which name is right depends on the tool. `wtctl attach` and `wtctl rotate` write every variable of the app into each of them, with its final value, as `wtctl exec` gives it. They replace the whole file, whatever is in it, and also one that a developer wrote: move what is needed from it into `variables` or into the vault first. The files can hold secrets, so git has to ignore them. Without this setting, wtctl touches no such file.",
       "type": ["array", "null"],
       "items": {
-        "description": "The path of a file, relative to the folder of the app, with `/` between its parts. It cannot be absolute or hold `..`, and it cannot be in `.git` or `.wtctl`. No two apps can name the same file.",
+        "description": "The path of a file, relative to the folder of the app, with `/` between its parts. It cannot be absolute or hold `..`, and it cannot be in `.git` or `.wtctl`. No two apps can name the same file, and no two variants.",
         "type": ["string", "number", "boolean"],
         "minLength": 1,
         "not": {
@@ -244,8 +276,35 @@
         }
       }
     },
+    "variants": {
+      "description": "Each variant has every variable of the app, and lists only those that differ. A text that it does not list is taken over as it is written, so `${NAME}` in it is the value of the variant. A generated value that it does not list is shared: for a port of its own, the variant needs a generator too.",
+      "type": ["object", "null"],
+      "propertyNames": { "$ref": "#/definitions/variantName" },
+      "additionalProperties": { "$ref": "#/definitions/variant" }
+    },
+    "variantName": {
+      "description": "Lower-case letters, digits and hyphens, at most 32, the first of which is a letter. The names that are kept for references are the same as for an app.",
+      "allOf": [{ "$ref": "#/definitions/namespaceName" }]
+    },
+    "variant": {
+      "description": "What differs. The resources belong to the app: to give the tests a database of their own, declare a second one there, and refer to it here.",
+      "type": ["object", "null"],
+      "properties": {
+        "variables": {
+          "description": "The variables whose value differs, and those that only this variant has.",
+          "allOf": [{ "$ref": "#/definitions/variables" }],
+          "examples": [{ "LOG_LEVEL": "warn", "APP_NAME": "${web.APP_NAME}-test" }]
+        },
+        "env_files": {
+          "description": "The files that all variables of this variant are written into, also those that it does not list. It cannot name a file of the app or of another variant.",
+          "allOf": [{ "$ref": "#/definitions/envFiles" }],
+          "examples": [[".env.test"]]
+        }
+      },
+      "additionalProperties": false
+    },
     "value": {
-      "description": "A text, number or boolean, which is taken as it is written, or a generator. `\"\"` is the empty value. A text can hold references: `${NAME}` is another variable of the same app, `${web.NAME}` one of the app `web`, `${environment.id}` the ID of the environment, which differs in each worktree, `${shell.NAME}` a variable of the shell that wtctl is run in, `${vault.NAME}` a secret, such as an API key, that each developer stores once for the project with `wtctl vault set NAME`, and `${resource.name.OUTPUT}` what a resource of the same app gives, such as its address, or `${web.resource.name.OUTPUT}` for one of the app `web`. For the text `${`, write `$${`.",
+      "description": "A text, number or boolean, which is taken as it is written, or a generator. `\"\"` is the empty value. A text can hold references: `${NAME}` is another variable of the same app, `${web.NAME}` one of the app `web`, always with its default value, `${web.test.NAME}` one of its variant `test`, `${environment.id}` the ID of the environment, which differs in each worktree, `${shell.NAME}` a variable of the shell that wtctl is run in, `${vault.NAME}` a secret, such as an API key, that each developer stores once for the project with `wtctl vault set NAME`, and `${resource.name.OUTPUT}` what a resource of the same app gives, such as its address, or `${web.resource.name.OUTPUT}` for one of the app `web`. For the text `${`, write `$${`.",
       "if": { "type": "object" },
       "then": { "$ref": "#/definitions/generator" },
       "else": { "type": ["string", "number", "boolean"] },

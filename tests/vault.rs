@@ -291,7 +291,7 @@ warning: root.STRIPE_KEY is not set, because the vault has no value STRIPE_KEY; 
         .wtctl_in(&project, &["env", "--namespace", "web", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"environment":"[..]","namespace":"web","variables":[{"name":"PAYMENT_KEY","value":"sk_test_1"}],"warnings":[{"name":"MAIL","message":"web.MAIL is not set, because the vault has no value MAIL_TOKEN; store it with `wtctl vault set MAIL_TOKEN`"},{"name":"MAIL_URL","message":"web.MAIL_URL is not set, because the vault has no value MAIL_TOKEN; store it with `wtctl vault set MAIL_TOKEN`"}]}}
+{"schema_version":1,"data":{"environment":"[..]","namespace":"web","variant":null,"variables":[{"name":"PAYMENT_KEY","value":"sk_test_1"}],"warnings":[{"name":"MAIL","message":"web.MAIL is not set, because the vault has no value MAIL_TOKEN; store it with `wtctl vault set MAIL_TOKEN`"},{"name":"MAIL_URL","message":"web.MAIL_URL is not set, because the vault has no value MAIL_TOKEN; store it with `wtctl vault set MAIL_TOKEN`"}]}}
 
 "#]])
         .stderr_eq(str![""]);

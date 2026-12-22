@@ -6,7 +6,8 @@ use std::ffi::OsString;
 use wtctl_adapters::{Adapters, Failure};
 use wtctl_config::{Config, Node, Part, Reference, Resource, Template, Value};
 use wtctl_model::{
-    OutputName, ResourceName, SettingPath, SettingText, Uses, ValueOwner, VariableName, VaultName,
+    OutputName, ResourceName, SetName, SettingPath, SettingText, Uses, ValueOwner, VariableName,
+    VaultName,
 };
 
 use super::resources::{Declared, Fragment, Named};
@@ -76,7 +77,7 @@ pub(crate) fn declared(
         match node {
             Node::Variable(name, value) => {
                 let expanded = match value {
-                    Value::Text(template) => known.expand(&name.namespace, template),
+                    Value::Text(template) => known.expand(name.set(), template),
                     Value::Generated(_) => known.generated(name),
                 };
                 known.variables.insert(name, expanded);
@@ -191,8 +192,8 @@ impl<S: Fn(&str) -> Option<OsString>> Known<'_, S> {
         }])
     }
 
-    /// The parts of a text that belongs to `namespace`.
-    fn expand(&self, namespace: &str, template: &Template) -> Expanded {
+    /// The parts of a text that belongs to `set`.
+    fn expand(&self, set: SetName<'_>, template: &Template) -> Expanded {
         let mut pieces = Vec::new();
         let mut size = 0;
         for part in template.parts() {
@@ -215,11 +216,11 @@ impl<S: Fn(&str) -> Option<OsString>> Known<'_, S> {
                     }]
                 }
                 Part::Reference(Reference::Output(output)) => vec![Piece::Output {
-                    resource: output.seen_from(namespace),
+                    resource: output.seen_from(set.namespace),
                     output: output.output.clone(),
                 }],
                 Part::Reference(Reference::Variable(other)) => {
-                    let other = other.seen_from(namespace);
+                    let other = other.seen_from(set);
                     match self.variables.get(&other) {
                         Some(expanded) => expanded.clone()?,
                         None => return Err(NotExpanded::NoValue(other)),
@@ -253,7 +254,7 @@ impl<S: Fn(&str) -> Option<OsString>> Known<'_, S> {
                     reason,
                 })
                 .and_then(|is_secret| {
-                    let pieces = self.expand(&name.namespace, template);
+                    let pieces = self.expand(SetName::default_of(&name.namespace), template);
                     let pieces = pieces.map_err(|error| error.of(name, path))?;
                     used.add(&pieces);
                     Ok(filled(pieces, is_secret))
@@ -396,10 +397,7 @@ namespaces:
         Sources {
             environment: ENVIRONMENT,
             generated: vec![GeneratedValue {
-                variable: VariableName {
-                    namespace: "api".to_owned(),
-                    name: "TOKEN".to_owned(),
-                },
+                variable: SetName::default_of("api").variable("TOKEN"),
                 generator: Generator::Text {
                     length: TextLength::default(),
                     secret: true,

@@ -73,8 +73,8 @@ mod tests {
     use std::fs;
 
     use wtctl_model::{
-        Generator, ResourceName, ResourceRecord, ResourceState, SettingsHash, TextLength, Uses,
-        VariableName, WantedResourceValue,
+        Generator, ResourceName, ResourceRecord, ResourceState, SetName, SettingsHash, TextLength,
+        Uses, VariableName, WantedResourceValue,
     };
 
     use super::*;
@@ -99,13 +99,20 @@ mod tests {
 
     fn variable(text: &str) -> VariableName {
         let (namespace, name) = split(text);
-        VariableName { namespace, name }
+        SetName::default_of(&namespace).variable(&name)
     }
 
     fn secret(length: &str) -> Generator {
         Generator::Text {
             length: TextLength::parse(length).unwrap(),
             secret: true,
+        }
+    }
+
+    fn key_of(namespace: &str) -> Scope {
+        Scope::Variable {
+            namespace: namespace.to_owned(),
+            name: "KEY".to_owned(),
         }
     }
 
@@ -241,12 +248,12 @@ mod tests {
             ),
             (
                 // `job.new` is still to be created, and gets the new value then.
-                Scope::Variable(variable("app.KEY")),
+                key_of("app"),
                 &["app.KEY"],
                 &[],
                 &["job.key"],
             ),
-            (Scope::Variable(variable("web.KEY")), &["web.KEY"], &[], &[]),
+            (key_of("web"), &["web.KEY"], &[], &[]),
             (
                 Scope::Environment,
                 &["app.KEY", "web.KEY"],
@@ -286,7 +293,7 @@ mod tests {
         for scope in [
             Scope::Environment,
             Scope::Namespace("app".to_owned()),
-            Scope::Variable(variable("app.KEY")),
+            key_of("app"),
         ] {
             let sandbox = Sandbox::new().await;
             let key = sandbox.make(wanted(&["app.KEY"]), InUse::Keep).await;
@@ -294,7 +301,7 @@ mod tests {
             let rotation = sandbox.rotate(wanted(&["web.KEY"]), scope.clone()).await;
             let removed = names(rotation.removed);
             assert!(!removed.contains(&"app.KEY".to_owned()), "{scope:?}");
-            let is_free_removed = !matches!(scope, Scope::Variable(_));
+            let is_free_removed = !matches!(scope, Scope::Variable { .. });
             assert_eq!(removed.contains(&"app.FREE".to_owned()), is_free_removed);
             let after = sandbox.make(wanted(&["app.KEY"]), InUse::Keep).await;
             assert_eq!(after, key, "{scope:?}");

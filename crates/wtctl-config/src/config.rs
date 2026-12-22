@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
 
-use wtctl_model::{Generator, Id, ResourceName, Setting, SettingText, VariableName};
+use wtctl_model::{Generator, Id, ResourceName, SetName, Setting, SettingText, VariableName};
 
 use crate::env_file::EnvFile;
 use crate::pattern::Pattern;
@@ -30,9 +30,29 @@ pub struct Namespace {
     pub variables: BTreeMap<String, Value>,
     /// The files that all of these are written into.
     pub env_files: Vec<EnvFile>,
+    pub variants: BTreeMap<String, Variant>,
     pub resources: BTreeMap<String, Resource>,
     /// What to copy from the main checkout, although git does not track it.
     pub copy: Vec<Pattern>,
+}
+
+/// Other values for the variables of a namespace, such as those for its tests.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Variant {
+    /// Those that the config does not list are here too.
+    pub variables: BTreeMap<String, Value>,
+    /// The files that all of these are written into.
+    pub env_files: Vec<EnvFile>,
+}
+
+/// The default variables of a namespace, or those of a variant.
+#[derive(Debug, Clone, Copy)]
+pub struct VariableSet<'a> {
+    pub name: SetName<'a>,
+    /// The folder of the namespace.
+    pub path: &'a str,
+    pub variables: &'a BTreeMap<String, Value>,
+    pub env_files: &'a [EnvFile],
 }
 
 /// Something that an environment owns, as the config declares it.
@@ -69,6 +89,29 @@ impl Eq for Resource {}
 pub(crate) enum NodeName {
     Variable(VariableName),
     Resource(ResourceName),
+}
+
+impl NodeName {
+    /// The set of variables that a plain name in its texts is looked up in.
+    pub(crate) fn set(&self) -> SetName<'_> {
+        match self {
+            Self::Variable(name) => name.set(),
+            // It belongs to the namespace, and not to a variant.
+            Self::Resource(name) => SetName::default_of(&name.namespace),
+        }
+    }
+
+    /// The variable with the same name that has the default value.
+    pub(crate) fn default(&self) -> Option<Self> {
+        match self {
+            Self::Variable(VariableName {
+                namespace, name, ..
+            }) => Some(Self::Variable(
+                SetName::default_of(namespace).variable(name),
+            )),
+            Self::Resource(_) => None,
+        }
+    }
 }
 
 impl fmt::Display for NodeName {
@@ -131,13 +174,35 @@ impl Config {
         self.namespaces.iter().find(|(_, n)| n.path == ".")
     }
 
-    /// The variables of a namespace and all variables that these refer to, each after
-    /// those it refers to itself. What the settings of a resource refer to is not among
-    /// them.
+    /// The default variables of each namespace and those of each variant.
+    pub fn sets(&self) -> impl Iterator<Item = VariableSet<'_>> {
+        self.namespaces.iter().flat_map(|(name, namespace)| {
+            let default = VariableSet {
+                name: SetName::default_of(name),
+                path: &namespace.path,
+                variables: &namespace.variables,
+                env_files: &namespace.env_files,
+            };
+            let variants = namespace.variants.iter();
+            let variants = variants.map(|(variant, content)| VariableSet {
+                name: SetName {
+                    namespace: name,
+                    variant: Some(variant),
+                },
+                path: &namespace.path,
+                variables: &content.variables,
+                env_files: &content.env_files,
+            });
+            std::iter::once(default).chain(variants)
+        })
+    }
+
+    /// The variables of a set and all variables that these refer to, each after those it
+    /// refers to itself. What the settings of a resource refer to is not among them.
     #[must_use]
-    pub fn needed_by(&self, namespace: &str) -> Vec<(&VariableName, &Value)> {
+    pub fn needed_by(&self, set: SetName<'_>) -> Vec<(&VariableName, &Value)> {
         let nodes = self.reached(|node| match node {
-            Node::Variable(name, _) => name.namespace == namespace,
+            Node::Variable(name, _) => name.set() == set,
             Node::Resource(..) => false,
         });
         let variables = nodes.into_iter().filter_map(|node| match node {
@@ -172,7 +237,7 @@ impl Config {
                     return None;
                 }
                 let templates = node.templates().into_iter();
-                referred.extend(templates.flat_map(|text| text.variables(node.namespace())));
+                referred.extend(templates.flat_map(|text| text.variables(name.set())));
                 Some(node)
             })
             .collect();
@@ -200,7 +265,11 @@ impl Config {
         match name {
             NodeName::Variable(name) => {
                 let namespace = self.namespaces.get(&name.namespace)?;
-                let value = namespace.variables.get(&name.name)?;
+                let variables = match &name.variant {
+                    None => &namespace.variables,
+                    Some(variant) => &namespace.variants.get(variant)?.variables,
+                };
+                let value = variables.get(&name.name)?;
                 Some(Node::Variable(name, value))
             }
             NodeName::Resource(name) => {
@@ -211,12 +280,12 @@ impl Config {
         }
     }
 
-    /// Whether a variable that the namespace needs refers to an output of a resource.
+    /// Whether a variable that the set needs refers to an output of a resource.
     #[must_use]
-    pub fn needs_outputs(&self, namespace: &str) -> bool {
-        let needed = self.needed_by(namespace).into_iter();
+    pub fn needs_outputs(&self, set: SetName<'_>) -> bool {
+        let needed = self.needed_by(set).into_iter();
         let mut templates = needed.filter_map(|(_, value)| value.template());
-        templates.any(|text| text.outputs(namespace).next().is_some())
+        templates.any(|text| text.outputs(set.namespace).next().is_some())
     }
 }
 
@@ -241,14 +310,6 @@ impl<'a> Node<'a> {
                 let texts = resource.settings.texts().into_iter();
                 texts.map(|setting| setting.text).collect()
             }
-        }
-    }
-
-    /// The namespace that it belongs to.
-    fn namespace(&self) -> &'a str {
-        match self {
-            Self::Variable(name, _) => &name.namespace,
-            Self::Resource(name, _) => &name.namespace,
         }
     }
 }

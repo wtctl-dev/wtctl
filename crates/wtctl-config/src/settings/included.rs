@@ -9,6 +9,7 @@ use super::report::Report;
 use super::resources::{DeclaredResource, Resources};
 use super::section::{Section, ignore, section, unknown};
 use super::variables::{DeclaredVariable, Variables};
+use super::variants::{DeclaredVariant, Variants};
 use crate::Pattern;
 
 /// The config of an app, in the folder of the app.
@@ -17,6 +18,7 @@ pub(super) struct Included {
     pub(super) namespace: Option<(u64, Option<String>)>,
     pub(super) variables: BTreeMap<String, DeclaredVariable>,
     pub(super) env_files: Vec<DeclaredEnvFile>,
+    pub(super) variants: BTreeMap<String, DeclaredVariant>,
     pub(super) resources: BTreeMap<String, DeclaredResource>,
     pub(super) copy: Vec<Pattern>,
 }
@@ -38,6 +40,9 @@ impl Section for Included {
                 self.resources = section(Resources::default(), values, report)?.by_name;
             }
             "env_files" => self.env_files = env_files(values, report)?,
+            "variants" => {
+                self.variants = section(Variants::default(), values, report)?.by_name;
+            }
             "copy" => self.copy = copy(values, report)?,
             "project" | "base_branch" | "include" => {
                 report.broken(line, "it belongs in the root config only");

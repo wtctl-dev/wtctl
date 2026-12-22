@@ -3,8 +3,9 @@ use std::fmt;
 
 use serde::Serialize;
 use wtctl_config::Config;
-use wtctl_model::{GeneratedValue, InUse, VaultScope};
+use wtctl_model::{GeneratedValue, InUse, SetName, VariableName, VaultScope};
 
+use super::args::Target;
 use super::config;
 use super::error::Error;
 use super::folder::{self, Claim};
@@ -17,6 +18,8 @@ use crate::protocol::Asker;
 pub(super) struct Env {
     environment: String,
     namespace: String,
+    /// Without one, the variables have their default values.
+    variant: Option<String>,
     variables: Vec<Variable>,
     /// One for each variable that the config declares and that has no value.
     #[serde(rename = "warnings")]
@@ -43,8 +46,8 @@ impl Env {
     }
 }
 
-/// The variables of a namespace, for every command that gives them to somebody.
-pub(super) async fn env(namespace: Option<String>) -> Result<Env, Error> {
+/// The variables of a namespace or of a variant, for every command that gives them to somebody.
+pub(super) async fn env(target: Target) -> Result<Env, Error> {
     let root = git::root().await?;
     let (environment, chosen) = match folder::read(&root)? {
         Claim::Environment { id, config } => (id, config),
@@ -71,15 +74,12 @@ pub(super) async fn env(namespace: Option<String>) -> Result<Env, Error> {
     let Some(generated) = generated.await? else {
         return Err(Error::NotAttached { worktree: root });
     };
-    let name = match &namespace {
-        None => in_force.root_namespace()?,
-        Some(name) if config.namespaces.contains_key(name) => name,
-        Some(name) => return Err(in_force.no_such_namespace(name)),
-    };
-    let resolved = resolve(config, &environment, name, generated).await?;
+    let set = in_force.set(target.namespace.as_deref(), target.variant.as_deref())?;
+    let resolved = resolve(config, &environment, set, generated).await?;
     let mut env = Env {
         environment,
-        namespace: name.to_owned(),
+        namespace: set.namespace.to_owned(),
+        variant: set.variant.map(ToOwned::to_owned),
         variables: Vec::new(),
         not_set: Vec::new(),
     };
@@ -87,7 +87,7 @@ pub(super) async fn env(namespace: Option<String>) -> Result<Env, Error> {
         match resolved {
             Resolved::Value(value) => env.variables.push(Variable { name, value }),
             Resolved::Missing(reason) => {
-                let message = not_set(&env.namespace, &name, &reason);
+                let message = not_set(&set.variable(&name), &reason);
                 env.not_set.push(Warning { name, message });
             }
         }
@@ -95,21 +95,21 @@ pub(super) async fn env(namespace: Option<String>) -> Result<Env, Error> {
     Ok(env)
 }
 
-/// Why a program does not get the variable `name` of `namespace`.
-pub(super) fn not_set(namespace: &str, name: &str, reason: &Missing) -> String {
-    format!("{namespace}.{name} is not set, because {reason}")
+/// Why a program does not get the variable.
+pub(super) fn not_set(variable: &VariableName, reason: &Missing) -> String {
+    format!("{variable} is not set, because {reason}")
 }
 
-/// What each variable of the namespace comes to in the environment. `generated` are the values
+/// What each variable of the set comes to in the environment. `generated` are the values
 /// that the server made there. Whoever gives variables to somebody has to use this, so that
 /// everybody gets the same.
 pub(super) async fn resolve(
     config: &Config,
     environment: &str,
-    namespace: &str,
+    set: SetName<'_>,
     generated: Vec<GeneratedValue>,
 ) -> Result<BTreeMap<String, Resolved>, Error> {
-    let needed = orchestrator::needed_from_vault(config, namespace);
+    let needed = orchestrator::needed_from_vault(config, set);
     let vault = if needed.is_empty() {
         Vec::new()
     } else {
@@ -119,7 +119,7 @@ pub(super) async fn resolve(
         };
         client::vault_values(scope, needed).await?
     };
-    let outputs = if config.needs_outputs(namespace) {
+    let outputs = if config.needs_outputs(set) {
         resources::outputs(environment).await?
     } else {
         BTreeMap::new()
@@ -131,7 +131,7 @@ pub(super) async fn resolve(
         outputs,
         shell: |name: &str| std::env::var_os(name),
     };
-    let resolved = orchestrator::variables(config, namespace, sources);
+    let resolved = orchestrator::variables(config, set, sources);
     resolved.map_err(|error| match error {
         VariablesError::NoValue(_) => client::wrong_answer(&error.to_string()),
         VariablesError::TooLong(_) => Error::VariableTooLong(error.to_string()),

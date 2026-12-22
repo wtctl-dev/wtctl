@@ -404,7 +404,7 @@ mod tests {
     use std::fs;
     use std::net::TcpListener;
 
-    use wtctl_model::{PortRange, TextLength, VariableName};
+    use wtctl_model::{PortRange, SetName, TextLength, VariableName};
 
     use super::*;
     use crate::testing::open;
@@ -465,10 +465,14 @@ mod tests {
     }
 
     fn variable(i: usize) -> VariableName {
-        VariableName {
-            namespace: "app".to_owned(),
-            name: format!("P{i}"),
-        }
+        SetName::default_of("app").variable(&format!("P{i}"))
+    }
+
+    fn only(i: usize) -> Scope {
+        let VariableName {
+            namespace, name, ..
+        } = variable(i);
+        Scope::Variable { namespace, name }
     }
 
     /// Ports of these ranges, for the variables `P0`, `P1` and so on.
@@ -737,10 +741,7 @@ mod tests {
         let _used = listen(&before[0]);
 
         // The last one is missing, and stays so.
-        let rotation = sandbox
-            .rotate(&id, &ranges, Scope::Variable(variable(0)))
-            .await
-            .unwrap();
+        let rotation = sandbox.rotate(&id, &ranges, only(0)).await.unwrap();
         let expected = Rotation {
             rotated: vec![variable(0)],
             removed: Vec::new(),
@@ -751,10 +752,7 @@ mod tests {
         assert_ne!(after[0], before[0]);
         assert_eq!(after[1..], before[1..]);
 
-        let rotation = sandbox
-            .rotate(&id, &ranges[..1], Scope::Variable(variable(2)))
-            .await
-            .unwrap();
+        let rotation = sandbox.rotate(&id, &ranges[..1], only(2)).await.unwrap();
         let expected = Rotation {
             rotated: Vec::new(),
             removed: vec![variable(2)],
@@ -769,10 +767,7 @@ mod tests {
         let sandbox = Sandbox::new().await;
         let id = sandbox.environment("1").await;
         let port = |namespace: &str, name: &str| WantedValue {
-            variable: VariableName {
-                namespace: namespace.to_owned(),
-                name: name.to_owned(),
-            },
+            variable: SetName::default_of(namespace).variable(name),
             generator: Generator::Port {
                 range: PortRange::Common,
             },
@@ -802,6 +797,56 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rotating_a_part_does_the_same_in_every_variant() {
+        let port = |variable: VariableName| WantedValue {
+            variable,
+            generator: Generator::Port {
+                range: PortRange::Common,
+            },
+        };
+        let web = SetName::default_of("web");
+        let test = SetName {
+            variant: Some("test"),
+            ..web
+        };
+        // The config no longer has the variant `old`.
+        let old = SetName {
+            variant: Some("old"),
+            ..web
+        };
+        let api = SetName::default_of("api");
+        let [p, p_test, q_test] = [web.variable("P"), test.variable("P"), test.variable("Q")];
+        let wanted = [api.variable("P"), p.clone(), p_test.clone(), q_test.clone()].map(port);
+
+        let one = Scope::Variable {
+            namespace: "web".to_owned(),
+            name: "P".to_owned(),
+        };
+        for (scope, rotated) in [
+            (one, vec![p.clone(), p_test.clone()]),
+            (Scope::Namespace("web".to_owned()), vec![p, p_test, q_test]),
+        ] {
+            let sandbox = Sandbox::new().await;
+            let id = sandbox.environment("1").await;
+            let mut all = wanted.to_vec();
+            all.push(port(old.variable("P")));
+            let made = sandbox
+                .registry
+                .make_values(id.clone(), all, InUse::Replace, None);
+            made.await.unwrap();
+            let rotation = sandbox
+                .registry
+                .rotate_values(id, wanted.to_vec(), scope.clone());
+            let expected = Rotation {
+                rotated,
+                removed: vec![old.variable("P")],
+                renewed: Vec::new(),
+            };
+            assert_eq!(rotation.await.unwrap(), Some(expected), "{scope:?}");
+        }
+    }
+
+    #[tokio::test]
     async fn the_last_free_port_is_given_again_unless_a_program_uses_it() {
         let sandbox = Sandbox::new().await;
         let id = sandbox.environment("1").await;
@@ -810,10 +855,7 @@ mod tests {
         take_ports(&sandbox.registry, 26000..30000).await;
         let before = sandbox.ports(&id).await;
 
-        sandbox
-            .rotate(&id, &ranges, Scope::Variable(variable(1)))
-            .await
-            .unwrap();
+        sandbox.rotate(&id, &ranges, only(1)).await.unwrap();
         assert_eq!(sandbox.ports(&id).await, before);
 
         // The first one could be replaced, so only the second one fails.

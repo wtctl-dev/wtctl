@@ -20,7 +20,7 @@ mod template;
 #[cfg(test)]
 mod testing;
 
-pub use config::{Config, Namespace, Node, Resource, Value};
+pub use config::{Config, Namespace, Node, Resource, Value, VariableSet, Variant};
 pub use create::create;
 pub use disk::{base_branch, read, validate};
 pub use env_file::{EnvFile, EnvFileError};

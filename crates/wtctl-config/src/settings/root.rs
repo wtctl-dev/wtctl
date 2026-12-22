@@ -12,6 +12,7 @@ use super::report::Report;
 use super::resources::{DeclaredResource, Resources};
 use super::section::{Section, section, text, unknown};
 use super::variables::{DeclaredVariable, Variables};
+use super::variants::{DeclaredVariant, Variants};
 use crate::Pattern;
 
 /// The root config. The settings that only one of its two forms has come with
@@ -26,6 +27,7 @@ pub(super) struct Root {
     pub(super) namespace: Option<(u64, Option<String>)>,
     pub(super) variables: Option<(u64, BTreeMap<String, DeclaredVariable>)>,
     pub(super) env_files: Option<(u64, Vec<DeclaredEnvFile>)>,
+    pub(super) variants: Option<(u64, BTreeMap<String, DeclaredVariant>)>,
     pub(super) resources: Option<(u64, BTreeMap<String, DeclaredResource>)>,
     pub(super) copy: Option<(u64, Vec<Pattern>)>,
 }
@@ -45,11 +47,13 @@ impl Root {
         let namespace = self.namespace.as_ref().map(|(line, _)| *line);
         let variables = self.variables.as_ref().map(|(line, _)| *line);
         let env_files = self.env_files.as_ref().map(|(line, _)| *line);
+        let variants = self.variants.as_ref().map(|(line, _)| *line);
         let resources = self.resources.as_ref().map(|(line, _)| *line);
         let copy = self.copy.as_ref().map(|(line, _)| *line);
         let content = [
             ("variables", variables),
             ("env_files", env_files),
+            ("variants", variants),
             ("resources", resources),
             ("copy", copy),
         ];
@@ -146,6 +150,10 @@ impl Section for Root {
                 self.resources = Some((line, resources.by_name));
             }
             "env_files" => self.env_files = Some((line, env_files(values, report)?)),
+            "variants" => {
+                let variants = section(Variants::default(), values, report)?;
+                self.variants = Some((line, variants.by_name));
+            }
             "copy" => self.copy = Some((line, copy(values, report)?)),
             _ => unknown(line, values, report)?,
         }

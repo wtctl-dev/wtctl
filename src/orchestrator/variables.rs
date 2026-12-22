@@ -5,8 +5,8 @@ use std::ffi::OsString;
 use wtctl_adapters::Failure;
 use wtctl_config::{Config, Part, Reference, Template, Value};
 use wtctl_model::{
-    GeneratedValue, OutputName, Outputs, ResourceName, StoredVaultValue, ValueOwner, VariableName,
-    VaultName, WantedValue,
+    GeneratedValue, OutputName, Outputs, ResourceName, SetName, StoredVaultValue, ValueOwner,
+    VariableName, VaultName, WantedValue,
 };
 
 use super::vault::NoVaultValue;
@@ -17,18 +17,15 @@ use super::vault::NoVaultValue;
 /// one system has to work on all.
 pub(super) const LONGEST_VARIABLE: usize = 128 * 1024 - 2;
 
-/// The values that the server has to make, for every namespace.
+/// The values that the server has to make, for every namespace and every variant.
 pub(crate) fn wanted_values(config: &Config) -> Vec<WantedValue> {
     let mut wanted = Vec::new();
-    for (namespace, content) in &config.namespaces {
-        for (name, value) in &content.variables {
+    for set in config.sets() {
+        for (name, value) in set.variables {
             match value {
                 Value::Text(_) => {}
                 Value::Generated(generator) => wanted.push(WantedValue {
-                    variable: VariableName {
-                        namespace: namespace.clone(),
-                        name: name.clone(),
-                    },
+                    variable: set.name.variable(name),
                     generator: *generator,
                 }),
             }
@@ -89,7 +86,7 @@ pub(crate) struct Sources<'a, S> {
     pub(crate) environment: &'a str,
     /// What the server made there, for every namespace.
     pub(crate) generated: Vec<GeneratedValue>,
-    /// What the vault has of the values that the namespace needs.
+    /// What the vault has of the values that the variables need.
     pub(crate) vault: Vec<StoredVaultValue>,
     /// What each resource gives that the environment has.
     pub(crate) outputs: BTreeMap<ResourceName, Result<Outputs, Failure>>,
@@ -139,10 +136,10 @@ pub(super) fn in_shell(
         .map_err(|_| Missing::NotUtf8(variable.to_owned()))
 }
 
-/// What the app of a namespace gets in an environment.
+/// What a program gets in an environment that is run with this set of variables.
 pub(crate) fn variables(
     config: &Config,
-    namespace: &str,
+    set: SetName<'_>,
     mut sources: Sources<'_, impl Fn(&str) -> Option<OsString>>,
 ) -> Result<BTreeMap<String, Resolved>, VariablesError> {
     let generated = std::mem::take(&mut sources.generated).into_iter();
@@ -151,7 +148,7 @@ pub(crate) fn variables(
         sources,
         variables: BTreeMap::new(),
     };
-    for (name, value) in config.needed_by(namespace) {
+    for (name, value) in config.needed_by(set) {
         let resolved = match value {
             Value::Text(template) => known.fill(name, template)?,
             Value::Generated(_) => made
@@ -166,7 +163,7 @@ pub(crate) fn variables(
     }
     let variables = known.variables.into_iter();
     Ok(variables
-        .filter(|(name, _)| name.namespace == namespace)
+        .filter(|(name, _)| name.set() == set)
         .map(|(name, resolved)| (name.name.clone(), resolved))
         .collect())
 }
@@ -205,7 +202,7 @@ impl<S: Fn(&str) -> Option<OsString>> Known<'_, S> {
                     }
                 }
                 Part::Reference(Reference::Variable(other)) => {
-                    let other = other.seen_from(&name.namespace);
+                    let other = other.seen_from(name.set());
                     match self.variables.get(&other) {
                         Some(Resolved::Value(value)) => value.into(),
                         // The reason is passed on, because that is what can be
@@ -250,6 +247,7 @@ mod tests {
     use super::*;
 
     const ENVIRONMENT: &str = "k7m2x9qd";
+    const APP: SetName<'_> = SetName::default_of("app");
 
     /// A config whose namespace `app` has the variables on these lines. Its
     /// namespace `api` has a generated port, and refers to the shell and the vault.
@@ -268,10 +266,7 @@ mod tests {
 
     fn port() -> GeneratedValue {
         GeneratedValue {
-            variable: VariableName {
-                namespace: "api".to_owned(),
-                name: "PORT".to_owned(),
-            },
+            variable: SetName::default_of("api").variable("PORT"),
             generator: Generator::Port {
                 range: PortRange::Common,
             },
@@ -324,18 +319,11 @@ mod tests {
             outputs: outputs(),
             shell,
         };
-        variables(&config(variables_of_app), "app", sources)
+        variables(&config(variables_of_app), APP, sources)
     }
 
     fn value(value: impl Into<String>) -> Resolved {
         Resolved::Value(value.into())
-    }
-
-    fn in_app(name: &str) -> VariableName {
-        VariableName {
-            namespace: "app".to_owned(),
-            name: name.to_owned(),
-        }
     }
 
     #[test]
@@ -458,7 +446,7 @@ OTHER: ${api.resource.other.URL}",
             outputs: BTreeMap::new(),
             shell,
         };
-        let found = variables(&config("URL: ${api.PORT}"), "app", sources);
+        let found = variables(&config("URL: ${api.PORT}"), APP, sources);
         assert_eq!(found, Err(VariablesError::NoValue(port().variable)));
     }
 
@@ -474,7 +462,7 @@ OTHER: ${api.resource.other.URL}",
             outputs: BTreeMap::new(),
             shell,
         };
-        let found = variables(&config("URL: ${api.PORT}"), "app", sources).unwrap();
+        let found = variables(&config("URL: ${api.PORT}"), APP, sources).unwrap();
         let missing = Missing::Unreadable(ValueOwner::Variable(port().variable));
         assert_eq!(
             missing.to_string(),
@@ -501,7 +489,10 @@ OTHER: ${api.resource.other.URL}",
             writeln!(lines, "V{i}: ${{V{0}}}${{V{0}}}", i + 1).unwrap();
         }
         // `V23` has 2^17 bytes, which is one step too many.
-        assert_eq!(of_app(&lines), Err(VariablesError::TooLong(in_app("V23"))));
+        assert_eq!(
+            of_app(&lines),
+            Err(VariablesError::TooLong(APP.variable("V23")))
+        );
     }
 
     #[test]
@@ -520,7 +511,7 @@ OTHER: ${api.resource.other.URL}",
         assert_eq!(with(longest).unwrap()["NAME"], value(text(longest)));
         assert_eq!(
             with(longest + 1),
-            Err(VariablesError::TooLong(in_app("NAME")))
+            Err(VariablesError::TooLong(APP.variable("NAME")))
         );
 
         // Whether a text alone is too long is for the system to say.

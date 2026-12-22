@@ -1,18 +1,36 @@
 use std::collections::BTreeMap;
 
 use serde::de::MapAccess;
-use wtctl_model::is_variable_name;
+use wtctl_model::{VariableName, is_variable_name};
 
 use super::generator::generator;
 use super::report::{Place, Report};
 use super::section::Section;
 use super::shape::Shape;
-use crate::Value;
+use crate::{Template, Value};
 
 /// A variable as a config declares it.
 pub(crate) struct DeclaredVariable {
     pub(crate) place: Place,
     pub(crate) value: Value,
+    /// A variant has it from its namespace.
+    pub(crate) is_taken_over: bool,
+}
+
+impl DeclaredVariable {
+    /// What a variant has that does not list this variable, which is called `name`. A text means
+    /// the same as if it were written there. A generated value is shared.
+    pub(super) fn taken_over(&self, name: VariableName) -> Self {
+        let value = match &self.value {
+            Value::Text(template) => Value::Text(template.clone()),
+            Value::Generated(_) => Value::Text(Template::value_of(name)),
+        };
+        Self {
+            place: self.place.clone(),
+            value,
+            is_taken_over: true,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -43,7 +61,11 @@ impl Section for Variables {
             Shape::Single | Shape::List(_) => text(line, values, report)?,
         };
         if let Some(value) = value {
-            let variable = DeclaredVariable { place, value };
+            let variable = DeclaredVariable {
+                place,
+                value,
+                is_taken_over: false,
+            };
             self.by_name.insert(key.to_owned(), variable);
         }
         Ok(())

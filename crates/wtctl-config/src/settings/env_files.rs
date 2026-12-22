@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::de::MapAccess;
 use serde_saphyr::Spanned;
 
-use super::namespaces::DeclaredNamespace;
+use super::namespaces::{DeclaredNamespace, DeclaredSet};
 use super::report::{Place, Report};
 use crate::{EnvFile, Problem};
 
@@ -13,7 +13,7 @@ pub(crate) struct DeclaredEnvFile {
     place: Place,
 }
 
-/// Reads the list of the files that a namespace writes.
+/// Reads the list of the files that a namespace or a variant writes.
 pub(super) fn env_files<'de, A: MapAccess<'de>>(
     values: &mut A,
     report: &mut Report,
@@ -45,8 +45,17 @@ pub(super) fn env_files<'de, A: MapAccess<'de>>(
 pub(crate) fn named_twice(namespaces: &BTreeMap<String, DeclaredNamespace>) -> Vec<Problem> {
     let mut first = HashMap::new();
     let mut problems = Vec::new();
-    for (name, namespace) in namespaces {
-        for DeclaredEnvFile { file, place } in &namespace.env_files {
+    let sets = namespaces
+        .iter()
+        .flat_map(|(name, namespace)| namespace.sets(name).map(move |set| (namespace, set)));
+    for (
+        namespace,
+        DeclaredSet {
+            name, env_files, ..
+        },
+    ) in sets
+    {
+        for DeclaredEnvFile { file, place } in env_files {
             let path = file.from_root(&namespace.path);
             let path = path.display().to_string();
             let Some((other, same)) = first.get(&path.to_lowercase()) else {

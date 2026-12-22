@@ -54,8 +54,9 @@ order, the vault, the env files and `rotate`.
 ### 3. Problems are reported once
 
 A variable that was completed is marked as such while the config is checked. A name that is missing in its text is
-missing for the namespace too, because a variant takes nothing away. So it is not reported again. A circle is reported
-unless every variable in it was completed, because it is then one of the namespace as well.
+missing for the namespace too, because a variant takes nothing away. So it is not reported again. A circle is not
+reported again when every variable in it was completed and the default values form it too. The second part is needed for
+`A: ${web.test.A}` in `web`: `web.test.A` then refers to itself, while `web.A` is not in the circle.
 
 ### 4. References
 

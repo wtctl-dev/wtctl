@@ -72,6 +72,9 @@ pub(super) enum Error {
     #[error("{0}")]
     NamespaceNotFound(String),
 
+    #[error("{0}")]
+    VariantNotFound(String),
+
     #[error(
         "{} is not attached; run `wtctl attach` to give it an environment",
         worktree.display()
@@ -245,6 +248,7 @@ impl Error {
             Self::ConfigNotFound(_) => ErrorCode::ConfigNotFound,
             Self::ConfigInvalid(_) => ErrorCode::ConfigInvalid,
             Self::NamespaceNotFound(_) => ErrorCode::NamespaceNotFound,
+            Self::VariantNotFound(_) => ErrorCode::VariantNotFound,
             Self::NotAttached { .. } | Self::EnvironmentGone => ErrorCode::NotAttached,
             Self::WorktreeCopied { .. } => ErrorCode::WorktreeCopied,
             Self::EnvironmentAttached { .. } => ErrorCode::EnvironmentAttached,

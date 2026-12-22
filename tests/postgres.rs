@@ -51,9 +51,16 @@ impl World {
 
     /// Writes the config, which is not committed, so that the file itself is in force.
     fn write(&self, resources: &str) {
+        // The tests of the app get the database `test`, if there is one.
+        let variants = if resources.contains("test:") {
+            "variants: {test: {variables: {DATABASE_URL: '${resource.test.URL}'}}}\n"
+        } else {
+            ""
+        };
         let config = format!(
             "project: {}\nnamespace: api\nresources: {{{resources}}}\n\
-             variables: {{DATABASE_URL: '${{resource.dev.URL}}'}}\n",
+             variables: {{DATABASE_URL: '${{resource.dev.URL}}'}}\n\
+             {variants}",
             self.id
         );
         fs::write(self.project.join("wtctl.yaml"), config).unwrap();
@@ -249,6 +256,13 @@ fn an_environment_can_have_two_databases_and_an_app_can_make_more() {
     world.attach();
     assert_eq!(world.databases().len(), 2);
     assert_eq!(world.databases(), world.roles());
+    let name = |flags: &[&str]| {
+        let run = "exec psql -XqAtw \"$DATABASE_URL\" -c 'SELECT current_database()'";
+        let args = [&["exec"], flags, &["/bin/sh", "-c", run]].concat();
+        stdout(&world.wtctl(&args).code(0)).trim().to_owned()
+    };
+    let [dev, test] = [name(&[]), name(&["--variant", "test"])];
+    assert_eq!(world.databases(), [dev, test]);
 
     let extra = format!("test_{}", world.id);
     let app = |sql: &str| world.app(&world.project, sql).code(0);

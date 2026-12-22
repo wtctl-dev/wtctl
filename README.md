@@ -67,8 +67,14 @@ resources:
   test: { kind: postgres }
 variables:
   DATABASE_URL: ${resource.dev.URL}
-  TEST_DATABASE_URL: ${resource.test.URL}
+variants:
+  test:
+    variables:
+      DATABASE_URL: ${resource.test.URL}
 ```
+
+The second database is for the tests.
+[Other values for tests](#other-values-for-tests) says how they get it.
 
 To name the server in the config, add `server` with any of `host`, `port`,
 `user` and `password`. The config is committed, so store the password with
@@ -121,6 +127,46 @@ or into the vault with `wtctl vault set`. The file holds secrets, so add it to
 After a change to the config or the vault, run `wtctl attach` again. The few
 values that such tools do not all read in the same way, such as one with both
 kinds of quotes, are left out with a warning.
+
+## Other values for tests
+
+A variant gives other values to the same variables. It lists only what differs,
+and has everything else from the app:
+
+```yaml
+project: w8n3r6ty
+namespace: root
+env_files: [.env]
+resources:
+  dev: { kind: postgres }
+  test: { kind: postgres }
+variables:
+  PORT: { generate: port }
+  APP_URL: http://localhost:${PORT}
+  DATABASE_URL: ${resource.dev.URL}
+  LOG_LEVEL: debug
+variants:
+  test:
+    env_files: [.env.test]
+    variables:
+      PORT: { generate: port }
+      DATABASE_URL: ${resource.test.URL}
+      LOG_LEVEL: warn
+```
+
+```sh
+wtctl exec npm run dev                   # the default values
+wtctl exec --variant test npm test       # the values of the variant `test`
+```
+
+`wtctl env` and `wtctl shell` have the same flag. In the variant, `APP_URL` has
+the port of the variant, because `${PORT}` is always the value of the variant
+that is used. `${root.PORT}` is the default value everywhere, and
+`${root.test.PORT}` that of the variant.
+
+**A generated value is shared unless the variant has a generator too.** Without
+its own `PORT`, the tests would run on the port of the app. `wtctl rotate`
+replaces the values of the app and of all its variants.
 
 ## Roadmap
 

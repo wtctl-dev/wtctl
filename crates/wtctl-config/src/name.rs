@@ -38,7 +38,12 @@ pub(crate) fn is_resource_name(name: &str) -> bool {
     is_namespace_name(name)
 }
 
-/// Whether no namespace can have this name, although it has the right form.
+/// A reference names a variant like a namespace.
+pub(crate) fn is_variant_name(name: &str) -> bool {
+    is_namespace_name(name)
+}
+
+/// Whether no namespace and no variant can have this name, although it has the right form.
 pub(crate) fn is_kept(name: &str) -> bool {
     KEPT.contains(&name)
 }

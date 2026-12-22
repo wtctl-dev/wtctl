@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use wtctl_adapters::Adapters;
 use wtctl_config::{Config, Parts, Problem, ReadError, Source};
+use wtctl_model::SetName;
 
 use super::error::Error;
 use super::git::{self, Branch};
@@ -26,6 +27,38 @@ impl InForce {
         }
     }
 
+    /// The variables that a command works on when a person names these, or none.
+    pub(super) fn set<'a>(
+        &'a self,
+        namespace: Option<&'a str>,
+        variant: Option<&'a str>,
+    ) -> Result<SetName<'a>, Error> {
+        let namespace = match namespace {
+            Some(namespace) => namespace,
+            None => self.root_namespace()?,
+        };
+        let Some(content) = self.config.namespaces.get(namespace) else {
+            return Err(self.no_such_namespace(namespace));
+        };
+        if let Some(variant) = variant
+            && !content.variants.contains_key(variant)
+        {
+            let names: Vec<_> = content.variants.keys().map(String::as_str).collect();
+            let names = if names.is_empty() {
+                "none".to_owned()
+            } else {
+                names.join(", ")
+            };
+            return Err(Error::VariantNotFound(format!(
+                "the namespace `{namespace}` has no variant `{variant}`; in {}, its variants are: \
+                 {names}{}",
+                self.config.file,
+                self.other_config()
+            )));
+        }
+        Ok(SetName { namespace, variant })
+    }
+
     /// The error for a namespace that a person named and that is not there.
     pub(super) fn no_such_namespace(&self, name: &str) -> Error {
         self.not_found(&format!("there is no namespace `{name}`"))
@@ -33,18 +66,24 @@ impl InForce {
 
     fn not_found(&self, message: &str) -> Error {
         let names: Vec<_> = self.config.namespaces.keys().map(String::as_str).collect();
-        let other_config = self.branch.as_ref().map_or_default(|branch| {
+        Error::NamespaceNotFound(format!(
+            "{message}; {} has: {}{}",
+            self.config.file,
+            names.join(", "),
+            self.other_config()
+        ))
+    }
+
+    /// What to do about something that is missing, when the config is not that of the
+    /// worktree.
+    fn other_config(&self) -> String {
+        self.branch.as_ref().map_or_default(|branch| {
             format!(
                 "; if only the config of this worktree has it, use that one with `wtctl attach \
                  --config <file>` until it is on the base branch `{}`",
                 branch.name
             )
-        });
-        Error::NamespaceNotFound(format!(
-            "{message}; {} has: {}{other_config}",
-            self.config.file,
-            names.join(", ")
-        ))
+        })
     }
 }
 

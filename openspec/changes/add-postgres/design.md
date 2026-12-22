@@ -136,13 +136,24 @@ default, and nothing else would change.
 
 - **In the plain run:** the settings, the schema, the outputs with a socket, an IPv6 address and a name, the
   statements for a name with a hyphen, and through the binary, a missing `psql`.
-- **With `test-postgres`:** one test for each scenario that needs a server. The server is the one that `psql`
-  reaches, and the tests need a superuser there. They run with a server in a container and with a native
-  one, because only the second has a socket.
+- **With `test-postgres`:** one test for each scenario that needs a server. They check what wtctl does
+  through `psql`, and not how `psql` connects. The server is the one that `psql` reaches, and the tests need
+  a superuser there. They know nothing of Docker.
 - The whole way is tested once: `attach` in two worktrees, a table in one, `rotate`, a changed setting, and
   `detach`.
-- A server with few rights, one that listens only on its socket, and one that is stopped are set up by the
-  tests themselves where that is possible with roles, and tried by hand otherwise.
+- A user with few rights is a role that the test creates. A server that cannot be reached is a port where
+  nothing listens.
+
+`scripts/test-postgres.sh` gives the tests a server, so that only Docker and `psql` have to be installed. It
+starts a `postgres:17` container with a name of its own, on a free port of `127.0.0.1` and without a lasting
+volume. It waits for the server, sets `PGHOST`, `PGPORT`, `PGUSER` and `PGPASSWORD`, runs the tests, and
+removes the container, also when they fail. Whoever has a server runs the tests without the script.
+
+One test connects through a socket, for a server that `psql` reaches and the app does not. The script shares
+the folder of the container's socket and names it in `WTCTL_TEST_POSTGRES_SOCKET`. The test gives this folder
+to `psql` as its host, with port 5432, where the container does not listen on `localhost`. Whoever runs the
+tests without the script sets the variable too. Docker on macOS cannot share a socket like this, so the test
+needs another way there.
 
 A test removes its databases and roles, also when it fails.
 

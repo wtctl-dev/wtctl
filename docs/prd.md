@@ -315,8 +315,9 @@ and may change until 1.0.
 ### Project config
 
 - **CFG-1** (phase 1). The committed config declares a project's namespaces,
-  resources, variables, hooks, files to copy and cache directories. It is one
-  file at the root, or is split as CFG-3 says. A file can be TOML
+  resources, variables, hooks, files to copy and cache directories. Files to copy
+  can also be listed in `.worktreeinclude` (see CAC-5). The config is one file at
+  the root, or is split as CFG-3 says. A file can be TOML
   (`wtctl.toml`) or YAML (`wtctl.yaml` or `wtctl.yml`), with one schema for
   both.
 - **CFG-2** (phase 1). A flag of `attach` can point a worktree at another
@@ -513,14 +514,19 @@ it must achieve.
 ### Caches and files
 
 - **CAC-1** (phase 1). Each worktree gets its own copy of the dependency and
-  build directories the config lists, taken from the main checkout.
+  build directories that the project lists, taken from the main checkout. Each
+  namespace can list its own, with the syntax of `.gitignore`.
 - **CAC-2** (phase 1). wtctl uses copy-on-write cloning where the filesystem
   supports it, and a plain copy where it does not.
 - **CAC-3** (phase 1). wtctl does not link worktrees to one shared directory
   by default, because one worktree installing a package would change it for
   all.
-- **CAC-4** (phase 1). wtctl copies the untracked files the config lists from
-  the main checkout into a new worktree.
+- **CAC-4** (phase 1). wtctl copies the local files that the project lists from
+  the main checkout in the same way, such as `.env`. It copies only what git
+  ignores, and keeps whatever the worktree already has.
+- **CAC-5** (phase 1). wtctl also copies what `.worktreeinclude` lists, the file
+  that other worktree tools read. It is added to the lists in the config, so a
+  project can use either or both.
 
 ### Hooks
 
@@ -684,6 +690,11 @@ what is specific to the requirements above.
 
 The documentation must state each of these plainly.
 
+- **Some caches do not survive copying.** A cache that holds absolute paths,
+  such as Python's `.venv`, still points at the main checkout. The project
+  should not list it, and should create it in each worktree instead.
+- **A full copy can be large.** Without copy-on-write, such as on ext4, every
+  worktree has all of a listed cache on the disk.
 - **Hooks run automatically.** Hooks run with the user's permissions and no
   prompt. Running wtctl in an unfamiliar repository runs its scripts. An
   agent that edits a hook can run code outside its own restrictions, and the
@@ -720,6 +731,8 @@ their own.
 
 - A new environment's databases start empty, and an after-create hook
   migrates and seeds them.
+- Hooks are built last, once most of the phase is done. Until then, the
+  developer migrates and seeds a database with `wtctl exec` after `attach`.
 - The server has no unattended job yet.
 - Phase 1 is checked against example apps in Phoenix with Ecto, Django,
   Express with Knex, and Prisma, with Postgres running natively and in a

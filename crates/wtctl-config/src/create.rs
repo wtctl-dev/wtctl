@@ -57,7 +57,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-    use crate::testing::is_accepted_by_schema;
+    use crate::testing::{Fake, is_accepted_by_schema};
     use crate::{Config, NAME, Namespace, ReadError, read, validate};
 
     #[test]
@@ -85,7 +85,7 @@ mod tests {
     fn a_created_config_can_be_read() {
         let root = tempfile::tempdir().unwrap();
         assert!(matches!(
-            read(root.path(), None),
+            read(root.path(), None, &Fake),
             Err(ReadError::NotFound(_))
         ));
 
@@ -94,6 +94,7 @@ mod tests {
         let root_namespace = Namespace {
             path: ".".to_owned(),
             variables: BTreeMap::new(),
+            resources: BTreeMap::new(),
         };
         let expected = Config {
             file: file.display().to_string(),
@@ -103,7 +104,10 @@ mod tests {
             order: Vec::new(),
             included: Vec::new(),
         };
-        assert_eq!(validate(root.path(), None, |_| false).unwrap(), expected);
+        assert_eq!(
+            validate(root.path(), None, |_| false, &Fake).unwrap(),
+            expected
+        );
         let text = fs::read_to_string(&file).unwrap();
         assert_eq!(is_accepted_by_schema(&text), Some(true));
     }

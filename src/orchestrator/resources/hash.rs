@@ -73,6 +73,7 @@ impl Hashed {
 mod tests {
     use serde_json::json;
 
+    use super::super::Fragment;
     use super::super::testing::declared;
 
     #[test]
@@ -85,7 +86,7 @@ mod tests {
 
         let mut other_secret = dev();
         for named in other_secret.named.values_mut() {
-            named.secret = "another".to_owned().into();
+            named.secret = vec![Fragment::Text("another".to_owned())];
         }
         let mut other_lines = dev();
         other_lines.settings.line += 7;

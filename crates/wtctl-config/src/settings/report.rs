@@ -1,3 +1,5 @@
+use wtctl_model::SettingPath;
+
 use super::folder::Folder;
 use super::shape::Shape;
 use crate::Problem;
@@ -19,6 +21,16 @@ impl Place {
             message,
             missing_variable: None,
         }
+    }
+
+    /// Where a setting is that is in the one that is here.
+    pub(super) fn inside(&self, path: &SettingPath, line: u64) -> Self {
+        let key = match path.as_str() {
+            "" => self.key.clone(),
+            path => format!("{}.{path}", self.key),
+        };
+        let file = self.file.clone();
+        Self { file, line, key }
     }
 }
 

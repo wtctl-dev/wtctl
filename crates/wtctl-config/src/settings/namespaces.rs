@@ -4,6 +4,7 @@ use serde::de::MapAccess;
 
 use super::folder::folder;
 use super::report::Report;
+use super::resources::{DeclaredResource, Resources};
 use super::section::{Section, section, text, unknown};
 use super::variables::{DeclaredVariable, Variables};
 use crate::name::{is_kept, is_namespace_name, misuses_root};
@@ -16,6 +17,7 @@ pub(super) const ONLY_FOR_ROOT: &str = "the name `root` is for the namespace who
 pub(crate) struct DeclaredNamespace {
     pub(crate) path: String,
     pub(crate) variables: BTreeMap<String, DeclaredVariable>,
+    pub(crate) resources: BTreeMap<String, DeclaredResource>,
 }
 
 #[derive(Default)]
@@ -88,6 +90,9 @@ impl Section for OneNamespace {
             }
             "variables" => {
                 self.content.variables = section(Variables::default(), values, report)?.by_name;
+            }
+            "resources" => {
+                self.content.resources = section(Resources::default(), values, report)?.by_name;
             }
             _ => unknown(line, values, report)?,
         }

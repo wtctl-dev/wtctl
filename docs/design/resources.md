@@ -430,6 +430,7 @@ A sketch, to show what each side knows:
 ```rust
 trait Adapter {
     const KIND: &'static str;
+    const SCHEMA: &'static str; // the JSON Schema of its settings
     type Settings; // the adapter's part of the config, parsed
     type Record; // enough to find the resource again
 

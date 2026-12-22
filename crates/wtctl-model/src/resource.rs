@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use crate::{Generator, Id, VariableName};
 
 /// What tells a resource from all others of an environment.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct ResourceName {
     pub namespace: String,
     /// Its name in that namespace.

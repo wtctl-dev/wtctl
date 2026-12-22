@@ -93,6 +93,15 @@ pub(super) fn section<'de, S: Section, A: MapAccess<'de>>(
     values.next_value_seed(Reading { section, report })
 }
 
+/// The same for a value that is about to be read.
+pub(super) fn section_of<'de, S: Section, D: Deserializer<'de>>(
+    section: S,
+    deserializer: D,
+    report: &mut Report,
+) -> Result<S, D::Error> {
+    Reading { section, report }.deserialize(deserializer)
+}
+
 pub(super) fn ignore<'de, A: MapAccess<'de>>(values: &mut A) -> Result<(), A::Error> {
     values.next_value::<IgnoredAny>().map(drop)
 }
@@ -148,7 +157,11 @@ impl<'de, S: Section> Visitor<'de> for Reading<'_, S> {
             report,
         } = self;
         let mut lines = HashMap::new();
-        let mut shapes = std::mem::take(&mut report.shape).0.into_iter().flatten();
+        let shapes = match std::mem::take(&mut report.shape) {
+            Shape::Settings(shapes) => shapes,
+            Shape::Single | Shape::List(_) => Vec::new(),
+        };
+        let mut shapes = shapes.into_iter();
         loop {
             report.wrong_kind = "the name of a setting must be a text";
             let Some(key) = values.next_key::<Spanned<String>>()? else {

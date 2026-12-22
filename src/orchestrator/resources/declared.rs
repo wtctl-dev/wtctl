@@ -1,8 +1,16 @@
 use std::collections::BTreeMap;
 
-use wtctl_model::{ResourceName, ResourceText, Setting, SettingPath, Uses};
+use wtctl_adapters::Failure;
+use wtctl_model::{
+    OutputName, ResourceName, ResourceSecret, ResourceState, ResourceText, Setting, SettingPath,
+    Uses,
+};
 
-/// A resource that the config asks for, with its references filled in.
+use super::super::settings::LONGEST_SETTING;
+use super::given::Given;
+
+/// A resource that the config asks for. Its references are filled in, apart from outputs of
+/// other resources.
 pub(crate) struct Declared {
     pub(crate) name: ResourceName,
     pub(crate) kind: String,
@@ -19,5 +27,96 @@ pub(crate) struct Named {
     /// references are here, and nothing for a password that the config itself holds.
     pub(crate) written: String,
     /// The secret that it stands for.
-    pub(crate) secret: ResourceText,
+    pub(crate) secret: Vec<Fragment>,
+}
+
+/// A part of a text.
+pub(crate) enum Fragment {
+    Text(String),
+    /// It is known once the resource is recorded.
+    Output {
+        resource: ResourceName,
+        output: OutputName,
+    },
+}
+
+impl Declared {
+    /// What the texts stand for that an adapter does not see. There is nothing in the place
+    /// of one that needs an output of a resource that is not in `given`.
+    pub(super) fn fill(&self, given: &Given) -> Result<FilledIn, Failure> {
+        let filled = self.named.iter().map(|(path, named)| {
+            let text = fill(path, &named.secret, given)?;
+            Ok((path.clone(), text.map(ResourceText::from)))
+        });
+        filled.collect::<Result<_, _>>().map(FilledIn)
+    }
+
+    /// The secrets to store for the resource when it is kept, in the `state` it is in. One
+    /// that is ready is not created again, so when they cannot be told, it goes on with
+    /// those it has.
+    pub(super) fn secrets_when_kept(
+        &self,
+        state: ResourceState,
+        given: &Given,
+    ) -> Result<Vec<ResourceSecret>, Failure> {
+        match (self.fill(given), state) {
+            (Ok(filled), ResourceState::Ready | ResourceState::Creating) => Ok(filled.secrets()),
+            (Err(_), ResourceState::Ready) => Ok(Vec::new()),
+            (Err(reason), ResourceState::Creating) => Err(reason),
+        }
+    }
+}
+
+/// The text of the setting at `path`, unless an output is not there yet.
+fn fill(
+    path: &SettingPath,
+    fragments: &[Fragment],
+    given: &Given,
+) -> Result<Option<String>, Failure> {
+    let mut text = String::new();
+    for fragment in fragments {
+        match fragment {
+            Fragment::Text(part) => text.push_str(part),
+            Fragment::Output { resource, output } => match given.output(resource, output)? {
+                Some(part) => text.push_str(&part),
+                None => return Ok(None),
+            },
+        }
+        // The config counts an output by its reference alone, and the value can be far
+        // longer.
+        if text.len() > LONGEST_SETTING {
+            return Err(Failure::new(format!(
+                "with the values of its references in place, its setting `{path}` is longer \
+                 than {LONGEST_SETTING} bytes"
+            )));
+        }
+    }
+    Ok(Some(text))
+}
+
+/// The secrets of a resource by the settings that stand for them.
+pub(super) struct FilledIn(pub(super) BTreeMap<SettingPath, Option<ResourceText>>);
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::super::NotSetUp;
+    use super::super::testing::{World, declared, name, using_dev};
+    use super::*;
+
+    #[tokio::test]
+    async fn outputs_cannot_make_a_setting_too_long() {
+        let world = World::new().await;
+        // Each address takes up more than 10 bytes.
+        let app = using_dev("api.app", LONGEST_SETTING / 10);
+        let wanted = vec![declared("api.dev", json!({}), &[]), app];
+        let (_, error) = *world.set_up(wanted).await.unwrap_err();
+        assert!(
+            matches!(&error, NotSetUp::NotCreated { resource, reason }
+                if *resource == name("api.app")
+                    && reason.to_string().contains("`server.password` is longer than")),
+            "{error:?}"
+        );
+    }
 }

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::pin::Pin;
 
 use serde_json::Value;
-use wtctl_model::Setting;
+use wtctl_model::{OutputName, Outputs, Setting, SettingPath, SettingProblem};
 
 use crate::{Adapter, Failure, LeftBehind, Plan, Values};
 
@@ -25,6 +25,37 @@ impl Adapters {
     pub fn with<A: Adapter>(mut self, adapter: A) -> Self {
         self.0.insert(A::KIND, Box::new(adapter));
         self
+    }
+
+    /// Every kind that there is.
+    pub fn kinds(&self) -> impl Iterator<Item = &'static str> {
+        self.0.keys().copied()
+    }
+
+    /// Every kind with the JSON Schema of its settings.
+    pub fn schemas(&self) -> impl Iterator<Item = (&'static str, &'static str)> {
+        let adapters = self.0.iter();
+        adapters.map(|(kind, adapter)| (*kind, adapter.schema()))
+    }
+
+    /// The outputs that a resource with these settings has, or what is wrong with them.
+    /// There is nothing for a kind that is not there.
+    #[must_use]
+    pub fn output_names(
+        &self,
+        kind: &str,
+        settings: &Setting,
+    ) -> Option<Result<Vec<OutputName>, Vec<SettingProblem>>> {
+        let adapter = self.0.get(kind)?;
+        Some(adapter.output_names(settings))
+    }
+
+    pub fn is_secret(&self, kind: &str, setting: &SettingPath) -> Result<bool, Failure> {
+        Ok(self.of(kind)?.is_secret(setting))
+    }
+
+    pub fn outputs(&self, kind: &str, record: &Value, values: &Values) -> Result<Outputs, Failure> {
+        self.of(kind)?.outputs(record, values)
     }
 
     /// What the resource is and where. For a record that nobody understands, that is the
@@ -78,6 +109,10 @@ type Answer<'a, T> = Pin<Box<dyn Future<Output = Result<T, Failure>> + Send + 'a
 
 /// An adapter whose own types are hidden.
 trait AnyAdapter: Send + Sync {
+    fn schema(&self) -> &'static str;
+    fn output_names(&self, settings: &Setting) -> Result<Vec<OutputName>, Vec<SettingProblem>>;
+    fn is_secret(&self, setting: &SettingPath) -> bool;
+    fn outputs(&self, record: &Value, values: &Values) -> Result<Outputs, Failure>;
     fn describe(&self, record: &Value) -> Result<String, Failure>;
     fn check<'a>(&'a self, settings: &'a Setting, values: &'a Values) -> Answer<'a, ()>;
     fn plan<'a>(
@@ -91,6 +126,22 @@ trait AnyAdapter: Send + Sync {
 }
 
 impl<A: Adapter> AnyAdapter for A {
+    fn schema(&self) -> &'static str {
+        A::SCHEMA
+    }
+
+    fn output_names(&self, settings: &Setting) -> Result<Vec<OutputName>, Vec<SettingProblem>> {
+        Ok(Adapter::output_names(self, &self.parse(settings)?))
+    }
+
+    fn is_secret(&self, setting: &SettingPath) -> bool {
+        Adapter::is_secret(self, setting)
+    }
+
+    fn outputs(&self, record: &Value, values: &Values) -> Result<Outputs, Failure> {
+        Adapter::outputs(self, &read::<A>(record)?, values)
+    }
+
     fn describe(&self, record: &Value) -> Result<String, Failure> {
         Ok(Adapter::describe(self, &read::<A>(record)?))
     }
@@ -141,7 +192,6 @@ fn understand<A: Adapter>(adapter: &A, settings: &Setting) -> Result<A::Settings
 #[cfg(test)]
 mod tests {
     use serde_json::json;
-    use wtctl_model::{OutputName, Outputs, SettingPath, SettingProblem};
 
     use super::*;
 
@@ -151,6 +201,7 @@ mod tests {
     #[expect(clippy::unused_async_trait_impl, reason = "a fake waits for nothing")]
     impl Adapter for Fake {
         const KIND: &'static str = "fake";
+        const SCHEMA: &'static str = "{}";
         type Settings = ();
         type Record = u32;
 

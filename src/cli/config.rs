@@ -1,9 +1,11 @@
 use std::path::{Path, PathBuf};
 
+use wtctl_adapters::Adapters;
 use wtctl_config::{Config, Parts, Problem, ReadError, Source};
 
 use super::error::Error;
 use super::git::{self, Branch};
+use crate::orchestrator::AdapterKinds;
 
 /// The config that a command has to follow.
 pub(super) struct InForce {
@@ -45,6 +47,11 @@ impl InForce {
     }
 }
 
+/// The kinds of resources that a config can declare.
+pub(super) fn kinds() -> AdapterKinds {
+    AdapterKinds(Adapters::built_in())
+}
+
 /// Finds the config that is in force for a worktree. `chosen` is the file that
 /// the worktree was attached with, if it was attached with one.
 pub(super) async fn in_force(root: &Path, chosen: Option<&Path>) -> Result<InForce, Error> {
@@ -53,7 +60,7 @@ pub(super) async fn in_force(root: &Path, chosen: Option<&Path>) -> Result<InFor
         branch: None,
     };
     if chosen.is_some() {
-        return wtctl_config::read(root, chosen)
+        return wtctl_config::read(root, chosen, &kinds())
             .map(from_disk)
             .map_err(|error| not_on_disk(error, chosen));
     }
@@ -61,7 +68,7 @@ pub(super) async fn in_force(root: &Path, chosen: Option<&Path>) -> Result<InFor
     if let Some(branch) = &branch
         && let Some(parts) = on_branch(branch).await?
     {
-        return match parts.finish() {
+        return match parts.finish(&kinds()) {
             Ok(config) => Ok(InForce {
                 config,
                 branch: Some(branch.name.clone()),
@@ -70,7 +77,7 @@ pub(super) async fn in_force(root: &Path, chosen: Option<&Path>) -> Result<InFor
         };
     }
     // A new project works before its config is merged.
-    wtctl_config::read(root, None)
+    wtctl_config::read(root, None, &kinds())
         .map(from_disk)
         .map_err(|error| match (&error, &branch) {
             (ReadError::NotFound(_), Some(Branch { name, .. })) => Error::ConfigNotFound(format!(
@@ -136,7 +143,8 @@ fn invalid(mut problems: Vec<Problem>) -> Error {
 /// The name of the base branch is in the config, which is on the base branch.
 /// So the worktree's own config is asked for the name, and for nothing else.
 async fn base_branch(root: &Path) -> Result<Option<Branch>, Error> {
-    let name = wtctl_config::base_branch(root).map_err(|error| not_on_disk(error, None))?;
+    let name = wtctl_config::base_branch(root, &kinds());
+    let name = name.map_err(|error| not_on_disk(error, None))?;
     let name = match name {
         Some(name) => name,
         None => git::default_branch()
@@ -189,7 +197,7 @@ pub(super) fn choose(root: &Path, file: &Path) -> Result<PathBuf, Error> {
         Ok(Ok(inside)) => root.join(inside),
         _ => path,
     };
-    match wtctl_config::read(root, Some(&path)) {
+    match wtctl_config::read(root, Some(&path), &kinds()) {
         Ok(_) => Ok(path),
         Err(ReadError::Invalid(problems)) => Err(invalid(problems)),
         Err(ReadError::NotFound(_)) => Err(missing()),

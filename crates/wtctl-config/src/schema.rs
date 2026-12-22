@@ -1,19 +1,79 @@
-/// The JSON Schema of every config that a project can have. It is written by
-/// hand, and the tests of this crate check that it agrees with the code.
-pub const SCHEMA: &str = include_str!("schema.json");
+/// The JSON Schema of every config that a project can have, apart from the kinds of
+/// resources. It is written by hand, and the tests of this crate check that it agrees with
+/// the code.
+const SCHEMA: &str = include_str!("schema.json");
+
+/// Its last definition, by which there can be no resource.
+const NO_RESOURCE: &str = "    \"resource\": false";
+
+/// What a kind says of its settings.
+#[derive(Debug, Clone, Copy)]
+pub struct KindSchema<'a> {
+    pub kind: &'a str,
+    /// A JSON Schema for the settings of a resource. It has to allow `kind`, whose value is
+    /// checked elsewhere.
+    pub settings: &'a str,
+}
+
+/// The JSON Schema of every config that a project can have when there are these kinds.
+#[must_use]
+pub fn schema(kinds: &[KindSchema]) -> String {
+    let Some(KindSchema { kind: first, .. }) = kinds.first() else {
+        return SCHEMA.to_owned();
+    };
+    // The texts are put together as they are. Reading and writing them again would lose
+    // the order and the layout that a person gave them.
+    let names: Vec<_> = kinds.iter().map(|k| format!("\"{}\"", k.kind)).collect();
+    let names = names.join(", ");
+    let choices: Vec<_> = kinds
+        .iter()
+        .map(|KindSchema { kind, .. }| {
+            format!(
+                r##"        {{
+          "if": {{ "properties": {{ "kind": {{ "const": "{kind}" }} }} }},
+          "then": {{ "$ref": "#/definitions/resource.{kind}" }}
+        }}"##
+            )
+        })
+        .collect();
+    let choices = choices.join(",\n");
+    let settings = kinds.iter().map(|KindSchema { kind, settings }| {
+        let settings = settings.trim().replace('\n', "\n    ");
+        format!("    \"resource.{kind}\": {settings}")
+    });
+    let resource = format!(
+        r#"    "resource": {{
+      "description": "Something that an environment owns, with the settings of its kind.",
+      "type": "object",
+      "properties": {{
+        "kind": {{
+          "description": "What the resource is.",
+          "enum": [{names}],
+          "examples": ["{first}"]
+        }}
+      }},
+      "required": ["kind"],
+      "allOf": [
+{choices}
+      ]
+    }}"#
+    );
+    let definitions: Vec<_> = std::iter::once(resource).chain(settings).collect();
+    SCHEMA.replace(NO_RESOURCE, &definitions.join(",\n"))
+}
 
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
     use wtctl_model::PortRange;
 
-    use super::*;
     use crate::name::KEPT;
-    use crate::testing::{config, is_accepted_by_schema, read_text, worktree};
-    use crate::{NAME, ReadError, validate};
+    use crate::testing::{Fake, config, is_accepted_by_schema, read_text, validator, worktree};
+    use crate::{KindSchema, NAME, ReadError, validate};
 
+    /// With one kind.
     fn schema() -> Value {
-        serde_json::from_str(SCHEMA).unwrap()
+        serde_json::from_str(&super::schema(&[Fake::SCHEMA])).unwrap()
     }
 
     #[test]
@@ -61,7 +121,7 @@ mod tests {
         ] {
             let files: Vec<_> = files.iter().map(|(n, t)| (*n, t.to_string())).collect();
             let files: Vec<_> = files.iter().map(|(n, t)| (*n, t.as_str())).collect();
-            validate(worktree(&files).path(), None, |_| false).unwrap();
+            validate(worktree(&files).path(), None, |_| false, &Fake).unwrap();
         }
         for example in examples {
             assert_eq!(is_accepted_by_schema(&example.to_string()), Some(true));
@@ -78,6 +138,8 @@ mod tests {
             app("variables: {A: 1.10, B: true, C: ''}"),
             app("variables: {A: {generate: text, length: '8'}}"),
             app("variables: {A: {generate: text, length: 08}}"),
+            app("resources: "),
+            app("resources: {dev: {kind: fake, size: 08, tags: [1.10, true]}}"),
             config("  true: {path: 1}\n"),
             config("  root: {path: ././}\n"),
             "project: w8n3r6ty\nbase_branch: 2.0\ninclude:\nnamespace: app\nvariables:".to_owned(),
@@ -108,6 +170,7 @@ mod tests {
             split("base_branch: ''\nnamespaces: {app: {path: .}}"),
             split("include: []"),
             split("include: web\nnamespace: app"),
+            split("include: [web]\nresources: {dev: {kind: fake}}"),
         ];
         let included = [
             "namespace: web\nvaraibles: {}",
@@ -118,9 +181,45 @@ mod tests {
         let included = included.map(|web| (web, with_web.as_str(), web));
         for (text, root, web) in roots.chain(included) {
             let files = worktree(&[(NAME, root), ("web/wtctl.yaml", web)]);
-            let refused = validate(files.path(), None, |_| false);
+            let refused = validate(files.path(), None, |_| false, &Fake);
             assert!(matches!(refused, Err(ReadError::Invalid(_))), "{text}");
             assert_eq!(is_accepted_by_schema(text), Some(false), "{text}");
+        }
+    }
+
+    /// The tables of the other modules check it with one kind.
+    #[test]
+    fn without_a_kind_there_can_be_no_resource() {
+        let none = validator(&[]);
+        for (resources, is_valid) in [
+            (json!(null), true),
+            (json!({}), true),
+            (json!({"dev": {"kind": "fake"}}), false),
+        ] {
+            let config = json!({
+                "project": "w8n3r6ty", "namespace": "root", "resources": resources
+            });
+            assert_eq!(none.is_valid(&config), is_valid, "{config}");
+        }
+    }
+
+    #[test]
+    fn each_kind_has_its_own_settings() {
+        let other = KindSchema {
+            kind: "other",
+            settings: r#"{"properties": {"kind": true, "port": true}, "additionalProperties": false}"#,
+        };
+        let two = validator(&[Fake::SCHEMA, other]);
+        for (resource, is_valid) in [
+            (json!({"kind": "fake", "size": 1}), true),
+            (json!({"kind": "other", "port": 1}), true),
+            (json!({"kind": "other", "size": 1}), false),
+            (json!({"kind": "another"}), false),
+        ] {
+            let config = json!({
+                "project": "w8n3r6ty", "namespace": "root", "resources": {"dev": resource}
+            });
+            assert_eq!(two.is_valid(&config), is_valid, "{config}");
         }
     }
 

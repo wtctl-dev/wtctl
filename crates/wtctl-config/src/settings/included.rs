@@ -4,6 +4,7 @@ use serde::de::MapAccess;
 
 use super::namespaces::namespace_name;
 use super::report::Report;
+use super::resources::{DeclaredResource, Resources};
 use super::section::{Section, ignore, section, unknown};
 use super::variables::{DeclaredVariable, Variables};
 
@@ -12,6 +13,7 @@ use super::variables::{DeclaredVariable, Variables};
 pub(super) struct Included {
     pub(super) namespace: Option<(u64, Option<String>)>,
     pub(super) variables: BTreeMap<String, DeclaredVariable>,
+    pub(super) resources: BTreeMap<String, DeclaredResource>,
 }
 
 impl Section for Included {
@@ -26,6 +28,9 @@ impl Section for Included {
             "namespace" => self.namespace = Some((line, namespace_name(line, values, report)?)),
             "variables" => {
                 self.variables = section(Variables::default(), values, report)?.by_name;
+            }
+            "resources" => {
+                self.resources = section(Resources::default(), values, report)?.by_name;
             }
             "project" | "base_branch" | "include" => {
                 report.broken(line, "it belongs in the root config only");

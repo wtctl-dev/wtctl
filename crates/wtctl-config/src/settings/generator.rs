@@ -165,7 +165,7 @@ mod tests {
 
     use super::*;
     use crate::testing::RefusedBy::{Both, OnlyUs};
-    use crate::testing::{Case, config, read_text, worktree};
+    use crate::testing::{Case, Fake, config, read_text, worktree};
     use crate::{NAME, ReadError, Template, Value, read, validate};
 
     const fn port(range: PortRange) -> Value {
@@ -378,12 +378,12 @@ namespaces: *apps
             ("database", PortRange::Database),
             ("wbe", PortRange::Common),
         ] {
-            let config = read(with(range).path(), None).unwrap();
+            let config = read(with(range).path(), None, &Fake).unwrap();
             assert_eq!(config.namespaces["app"].variables["A"], port(meant));
         }
 
-        validate(with("web").path(), None, |_| false).unwrap();
-        let refused = validate(with("wbe").path(), None, |_| false);
+        validate(with("web").path(), None, |_| false, &Fake).unwrap();
+        let refused = validate(with("wbe").path(), None, |_| false, &Fake);
         let Err(ReadError::Invalid(problems)) = refused else {
             panic!("{refused:?}");
         };

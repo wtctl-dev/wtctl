@@ -152,7 +152,7 @@ attached [DIR]/app to new environment [..]
         .wtctl_in(&linked, &["attach", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktree":"[DIR]/linked","environment":"[..]","created":true,"config":null,"warnings":[]}}
+{"schema_version":1,"data":{"worktree":"[DIR]/linked","environment":"[..]","created":true,"config":null,"warnings":[],"resources":[]}}
 
 "#]]);
     let (_, environment) = sandbox.state(&linked);
@@ -562,7 +562,7 @@ run `wtctl attach` to give it an environment
         .wtctl_in(&project, &["status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktree":"[DIR]/app","branch":null,"environment":"[..]","state":"attached","current":true,"config":null,"ports":[],"leftovers":[]}}
+{"schema_version":1,"data":{"worktree":"[DIR]/app","branch":null,"environment":"[..]","state":"attached","current":true,"config":null,"ports":[],"leftovers":[],"resources":[]}}
 
 "#]]);
 }
@@ -1044,6 +1044,30 @@ warning: the resource api.dev was left behind, a resource of the kind `newer` wi
 warning: the resource api.dev was left behind, [..]
 
 "#]]);
+}
+
+#[test]
+fn an_unfinished_resource_is_in_the_status_without_its_record() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project("app");
+    let resources = || sandbox.json(&project, &["status"])["data"]["resources"].clone();
+    assert_eq!(resources(), json!([]));
+
+    let id = sandbox.attach(&project, &[]);
+    record_unknown_resource(&sandbox, &id);
+    sandbox
+        .wtctl_in(&project, &["status"])
+        .code(0)
+        .stdout_eq(str![[r#"
+[DIR]/app (main) is attached to environment [..]
+the resource api.dev of the kind `newer` is unfinished; run `wtctl attach` to finish it
+
+"#]]);
+    let expected = json!({
+        "namespace": "api", "name": "dev", "kind": "newer", "state": "unfinished",
+    });
+    assert_eq!(resources(), json!([expected]));
 }
 
 #[test]

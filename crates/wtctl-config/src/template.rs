@@ -1,26 +1,26 @@
-//! The text of a variable, and the references in it.
+//! The text of a variable or of a setting of a resource, and the references in it.
 
 use std::mem;
 use std::str::FromStr;
 
-use wtctl_model::{VariableName, VaultName, is_variable_name};
+use wtctl_model::{OutputName, ResourceName, VariableName, VaultName, is_variable_name};
 
-use crate::name::{is_kept, is_namespace_name};
+use crate::name::{is_kept, is_namespace_name, is_resource_name};
 
 /// A text in which the values of references are still to be put.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Template {
     parts: Vec<Part>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Part {
     Text(String),
     Reference(Reference),
 }
 
 /// What stands between `${` and `}`.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reference {
     Variable(RelativeName),
     EnvironmentId,
@@ -28,14 +28,25 @@ pub enum Reference {
     Shell(String),
     /// A value that a developer keeps in the vault for the project.
     Vault(VaultName),
+    /// Something that a resource gives.
+    Output(RelativeOutput),
 }
 
-/// The name of a variable, as another one gives it.
-#[derive(Debug, PartialEq, Eq)]
+/// The name of a variable, as a text gives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RelativeName {
-    /// Without one, it is the namespace of the variable that holds the reference.
+    /// Without one, it is the namespace that the text belongs to.
     namespace: Option<String>,
     name: String,
+}
+
+/// An output of a resource, as a text names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelativeOutput {
+    /// Without one, it is the namespace that the text belongs to.
+    namespace: Option<String>,
+    resource: String,
+    pub output: OutputName,
 }
 
 /// Why a text cannot be split into its parts.
@@ -43,8 +54,9 @@ pub struct RelativeName {
 pub enum TemplateError {
     #[error(
         "it holds `${{{0}}}`, but a reference is `${{NAME}}`, `${{namespace.NAME}}`, \
-         `${{environment.id}}`, `${{shell.NAME}}` or `${{vault.NAME}}`; for the text `${{`, \
-         write `$${{`"
+         `${{environment.id}}`, `${{shell.NAME}}`, `${{vault.NAME}}`, \
+         `${{resource.name.OUTPUT}}` or `${{namespace.resource.name.OUTPUT}}`; for the text \
+         `${{`, write `$${{`"
     )]
     NotAReference(String),
     #[error("it holds a `${{` without a `}}`; for the text `${{`, write `$${{`")]
@@ -62,11 +74,38 @@ impl Template {
         self.references().next().is_some()
     }
 
-    /// The variables that it refers to when it belongs to one of `namespace`.
+    /// The whole text, if it holds no reference.
+    pub(crate) fn without_references(&self) -> Option<String> {
+        let texts = self.parts.iter().map(|part| match part {
+            Part::Text(text) => Some(text.as_str()),
+            Part::Reference(_) => None,
+        });
+        texts.collect()
+    }
+
+    /// The variables that it refers to when it belongs to `namespace`.
     pub(crate) fn variables(&self, namespace: &str) -> impl Iterator<Item = VariableName> {
         self.references().filter_map(|reference| match reference {
             Reference::Variable(name) => Some(name.seen_from(namespace)),
-            Reference::EnvironmentId | Reference::Shell(_) | Reference::Vault(_) => None,
+            Reference::EnvironmentId
+            | Reference::Shell(_)
+            | Reference::Vault(_)
+            | Reference::Output(_) => None,
+        })
+    }
+
+    /// The outputs that it refers to when it belongs to `namespace`, each with its
+    /// resource.
+    pub(crate) fn outputs(
+        &self,
+        namespace: &str,
+    ) -> impl Iterator<Item = (ResourceName, &OutputName)> {
+        self.references().filter_map(|reference| match reference {
+            Reference::Output(output) => Some((output.seen_from(namespace), &output.output)),
+            Reference::EnvironmentId
+            | Reference::Shell(_)
+            | Reference::Vault(_)
+            | Reference::Variable(_) => None,
         })
     }
 
@@ -74,7 +113,21 @@ impl Template {
     pub fn vault_names(&self) -> impl Iterator<Item = &VaultName> {
         self.references().filter_map(|reference| match reference {
             Reference::Vault(name) => Some(name),
-            Reference::Variable(_) | Reference::EnvironmentId | Reference::Shell(_) => None,
+            Reference::Variable(_)
+            | Reference::EnvironmentId
+            | Reference::Shell(_)
+            | Reference::Output(_) => None,
+        })
+    }
+
+    /// The variables of the shell that it refers to.
+    pub fn shell_names(&self) -> impl Iterator<Item = &str> {
+        self.references().filter_map(|reference| match reference {
+            Reference::Shell(name) => Some(name.as_str()),
+            Reference::Variable(_)
+            | Reference::EnvironmentId
+            | Reference::Vault(_)
+            | Reference::Output(_) => None,
         })
     }
 
@@ -128,10 +181,17 @@ impl FromStr for Reference {
             Some("environment") if name == "id" => Ok(Self::EnvironmentId),
             Some("shell") if is_variable_name(name) => Ok(Self::Shell(name.to_owned())),
             Some("vault") if let Ok(name) = name.parse() => Ok(Self::Vault(name)),
-            namespace
-                if is_variable_name(name)
-                    && namespace.is_none_or(|name| is_namespace_name(name) && !is_kept(name)) =>
+            Some("resource") if let Some(output) = RelativeOutput::parse(None, name) => {
+                Ok(Self::Output(output))
+            }
+            Some(namespace)
+                if can_be_namespace(namespace)
+                    && let Some(name) = name.strip_prefix("resource.")
+                    && let Some(output) = RelativeOutput::parse(Some(namespace), name) =>
             {
+                Ok(Self::Output(output))
+            }
+            namespace if is_variable_name(name) && namespace.is_none_or(can_be_namespace) => {
                 Ok(Self::Variable(RelativeName {
                     namespace: namespace.map(ToOwned::to_owned),
                     name: name.to_owned(),
@@ -142,8 +202,33 @@ impl FromStr for Reference {
     }
 }
 
+fn can_be_namespace(name: &str) -> bool {
+    is_namespace_name(name) && !is_kept(name)
+}
+
+impl RelativeOutput {
+    /// Parses a text such as `dev.URL`.
+    fn parse(namespace: Option<&str>, text: &str) -> Option<Self> {
+        let (resource, output) = text.split_once('.')?;
+        (is_resource_name(resource) && is_variable_name(output)).then(|| Self {
+            namespace: namespace.map(ToOwned::to_owned),
+            resource: resource.to_owned(),
+            output: output.into(),
+        })
+    }
+
+    /// The resource that is meant by a text of `namespace`.
+    #[must_use]
+    pub fn seen_from(&self, namespace: &str) -> ResourceName {
+        ResourceName {
+            namespace: self.namespace.as_deref().unwrap_or(namespace).to_owned(),
+            name: self.resource.clone(),
+        }
+    }
+}
+
 impl RelativeName {
-    /// The variable that is meant by one of `namespace`.
+    /// The variable that is meant by a text of `namespace`.
     #[must_use]
     pub fn seen_from(&self, namespace: &str) -> VariableName {
         VariableName {
@@ -184,6 +269,13 @@ mod tests {
         let id = || Part::Reference(Reference::EnvironmentId);
         let shell = |name: &str| Part::Reference(Reference::Shell(name.to_owned()));
         let vault = |name: &str| Part::Reference(Reference::Vault(name.parse().unwrap()));
+        let output = |namespace: Option<&str>, resource: &str, output: &str| {
+            Part::Reference(Reference::Output(RelativeOutput {
+                namespace: namespace.map(ToOwned::to_owned),
+                resource: resource.to_owned(),
+                output: output.into(),
+            }))
+        };
         for (written, parts) in [
             ("", vec![]),
             ("${PORT}", vec![variable(None, "PORT")]),
@@ -203,6 +295,18 @@ mod tests {
                     variable(Some("web"), "_b"),
                     text("/}"),
                 ],
+            ),
+            (
+                "${resource.dev.URL}?a=${api.resource.dev-2.HOST_1}",
+                vec![
+                    output(None, "dev", "URL"),
+                    text("?a="),
+                    output(Some("api"), "dev-2", "HOST_1"),
+                ],
+            ),
+            (
+                "${resource.resource.URL}",
+                vec![output(None, "resource", "URL")],
             ),
             ("pa$$word$", vec![text("pa$$word$")]),
             ("$A {B} $", vec![text("$A {B} $")]),
@@ -235,6 +339,16 @@ mod tests {
             "shell.api.PORT",
             "vault.",
             "vault.stripe-key",
+            "resource.dev",
+            "resource.dev.",
+            "resource..URL",
+            "resource.Dev.URL",
+            "resource.dev.ports.db",
+            "api.resource.dev",
+            "api.resource.dev.1ST",
+            "api.dev.URL",
+            "vault.resource.dev.URL",
+            "api.web.resource.dev.URL",
             "${A",
         ] {
             let parsed = format!("a${{{inside}}}").parse::<Template>();

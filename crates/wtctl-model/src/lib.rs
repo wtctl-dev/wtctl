@@ -25,7 +25,7 @@ pub use resource::{
     ListedResource, ResourceName, ResourceRecord, ResourceSecret, ResourceState, ResourceText,
     SettingsHash, StoredResource, StoredResourceValue, Uses, WantedResourceValue,
 };
-pub use setting::{Setting, SettingContent, SettingPath, SettingProblem, SettingText};
+pub use setting::{Setting, SettingContent, SettingPath, SettingProblem, SettingText, TextSetting};
 pub use value_owner::ValueOwner;
 pub use variable_name::{VariableName, is_variable_name};
 pub use vault::{

@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "The project config of wtctl",
-  "description": "The file `wtctl.yaml` or `wtctl.yml`, which is committed. There is one at the root of the repository, the root config, in one of two forms. Either it declares every app under `namespaces`, or it describes the app at the root with `namespace` and `variables`, and lists the folders of the other apps in `include`. Each of those folders holds a config of its own that has only `namespace` and `variables`. A project with a single app needs no `include`, and one without an app at the root no `namespace`. The examples are, in this order: a root config with one app, a root config with two apps, a root config with `include`, and the config in the folder that it includes. After a change, run `wtctl validate`. It also checks what this schema cannot, such as whether a folder exists, whether a name is there twice and whether a reference names a variable that exists.",
+  "description": "The file `wtctl.yaml` or `wtctl.yml`, which is committed. There is one at the root of the repository, the root config, in one of two forms. Either it declares every app under `namespaces`, or it describes the app at the root with `namespace`, `variables` and `resources`, and lists the folders of the other apps in `include`. Each of those folders holds a config of its own that has only `namespace`, `variables` and `resources`. A project with a single app needs no `include`, and one without an app at the root no `namespace`. The examples are, in this order: a root config with one app, a root config with two apps, a root config with `include`, and the config in the folder that it includes. After a change, run `wtctl validate`. It also checks what this schema cannot, such as whether a folder exists, whether a name is there twice and whether a reference names something that exists.",
   "examples": [
     {
       "project": "w8n3r6ty",
@@ -66,7 +66,7 @@
       "examples": ["main", "develop"]
     },
     "namespaces": {
-      "description": "The apps of the project by name, each with its folder and its variables. It belongs only in a root config, in place of `namespace`, `variables` and `include`, and needs at least one app.",
+      "description": "The apps of the project by name, each with its folder, its variables and its resources. It belongs only in a root config, in place of `namespace`, `variables`, `resources` and `include`, and needs at least one app.",
       "type": "object",
       "minProperties": 1,
       "propertyNames": { "$ref": "#/definitions/namespaceName" },
@@ -96,7 +96,7 @@
       ]
     },
     "include": {
-      "description": "The folders of the apps that have a config of their own, relative to the root of the worktree. It belongs only in a root config, in place of `namespaces`. It cannot name the root: an app there is described by `namespace` and `variables` beside it. The list may be empty only if there is such an app.",
+      "description": "The folders of the apps that have a config of their own, relative to the root of the worktree. It belongs only in a root config, in place of `namespaces`. It cannot name the root: an app there is described by `namespace`, `variables` and `resources` beside it. The list may be empty only if there is such an app.",
       "type": ["array", "null"],
       "items": {
         "allOf": [
@@ -115,6 +115,11 @@
       "description": "The environment variables of the app that `namespace` names. No other app gets them.",
       "allOf": [{ "$ref": "#/definitions/variables" }],
       "examples": [{ "LOG_LEVEL": "debug", "PORT": { "generate": "port" } }]
+    },
+    "resources": {
+      "description": "What the app that `namespace` names needs in each environment, such as a database.",
+      "allOf": [{ "$ref": "#/definitions/resources" }],
+      "examples": [{}]
     }
   },
   "additionalProperties": false,
@@ -131,10 +136,10 @@
     "required": ["project"],
     "if": { "required": ["namespaces"] },
     "then": {
-      "properties": { "include": false, "namespace": false, "variables": false }
+      "properties": { "include": false, "namespace": false, "variables": false, "resources": false }
     },
     "else": {
-      "dependencies": { "variables": ["namespace"] },
+      "dependencies": { "variables": ["namespace"], "resources": ["namespace"] },
       "if": { "not": { "required": ["namespace"] } },
       "then": {
         "required": ["include"],
@@ -185,6 +190,11 @@
           "description": "The environment variables of this app. No other app gets them.",
           "allOf": [{ "$ref": "#/definitions/variables" }],
           "examples": [{ "LOG_LEVEL": "debug", "PORT": { "generate": "port" } }]
+        },
+        "resources": {
+          "description": "What this app needs in each environment, such as a database.",
+          "allOf": [{ "$ref": "#/definitions/resources" }],
+          "examples": [{}]
         }
       },
       "required": ["path"],
@@ -200,7 +210,7 @@
       "additionalProperties": { "$ref": "#/definitions/value" }
     },
     "value": {
-      "description": "A text, number or boolean, which is taken as it is written, or a generator. `\"\"` is the empty value. A text can hold references: `${NAME}` is another variable of the same app, `${web.NAME}` one of the app `web`, `${environment.id}` the ID of the environment, which differs in each worktree, `${shell.NAME}` a variable of the shell that wtctl is run in, and `${vault.NAME}` a secret, such as an API key, that each developer stores once for the project with `wtctl vault set NAME`. For the text `${`, write `$${`.",
+      "description": "A text, number or boolean, which is taken as it is written, or a generator. `\"\"` is the empty value. A text can hold references: `${NAME}` is another variable of the same app, `${web.NAME}` one of the app `web`, `${environment.id}` the ID of the environment, which differs in each worktree, `${shell.NAME}` a variable of the shell that wtctl is run in, `${vault.NAME}` a secret, such as an API key, that each developer stores once for the project with `wtctl vault set NAME`, and `${resource.name.OUTPUT}` what a resource of the same app gives, such as its address, or `${web.resource.name.OUTPUT}` for one of the app `web`. For the text `${`, write `$${`.",
       "if": { "type": "object" },
       "then": { "$ref": "#/definitions/generator" },
       "else": { "type": ["string", "number", "boolean"] },
@@ -266,6 +276,13 @@
         }
       },
       "additionalProperties": false
-    }
+    },
+    "resources": {
+      "description": "What an environment owns, by name. `wtctl attach` creates each one for the environment, and creates it again, without its data, when its settings have changed. A name holds lower-case letters, digits and hyphens, at most 32, the first of which is a letter. A text in the settings of a resource can hold the same references as a variable.",
+      "type": ["object", "null"],
+      "propertyNames": { "pattern": "^[a-z][a-z0-9-]{0,31}$" },
+      "additionalProperties": { "$ref": "#/definitions/resource" }
+    },
+    "resource": false
   }
 }

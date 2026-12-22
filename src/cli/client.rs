@@ -5,9 +5,9 @@ use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::time::{sleep, timeout};
 use wtctl_model::{
-    EnvironmentRecord, GeneratedValue, ListedValue, ListedVaultValue, ResourceName, ResourceRecord,
-    ResourceSecret, Rotation, Scope, SettingsHash, StoredResource, StoredVaultValue, VaultName,
-    VaultScope, VaultValue, WantedResourceValue, WantedValue,
+    EnvironmentRecord, GeneratedValue, ListedResource, ListedValue, ListedVaultValue, ResourceName,
+    ResourceRecord, ResourceSecret, Rotation, Scope, SettingsHash, StoredResource,
+    StoredVaultValue, VaultName, VaultScope, VaultValue, WantedResourceValue, WantedValue,
 };
 use wtctl_platform::{ConnectError, Directories, Stream};
 
@@ -289,6 +289,13 @@ pub(super) async fn values(environment: String) -> Result<Vec<ListedValue>, Erro
     let socket = Directories::from_env()?.socket();
     let request = Request::ListValues { environment };
     Ok(send(&socket, request).await?.found.listed)
+}
+
+/// Asks for every resource that the environment has, without its values.
+pub(super) async fn resources(environment: String) -> Result<Vec<ListedResource>, Error> {
+    let socket = Directories::from_env()?.socket();
+    let request = Request::ListResources { environment };
+    Ok(send(&socket, request).await?.found.listed_resources)
 }
 
 /// Stores a value in the vault, in the place of the one that the scope has.

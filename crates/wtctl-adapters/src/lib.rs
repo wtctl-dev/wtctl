@@ -5,6 +5,7 @@
 //! nor where a value comes from. No adapter calls another.
 
 mod adapter;
+mod postgres;
 mod set;
 mod values;
 

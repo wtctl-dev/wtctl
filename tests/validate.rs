@@ -123,7 +123,7 @@ resources:
             .code(1)
             .stdout_eq(str![""])
             .stderr_eq(str![[r#"
-error[config_invalid]: [..]wtctl.yaml:5: resources.dev.kind: there is no kind `postgress`; this wtctl knows no kind of resource yet
+error[config_invalid]: [..]wtctl.yaml:5: resources.dev.kind: there is no kind `postgress`; the kinds are: `postgres`
 
 "#]]);
     }

@@ -1051,6 +1051,27 @@ warning: the resource api.dev was left behind, [..]
 "#]]);
 }
 
+/// The sandbox has no programs but git on its `PATH`.
+#[test]
+fn a_worktree_is_not_attached_when_the_program_of_a_resource_is_missing() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.repository("app", "main");
+    let config = "project: w8n3r6ty\nnamespace: api\nresources: {dev: {kind: postgres}}\n";
+    fs::write(project.join("wtctl.yaml"), config).unwrap();
+
+    sandbox
+        .wtctl_in(&project, &["attach"])
+        .code(1)
+        .stdout_eq(str![""])
+        .stderr_eq(str![[r#"
+error[resource_failed]: the resource api.dev cannot be created: there is no `psql` on the `PATH`; install the client programs of Postgres
+
+"#]]);
+    assert_eq!(sandbox.state(&project), ("not_attached".to_owned(), None));
+    assert_eq!(sandbox.unmatched(&project), json!([]));
+}
+
 #[test]
 fn without_a_terminal_nothing_is_removed_and_the_flag_is_named() {
     let sandbox = Sandbox::new();

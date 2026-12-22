@@ -7,6 +7,8 @@ use std::io;
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 
+use tokio::io::AsyncWriteExt;
+
 /// What the standard streams of a program lead to.
 #[derive(Debug)]
 pub struct Streams {
@@ -89,6 +91,43 @@ pub async fn run_in(
         .stdin(Stdio::null())
         .output()
         .await
+}
+
+/// Runs a program that reads `input`, and waits for it to end. It gets the environment of
+/// this process, changed as `variables` says.
+pub async fn run_with_input(
+    program: &str,
+    args: &[&str],
+    variables: &[(&str, Option<&str>)],
+    input: &str,
+) -> io::Result<Output> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this crate is where programs are started"
+    )]
+    let mut command = tokio::process::Command::new(program);
+    change_environment(command.as_std_mut(), variables.iter().copied());
+    let mut child = command
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let stdin = child.stdin.take();
+    let write = async move {
+        match stdin {
+            Some(mut stdin) => stdin.write_all(input.as_bytes()).await,
+            None => Ok(()),
+        }
+    };
+    // The program can print before it has read everything, so both happen at once.
+    let (written, output) = tokio::join!(write, child.wait_with_output());
+    match written {
+        // It ended without reading everything. How it ended says why.
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {}
+        written => written?,
+    }
+    output
 }
 
 /// Runs a program in the place of this process. It gets the environment of this
@@ -196,5 +235,17 @@ mod tests {
         assert_eq!(output.status.code(), Some(3));
         assert_eq!(output.stdout, b"here\nadded removed\n");
         assert_eq!(output.stderr, b"wrong\n");
+    }
+
+    #[tokio::test]
+    async fn a_program_reads_its_input_while_its_output_is_read() {
+        // More than a pipe holds, in both directions.
+        let input = "line\n".repeat(100_000);
+        let output = run_with_input("cat", &[], &[], &input).await.unwrap();
+        assert!(output.status.success());
+        assert!(output.stdout == input.as_bytes());
+
+        let ended = run_with_input("sh", &["-c", "exit 3"], &[], &input).await;
+        assert_eq!(ended.unwrap().status.code(), Some(3));
     }
 }

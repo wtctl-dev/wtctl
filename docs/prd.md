@@ -462,8 +462,8 @@ and may change until 1.0.
 - **RES-6** (phase 1). An environment can hold several resources of the same
   kind, such as a development database and a test database.
 - **RES-7** (phase 1). The developer declares in the config where a service
-  runs and how environments are isolated on it. The adapter knows how to
-  carry each choice out.
+  runs. How environments are isolated on it is declared only where an adapter
+  offers a choice. Postgres offers none.
 - **RES-8** (phase 2). Each resource declares its start state. The default is
   empty, and the project's hooks fill it.
 - **RES-9** (phase 2). A resource can start as a clone of a golden copy,
@@ -477,8 +477,8 @@ Postgres is the first adapter, because it exercises create, clone and remove.
 - **PG-1** (phase 1). The adapter works against a Postgres server at an
   address the developer configures. The server can run natively or in a
   container the developer already runs. wtctl starts nothing.
-- **PG-2** (phase 1). Each environment gets its own role and its own
-  databases on that server.
+- **PG-2** (phase 1). Each `postgres` resource of an environment is a database
+  of its own on that server, with a role of its own that owns it.
 - **PG-3** (phase 1). To administer the server, the adapter uses the
   connection `psql` would use in the caller's shell, unless the config and
   the vault say otherwise.
@@ -694,6 +694,9 @@ The documentation must state each of these plainly.
   running as the same user.
 - **A shared namespace shares data.** A worktree that shares a namespace with
   the main checkout writes into the main checkout's data.
+- **The role of a database is a superuser.** Frameworks have to create databases
+  and install extensions with it. An app can therefore change and delete every
+  database on its Postgres server, also those of other worktrees.
 - **Sandboxes need opening.** The CLI runs the adapters, so an agent's
   sandbox must allow wtctl's socket and the tools the adapters call.
 

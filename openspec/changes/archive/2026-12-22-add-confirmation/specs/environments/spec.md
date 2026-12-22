@@ -22,8 +22,8 @@ SHALL change nothing and fail with the error code `not_confirmed`.
 - **THEN** the question names the ID of the environment, `api.dev` and `STRIPE_KEY`
 
 #### Scenario: Another environment during the question
-- **WHEN** `wtctl detach` asks, the worktree is detached and attached again elsewhere, and `y`
-  is typed
+- **WHEN** `wtctl detach` asks, another command detaches the worktree and attaches it again,
+  and `y` is typed
 - **THEN** the command fails with the error code `not_confirmed`, and the new environment stays
 
 ### Requirement: Detaching again

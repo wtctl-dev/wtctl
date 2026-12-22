@@ -10,7 +10,9 @@ Every design and every change must keep these.
   behind.
 - Commands are safe to re-run. A repeated command either completes the work or
   does nothing.
-- A destructive operation needs a confirmation or an explicit flag.
+- A destructive operation needs a confirmation or an explicit flag. The one
+  exception is `wtctl attach`, which removes a resource that the config no
+  longer has, and creates one whose settings changed from scratch. It says so.
 - wtctl never deletes a worktree it did not create.
 
 ## Easy to install and run

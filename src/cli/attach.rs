@@ -3,13 +3,15 @@ use std::path::Path;
 
 use serde::Serialize;
 use wtctl_config::Config;
+use wtctl_model::{GeneratedValue, ResourceName};
 
+use super::client::Removal;
 use super::error::Error;
-use super::folder::Draft;
+use super::folder::{self, Draft};
 use super::output::Warning;
 use super::state::State;
 use super::{client, config, git, resources, vault};
-use crate::orchestrator::{self, NoVaultValue, Reason, Removed};
+use crate::orchestrator::{self, Action, NoVaultValue, Outcome, Prepared};
 
 #[derive(Serialize)]
 pub(super) struct Attach {
@@ -24,9 +26,16 @@ pub(super) struct Attach {
     /// There was such a file, and now there is none.
     #[serde(skip)]
     has_gone_back: bool,
-    /// The resources that are gone or were created from scratch.
-    #[serde(skip)]
-    removed: Vec<Removed>,
+    /// Those of the config, and those that it no longer has. They are sorted by name.
+    resources: Vec<Resource>,
+}
+
+#[derive(Serialize)]
+struct Resource {
+    namespace: String,
+    name: String,
+    kind: String,
+    action: Action,
 }
 
 /// `file` is a config to use from now on, and `go_back` ends the use of one.
@@ -54,22 +63,29 @@ pub(super) async fn attach(
     // This comes before anything is made, so that nothing is left behind when it
     // fails.
     let missing = vault::missing(&in_force, state.environment()).await?;
+    resources::require_values(&in_force, &missing)?;
 
     let worktree = Worktree {
         root: &root,
         config,
         in_force: &in_force,
     };
-    let (environment, created) = match state.environment() {
-        Some(environment) => {
-            worktree.renew(environment, config != before).await?;
-            (environment.to_owned(), false)
-        }
-        None => (worktree.create().await?, true),
+    let (environment, created, prepared) = if let Some(environment) = state.environment() {
+        let prepared = worktree.renew(environment, config != before).await?;
+        (environment.to_owned(), false, prepared)
+    } else {
+        let (environment, prepared) = worktree.create().await?;
+        (environment, true, prepared)
     };
-    // From here on, the worktree has its environment, so the next run can go on when
-    // this fails. No config can hold a resource yet.
-    let report = resources::set_up(&in_force.project, &environment, Vec::new()).await?;
+    let report = match resources::set_up(&in_force.project, &environment, prepared).await {
+        Ok(report) => report,
+        Err(error) => {
+            if created {
+                go_back_if_unused(&root, environment, before).await;
+            }
+            return Err(error);
+        }
+    };
 
     let mut warnings: Vec<_> = missing.iter().map(Warning::from).collect();
     warnings.extend(report.leftovers.iter().map(Warning::from));
@@ -81,8 +97,27 @@ pub(super) async fn attach(
         config: config.map(|file| file.display().to_string()),
         warnings,
         has_gone_back: before.is_some() && config.is_none(),
-        removed: report.removed,
+        resources: report.outcomes.into_iter().map(Resource::from).collect(),
     })
+}
+
+/// Detaches a worktree that was just attached, unless its environment has a resource by now.
+/// From the first one on, the next run goes on in the same environment. Before that, there
+/// is nothing to go on with. `before` is the config that was chosen for the worktree before
+/// this run.
+async fn go_back_if_unused(root: &Path, environment: String, before: Option<&Path>) {
+    // The server refuses when there is one.
+    let dropped = client::remove_environment(environment.clone(), Vec::new()).await;
+    if let Ok(Some(Removal::Removed(_) | Removal::NotFoundOnRepeat)) = dropped {
+        // A folder that names an environment which is gone keeps what was chosen, and the
+        // worktree counts as not attached. If this fails, the config of this run counts.
+        let _ = match before {
+            Some(config) => {
+                Draft::create(root).and_then(|draft| draft.finish(&environment, Some(config)))
+            }
+            None => folder::remove(root),
+        };
+    }
 }
 
 /// A worktree that is about to be attached.
@@ -95,8 +130,8 @@ struct Worktree<'a> {
 
 impl Worktree<'_> {
     /// Brings the values of the environment that the worktree has in line with the
-    /// config.
-    async fn renew(&self, environment: &str, goes_over: bool) -> Result<(), Error> {
+    /// config, and finds out what there is to do for its resources.
+    async fn renew(&self, environment: &str, goes_over: bool) -> Result<Prepared, Error> {
         // Making values can replace some. So it comes after the draft, which shows
         // whether the worktree can be written to, and before the worktree goes
         // over to the other config.
@@ -105,20 +140,26 @@ impl Worktree<'_> {
         } else {
             None
         };
-        if let Err(error) = self.make_values(environment).await {
-            if let Some(draft) = draft {
-                draft.discard();
+        let made = match self.make_values(environment).await {
+            Ok(made) => made,
+            Err(error) => {
+                if let Some(draft) = draft {
+                    draft.discard();
+                }
+                return Err(error);
             }
-            return Err(error);
+        };
+        // The values are those of the other config by now, so the worktree goes over to it
+        // also when a resource cannot be set up.
+        if let Some(draft) = draft {
+            draft.finish(environment, self.config)?;
         }
-        match draft {
-            Some(draft) => draft.finish(environment, self.config),
-            None => Ok(()),
-        }
+        resources::prepare(self.in_force, environment, made).await
     }
 
-    /// Gives the worktree a new environment, and returns its ID.
-    async fn create(&self) -> Result<String, Error> {
+    /// Gives the worktree a new environment, and returns its ID with what there is to do for
+    /// its resources.
+    async fn create(&self) -> Result<(String, Prepared), Error> {
         // This comes before the request, so that a worktree that cannot be written
         // to does not leave an environment on the server.
         let draft = Draft::create(self.root)?;
@@ -132,26 +173,33 @@ impl Worktree<'_> {
                 return Err(error);
             }
         };
-        let finished = match self.make_values(&environment).await {
-            Ok(()) => draft.finish(&environment, self.config),
+        let prepared = async {
+            let made = self.make_values(&environment).await?;
+            resources::prepare(self.in_force, &environment, made).await
+        };
+        let finished = match prepared.await {
+            Ok(prepared) => draft.finish(&environment, self.config).map(|()| prepared),
             Err(error) => {
                 draft.discard();
                 Err(error)
             }
         };
-        if let Err(error) = finished {
-            // No worktree has it. If this fails too, `status --all` shows it.
-            let _ = client::remove_environment(environment, Vec::new()).await;
-            return Err(error);
+        match finished {
+            Ok(prepared) => Ok((environment, prepared)),
+            Err(error) => {
+                // No worktree has it. If this fails too, `status --all` shows it.
+                let _ = client::remove_environment(environment, Vec::new()).await;
+                Err(error)
+            }
         }
-        Ok(environment)
     }
 
-    async fn make_values(&self, environment: &str) -> Result<(), Error> {
+    /// Makes the values of the variables, which the settings of resources can use.
+    async fn make_values(&self, environment: &str) -> Result<Vec<GeneratedValue>, Error> {
         let wanted = orchestrator::wanted_values(self.in_force);
         let path = Some(self.path());
         match client::make_values(environment.to_owned(), wanted, path).await? {
-            Some(_) => Ok(()),
+            Some(made) => Ok(made),
             // Another command can have detached the worktree since.
             None => Err(Error::NotAttached {
                 worktree: self.root.to_owned(),
@@ -168,6 +216,44 @@ impl Worktree<'_> {
 impl Attach {
     pub(super) fn warnings(&self) -> &[Warning] {
         &self.warnings
+    }
+}
+
+impl From<(ResourceName, Outcome)> for Resource {
+    fn from((resource, outcome): (ResourceName, Outcome)) -> Self {
+        let ResourceName { namespace, name } = resource;
+        let Outcome { kind, action } = outcome;
+        Self {
+            namespace,
+            name,
+            kind,
+            action,
+        }
+    }
+}
+
+impl fmt::Display for Resource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            namespace,
+            name,
+            action,
+            ..
+        } = self;
+        let resource = format!("the resource {namespace}.{name}");
+        match action {
+            Action::Kept => write!(f, "kept {resource}"),
+            Action::Created => write!(f, "created {resource}"),
+            Action::Finished => write!(f, "finished {resource}, which was begun earlier"),
+            Action::Rebuilt => write!(
+                f,
+                "created {resource} from scratch, without the data it had, because its settings \
+                 have changed"
+            ),
+            Action::Removed => {
+                write!(f, "removed {resource}, because the config no longer has it")
+            }
+        }
     }
 }
 
@@ -189,7 +275,7 @@ impl fmt::Display for Attach {
             config,
             warnings: _,
             has_gone_back,
-            removed,
+            resources,
         } = self;
         if *created {
             write!(f, "attached {worktree} to new environment {environment}")?;
@@ -204,19 +290,55 @@ impl fmt::Display for Attach {
         } else if *has_gone_back {
             f.write_str("\nit uses the config of the project again")?;
         }
-        for Removed { resource, reason } in removed {
-            let because = resources::because(*reason);
-            match reason {
-                Reason::SettingsChanged => write!(
-                    f,
-                    "\ncreated the resource {resource} from scratch, without the data it had, \
-                     because {because}"
-                )?,
-                Reason::NotInConfig => {
-                    write!(f, "\nremoved the resource {resource}, because {because}")?;
-                }
+        for resource in resources {
+            if resource.action != Action::Kept {
+                write!(f, "\n{resource}")?;
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_resource_is_named_unless_it_was_kept() {
+        let resource = |name: &str, action| Resource {
+            namespace: "api".to_owned(),
+            name: name.to_owned(),
+            kind: "fake".to_owned(),
+            action,
+        };
+        let attach = Attach {
+            worktree: "/w".to_owned(),
+            environment: "k3j9x2ab".to_owned(),
+            created: false,
+            config: None,
+            warnings: Vec::new(),
+            has_gone_back: false,
+            resources: vec![
+                resource("a", Action::Kept),
+                resource("b", Action::Created),
+                resource("c", Action::Finished),
+                resource("d", Action::Rebuilt),
+                resource("e", Action::Removed),
+            ],
+        };
+        assert_eq!(
+            attach.to_string(),
+            "/w is already attached to environment k3j9x2ab\n\
+             created the resource api.b\n\
+             finished the resource api.c, which was begun earlier\n\
+             created the resource api.d from scratch, without the data it had, because its \
+             settings have changed\n\
+             removed the resource api.e, because the config no longer has it"
+        );
+        let json = serde_json::to_value(&attach).unwrap();
+        let expected = serde_json::json!({
+            "namespace": "api", "name": "d", "kind": "fake", "action": "rebuilt",
+        });
+        assert_eq!(json["resources"][3], expected);
     }
 }

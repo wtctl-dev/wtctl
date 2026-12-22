@@ -100,7 +100,7 @@ pub(crate) async fn run(args: &[OsString]) -> Outcome {
                 report(vault::remove(name, environment).await, format)
             }
         },
-        Command::Schema => output::success(&schema::Schema, format),
+        Command::Schema => output::success(&schema::schema(), format),
         Command::Validate => report(validate::validate().await, format),
         Command::Server { command: None } => return Outcome::RunServer(format),
         Command::Server {

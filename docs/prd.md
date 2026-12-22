@@ -138,7 +138,7 @@ sessions.
 | Project | What one project config describes, identified by the project ID in it. Every worktree, clone or copy whose config holds that ID belongs to the project. |
 | Base branch | The branch that new work starts from, named in the project config. |
 | Environment | Everything wtctl sets up for one worktree: its resources, ports and variables. A worktree has at most one. |
-| Resource | Anything in an environment that must differ between worktrees: a database, a port, a container, a cache directory. |
+| Resource | Something that an environment owns and that an adapter creates and removes, such as a database or a container. A port is a generated value, and a cache directory is a copied folder. |
 | Adapter | A built-in module that creates, clones and removes one kind of resource. |
 | Namespace | A named group of resources and variables inside an environment, usually one per app in the repository. |
 | Generator | What makes up the value of a variable for an environment, such as a port. The server keeps the value. |
@@ -295,8 +295,10 @@ and may change until 1.0.
   request. Resource names are built from the project and that ID, not from
   the branch, so they do not change when a worktree changes branch.
 - **ENV-10** (phase 1). Running `wtctl attach` again brings an environment in
-  line with its config: it adds what is new and updates the variables.
-  Removing a resource the config no longer lists needs an explicit flag.
+  line with its config: it adds what is new and updates the variables. It
+  also removes a resource that the config no longer lists, and creates one
+  whose settings changed from scratch, without its data. It needs no flag for
+  this, and says which resources it removed or rebuilt, and why.
 - **ENV-11** (phase 1). The data in an environment is disposable. `detach`
   runs without asking. The exceptions are ENV-5 and ENV-8.
 - **ENV-12** (phase 1). wtctl never prompts when no terminal is attached. A
@@ -387,9 +389,12 @@ and may change until 1.0.
   the same value, such as a hard-coded port.
 - **VAR-10** (phase 1). A variable in the config can refer to other variables,
   also in another namespace, to the ID of the environment, to variables of the
-  caller's shell and to values of the vault. References can be as deep as the
-  developer likes. A circle is an error. A variable of the shell or a value of
-  the vault that is missing causes a warning, and what depends on it is not set.
+  caller's shell, to values of the vault and to the outputs of resources, such
+  as the address of a database. References can be as deep as the developer
+  likes. A circle is an error. A variable of the shell, a value of the vault or
+  a resource that is missing causes a warning, and what depends on it is not
+  set. When a resource needs a value of the shell or the vault that is missing,
+  `wtctl attach` fails before it creates anything.
 
 ### Generators
 
@@ -418,7 +423,8 @@ and may change until 1.0.
 - **VLT-2** (phase 1). A developer stores a value of their own in the vault
   with a command, once per project. The config refers to it by name, and every
   environment of that project receives it. A value that is missing causes a
-  warning that names the command.
+  warning that names the command. When a resource needs it, `wtctl attach`
+  fails instead, and names the command too.
 - **VLT-3** (phase 1). Vault values stay on the machine and can be read only
   by the user who owns them.
 - **VLT-4** (phase 1). Vault values are encrypted at rest, in the same store

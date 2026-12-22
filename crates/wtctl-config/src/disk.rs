@@ -4,12 +4,12 @@ use std::fs;
 use std::path::Path;
 
 use crate::file::{find, find_all};
-use crate::{Config, Parts, Problem, ReadError, Source};
+use crate::{Config, Kinds, Parts, Problem, ReadError, Source};
 
 /// Reads the config from the files of the worktree with this root. `file` takes
 /// the place of the root config.
-pub fn read(root: &Path, file: Option<&Path>) -> Result<Config, ReadError> {
-    parts(root, file)?.finish()
+pub fn read(root: &Path, file: Option<&Path>, kinds: &impl Kinds) -> Result<Config, ReadError> {
+    parts(root, file)?.finish(kinds)
 }
 
 /// Reads the config like `read`, and also refuses settings it does not know,
@@ -20,6 +20,7 @@ pub fn validate(
     root: &Path,
     file: Option<&Path>,
     is_repository: impl Fn(&Path) -> bool,
+    kinds: &impl Kinds,
 ) -> Result<Config, ReadError> {
     let mut parts = parts(root, file)?;
     let project = &mut parts.project;
@@ -55,16 +56,16 @@ pub fn validate(
         }
     }
     project.problems.append(&mut project.unknown);
-    parts.finish()
+    parts.finish(kinds)
 }
 
 /// The base branch that the root config of a worktree names, if it names one.
 /// Other problems of that config do not matter. It is an error when they leave
 /// open what the name is, because any guess could be another branch.
-pub fn base_branch(root: &Path) -> Result<Option<String>, ReadError> {
+pub fn base_branch(root: &Path, kinds: &impl Kinds) -> Result<Option<String>, ReadError> {
     match Parts::new(on_disk(root)) {
         Some(parts) if !parts.project.is_base_branch_known => {
-            parts.finish().map(|config| config.base_branch)
+            parts.finish(kinds).map(|config| config.base_branch)
         }
         Some(parts) => Ok(parts.project.base_branch),
         None => Ok(None),
@@ -172,6 +173,7 @@ fn name_on_disk(folder: &Path, name: &str) -> Option<String> {
 mod tests {
     use super::*;
     use crate::NAME;
+    use crate::testing::Fake;
     use crate::testing::worktree;
 
     #[test]
@@ -185,7 +187,7 @@ mod tests {
         for (text, name) in known {
             let files = worktree(&[(NAME, text)]);
             assert_eq!(
-                base_branch(files.path()).unwrap().as_deref(),
+                base_branch(files.path(), &Fake).unwrap().as_deref(),
                 name,
                 "{text}"
             );
@@ -200,12 +202,12 @@ mod tests {
             "base_branch: a\nbase_branch: b\nnamespaces: {app",
         ] {
             assert!(
-                base_branch(worktree(&[(NAME, text)]).path()).is_err(),
+                base_branch(worktree(&[(NAME, text)]).path(), &Fake).is_err(),
                 "{text}"
             );
         }
         let two = worktree(&[(NAME, "base_branch: a"), ("wtctl.yml", "base_branch: a")]);
-        assert!(base_branch(two.path()).is_err());
+        assert!(base_branch(two.path(), &Fake).is_err());
     }
 
     #[test]

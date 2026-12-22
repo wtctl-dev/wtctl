@@ -5,7 +5,10 @@ use std::path::{Path, PathBuf};
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 use wtctl_config::Config;
-use wtctl_model::{EnvironmentRecord, Generator, ListedValue, VariableName};
+use wtctl_model::{
+    EnvironmentRecord, Generator, ListedResource, ListedValue, ResourceName, ResourceState,
+    VariableName,
+};
 
 use super::error::Error;
 use super::folder::Claim;
@@ -35,6 +38,24 @@ pub(super) struct Current {
     /// The generated values that the config no longer asks for. Without a config
     /// that can be used, nobody knows.
     leftovers: Option<Vec<VariableName>>,
+    /// Those that the environment has, sorted by name.
+    resources: Vec<Resource>,
+}
+
+#[derive(Serialize)]
+struct Resource {
+    namespace: String,
+    name: String,
+    kind: String,
+    state: Progress,
+}
+
+/// How far a resource is.
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Progress {
+    Ready,
+    Unfinished,
 }
 
 #[derive(Serialize)]
@@ -49,14 +70,18 @@ struct Port {
 pub(super) async fn current() -> Result<Current, Error> {
     let path = git::root().await?;
     let state = State::of(&path).await?;
-    let values = match state.environment() {
-        Some(environment) => client::values(environment.to_owned()).await?,
-        None => Vec::new(),
+    let (values, resources) = match state.environment() {
+        Some(environment) => (
+            client::values(environment.to_owned()).await?,
+            client::resources(environment.to_owned()).await?,
+        ),
+        None => (Vec::new(), Vec::new()),
     };
     let in_force = config::in_force(&path, state.config()).await;
     Ok(Current {
         leftovers: in_force.ok().map(|it| leftovers(&it.config, &values)),
         ports: ports(values)?,
+        resources: listed(resources),
         worktree: Worktree {
             state: Ok(state),
             branch: git::branch().await?,
@@ -64,6 +89,24 @@ pub(super) async fn current() -> Result<Current, Error> {
             is_current: true,
         },
     })
+}
+
+fn listed(mut resources: Vec<ListedResource>) -> Vec<Resource> {
+    resources.sort_by(|a, b| a.record.name.cmp(&b.record.name));
+    let resources = resources.into_iter();
+    let resources = resources.map(|ListedResource { record, state }| {
+        let ResourceName { namespace, name } = record.name;
+        Resource {
+            namespace,
+            name,
+            kind: record.kind,
+            state: match state {
+                ResourceState::Ready => Progress::Ready,
+                ResourceState::Creating => Progress::Unfinished,
+            },
+        }
+    });
+    resources.collect()
 }
 
 fn leftovers(config: &Config, values: &[ListedValue]) -> Vec<VariableName> {
@@ -251,6 +294,22 @@ impl fmt::Display for Current {
         } in &self.ports
         {
             write!(f, "\n{namespace}.{name} has the port {number}")?;
+        }
+        for Resource {
+            namespace,
+            name,
+            kind,
+            state,
+        } in &self.resources
+        {
+            write!(
+                f,
+                "\nthe resource {namespace}.{name} of the kind `{kind}` is "
+            )?;
+            f.write_str(match state {
+                Progress::Ready => "ready",
+                Progress::Unfinished => "unfinished; run `wtctl attach` to finish it",
+            })?;
         }
         for name in self.leftovers.iter().flatten() {
             write!(

@@ -53,6 +53,9 @@ pub enum ErrorCode {
     NoFreePort,
     /// A resource cannot be created or removed, or what it needs is missing.
     ResourceFailed,
+    /// A resource needs a value that the shell or the vault does not have, or that cannot
+    /// be decrypted.
+    ValueMissing,
     /// The variable has no generated value that could be replaced.
     NotGenerated,
     /// With its references replaced, a variable is longer than a program can get.
@@ -95,6 +98,7 @@ impl ErrorCode {
             Self::DatabaseFailed => "database_failed",
             Self::NoFreePort => "no_free_port",
             Self::ResourceFailed => "resource_failed",
+            Self::ValueMissing => "value_missing",
             Self::NotGenerated => "not_generated",
             Self::VariableTooLong => "variable_too_long",
             Self::VaultValueInvalid => "vault_value_invalid",
@@ -134,6 +138,7 @@ impl ErrorCode {
             | Self::DatabaseFailed
             | Self::NoFreePort
             | Self::ResourceFailed
+            | Self::ValueMissing
             | Self::NotGenerated
             | Self::VariableTooLong
             | Self::VaultValueInvalid

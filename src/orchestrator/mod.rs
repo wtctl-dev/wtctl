@@ -4,12 +4,21 @@
 //! Both `cli` and `server` call this module. It uses neither of them, and it
 //! does not print.
 
+mod kinds;
 mod resources;
+mod settings;
+#[cfg(test)]
+mod testing;
 mod variables;
 mod vault;
 
+pub(crate) use kinds::AdapterKinds;
 pub(crate) use resources::{
-    Declared, Leftover, NotSetUp, Reason, Records, Removed, Report, Resources, Unremovable,
+    Action, Leftover, NotSetUp, Outcome, Prepared, Reason, Records, Removed, Report, Resources,
+    Unremovable,
 };
-pub(crate) use variables::{Resolved, Sources, VariablesError, variables, wanted_values};
-pub(crate) use vault::{NoVaultValue, Standing, State, needed_from_vault, standings};
+pub(crate) use settings::{SettingsError, declared, missing_for_resources};
+pub(crate) use variables::{Missing, Resolved, Sources, VariablesError, variables, wanted_values};
+pub(crate) use vault::{
+    NoVaultValue, Standing, State, needed_from_vault, needed_from_vault_by_resources, standings,
+};

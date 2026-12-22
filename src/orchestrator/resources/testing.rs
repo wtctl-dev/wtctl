@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
@@ -11,19 +12,32 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use wtctl_adapters::{Adapter, Adapters, Failure, LeftBehind, Plan, Values};
 use wtctl_model::{
-    Generator, Id, OutputName, Outputs, ResourceName, ResourceRecord, ResourceSecret,
+    Generator, Id, Output, OutputName, Outputs, ResourceName, ResourceRecord, ResourceSecret,
     ResourceState, Setting, SettingContent, SettingPath, SettingProblem, SettingText, SettingsHash,
     StoredResource, TextLength, Uses, WantedResourceValue,
 };
 use wtctl_registry::{ChangeError, Files, Registry};
 
-use super::declared::Named;
-use super::{Declared, Leftover, NotSetUp, Records, Report, Resources};
+use super::{Action, Declared, Fragment, Leftover, Named, NotSetUp, Records, Report, Resources};
 
 const PROJECT: &str = "w8n3r6ty";
 
+/// A resource whose password is the address of `api.dev`, `times` over.
+pub(super) fn using_dev(resource: &str, times: usize) -> Declared {
+    let settings = json!({ "server": { "password": "${api.resource.dev.URL}" } });
+    let mut declared = declared(resource, settings, &["api.dev"]);
+    let url = || Fragment::Output {
+        resource: name("api.dev"),
+        output: "URL".into(),
+    };
+    for named in declared.named.values_mut() {
+        named.secret = std::iter::repeat_with(url).take(times).collect();
+    }
+    declared
+}
+
 /// Parses a name such as `api.dev`.
-pub(super) fn name(text: &str) -> ResourceName {
+pub(in crate::orchestrator) fn name(text: &str) -> ResourceName {
     let (namespace, name) = text.split_once('.').unwrap();
     ResourceName {
         namespace: namespace.to_owned(),
@@ -54,13 +68,13 @@ fn setting(
 ) -> Setting {
     let content = match written {
         Value::String(text) if text.starts_with("${") => {
-            let secret = format!("the secret of {text}").into();
+            let secret = vec![Fragment::Text(format!("the secret of {text}"))];
             let written = text;
             named.insert(path.clone(), Named { written, secret });
             SettingContent::Text(SettingText::Named)
         }
         Value::String(text) if Fake::is_password(path) => {
-            let (written, secret) = (String::new(), text.into());
+            let (written, secret) = (String::new(), vec![Fragment::Text(text)]);
             named.insert(path.clone(), Named { written, secret });
             SettingContent::Text(SettingText::Named)
         }
@@ -84,7 +98,7 @@ fn setting(
 
 /// Where something can go wrong in the fake adapter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum FakeStep {
+pub(in crate::orchestrator) enum FakeStep {
     Check,
     Plan,
     /// Before anything is there.
@@ -95,7 +109,7 @@ pub(super) enum FakeStep {
 }
 
 /// Something that happens when a request is sent to the server.
-pub(super) enum Event {
+pub(in crate::orchestrator) enum Event {
     /// The server does what it is asked, and the command does not hear of it.
     LoseAnswer,
     /// Before the request, another command removes the environment.
@@ -104,10 +118,36 @@ pub(super) enum Event {
     Record(Box<ResourceRecord>),
 }
 
-pub(super) struct World {
+pub(in crate::orchestrator) struct World {
     state: Arc<State>,
-    pub(super) resources: Resources<TestRecords>,
+    pub(in crate::orchestrator) resources: Resources<TestRecords>,
     _dir: TempDir,
+}
+
+/// A set with the fake adapter alone, for whoever creates nothing.
+pub(in crate::orchestrator) fn adapters() -> Adapters {
+    Adapters::default().with(Fake(Arc::new(State {
+        folder: PathBuf::new(),
+        server: Mutex::default(),
+        fails: Mutex::default(),
+        log: Mutex::default(),
+    })))
+}
+
+/// What came of each resource, such as `api.dev created`.
+pub(in crate::orchestrator) fn actions(report: &Report) -> Vec<String> {
+    let outcomes = report.outcomes.iter();
+    let shown = outcomes.map(|(resource, outcome)| {
+        let action = match outcome.action {
+            Action::Kept => "kept",
+            Action::Created => "created",
+            Action::Finished => "finished",
+            Action::Rebuilt => "rebuilt",
+            Action::Removed => "removed",
+        };
+        format!("{resource} {action}")
+    });
+    shown.collect()
 }
 
 struct State {
@@ -115,14 +155,14 @@ struct State {
     folder: PathBuf,
     /// The server that the settings of a resource lead to in the current shell.
     server: Mutex<String>,
-    /// The next time that this step is taken for a resource with this in its name, or
-    /// this check is made, it fails.
+    /// The next time that this step is taken for a resource with this in its name, or a
+    /// check is made with this in the size or the password, it fails.
     fails: Mutex<Option<(FakeStep, String)>>,
     log: Mutex<Vec<String>>,
 }
 
 impl World {
-    pub(super) async fn new() -> Self {
+    pub(in crate::orchestrator) async fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let files = Files {
             database: dir.path().join("wtctl.db"),
@@ -143,6 +183,7 @@ impl World {
                     registry,
                     environment: environment.unwrap(),
                     event: Mutex::default(),
+                    is_key_lost: AtomicBool::new(false),
                 },
             },
             state,
@@ -151,16 +192,19 @@ impl World {
     }
 
     /// Returns the report in both cases.
-    pub(super) async fn set_up(
+    pub(in crate::orchestrator) async fn set_up(
         &self,
         declared: Vec<Declared>,
     ) -> Result<Report, Box<(Report, NotSetUp<String>)>> {
         let ids = [PROJECT, &self.resources.records.environment];
         let [project, environment] = ids.map(|id| Id::parse(id).unwrap());
         let mut report = Report::default();
-        let set_up = self
-            .resources
-            .set_up(&project, &environment, declared, &mut report);
+        let set_up = async {
+            let prepared = self.resources.prepare(declared).await?;
+            let resources = &self.resources;
+            let set_up = resources.set_up(&project, &environment, prepared, &mut report);
+            set_up.await
+        };
         match set_up.await {
             Ok(()) => Ok(report),
             Err(error) => Err(Box::new((report, error))),
@@ -168,7 +212,7 @@ impl World {
     }
 
     /// Returns what stays, in both cases.
-    pub(super) async fn take_down(&self) -> Result<Vec<Leftover>, Vec<Leftover>> {
+    pub(in crate::orchestrator) async fn take_down(&self) -> Result<Vec<Leftover>, Vec<Leftover>> {
         let mut leftovers = Vec::new();
         match self.resources.take_down(&mut leftovers).await {
             Ok(was_there) => {
@@ -179,26 +223,35 @@ impl World {
         }
     }
 
-    pub(super) fn fail(&self, step: FakeStep, resource: &str) {
+    pub(in crate::orchestrator) fn fail(&self, step: FakeStep, resource: &str) {
         *self.state.fails.lock().unwrap() = Some((step, resource.to_owned()));
     }
 
-    pub(super) fn use_server(&self, server: &str) {
+    pub(in crate::orchestrator) fn use_server(&self, server: &str) {
         server.clone_into(&mut self.state.server.lock().unwrap());
     }
 
+    /// From now on, no stored value can be decrypted, as when the server was started
+    /// without its key.
+    pub(in crate::orchestrator) fn lose_key(&self) {
+        self.resources
+            .records
+            .is_key_lost
+            .store(true, Ordering::Relaxed);
+    }
+
     /// Lets something happen at a request such as `forget api.dev`.
-    pub(super) fn meanwhile(&self, request: &'static str, event: Event) {
+    pub(in crate::orchestrator) fn meanwhile(&self, request: &'static str, event: Event) {
         *self.resources.records.event.lock().unwrap() = Some((request, event));
     }
 
     /// What the adapter did since the last time.
-    pub(super) fn take_log(&self) -> Vec<String> {
+    pub(in crate::orchestrator) fn take_log(&self) -> Vec<String> {
         std::mem::take(&mut self.state.log.lock().unwrap())
     }
 
     /// Every file that the adapter has made, such as `local/api_dev`.
-    pub(super) fn files(&self) -> Vec<String> {
+    pub(in crate::orchestrator) fn files(&self) -> Vec<String> {
         let mut files = Vec::new();
         for server in fs::read_dir(&self.state.folder).into_iter().flatten() {
             let server = server.unwrap();
@@ -212,12 +265,12 @@ impl World {
         files
     }
 
-    pub(super) fn content(&self, file: &str) -> String {
+    pub(in crate::orchestrator) fn content(&self, file: &str) -> String {
         fs::read_to_string(self.path(file)).unwrap()
     }
 
     /// Makes a file because of which a part of the resource has to stay.
-    pub(super) fn use_by_the_app(&self, file: &str) {
+    pub(in crate::orchestrator) fn use_by_the_app(&self, file: &str) {
         let mut path = self.path(file).into_os_string();
         path.push(".app");
         fs::write(path, "").unwrap();
@@ -232,12 +285,12 @@ impl World {
         folder.join(name.outside(&project, &environment))
     }
 
-    pub(super) async fn stored(&self) -> Vec<StoredResource> {
+    pub(in crate::orchestrator) async fn stored(&self) -> Vec<StoredResource> {
         self.resources.records.read().await.unwrap()
     }
 
     /// Every resource that the server knows, with its state.
-    pub(super) async fn recorded(&self) -> Vec<String> {
+    pub(in crate::orchestrator) async fn recorded(&self) -> Vec<String> {
         let stored = self.stored().await.into_iter();
         let shown = stored.map(|StoredResource { record, state, .. }| {
             let state = match state {
@@ -249,7 +302,7 @@ impl World {
         shown.collect()
     }
 
-    pub(super) async fn has_environment(&self) -> bool {
+    pub(in crate::orchestrator) async fn has_environment(&self) -> bool {
         let TestRecords {
             registry,
             environment,
@@ -259,7 +312,7 @@ impl World {
     }
 
     /// What another command would record.
-    pub(super) fn record_of(&self, resource: &str) -> ResourceRecord {
+    pub(in crate::orchestrator) fn record_of(&self, resource: &str) -> ResourceRecord {
         let file = format!("local/{}", resource.replacen('.', "_", 1));
         let name_outside = self.path(&file);
         let name_outside = name_outside.file_name().unwrap().to_str().unwrap();
@@ -281,7 +334,7 @@ impl World {
         }
     }
 
-    pub(super) async fn record(&self, record: ResourceRecord) {
+    pub(in crate::orchestrator) async fn record(&self, record: ResourceRecord) {
         let recorded = self
             .resources
             .records
@@ -295,10 +348,11 @@ fn short(name: &str) -> &str {
     &name["wtctl_w8n3r6ty_k7m2x9qd_".len()..]
 }
 
-pub(super) struct TestRecords {
+pub(in crate::orchestrator) struct TestRecords {
     registry: Registry,
-    environment: String,
+    pub(in crate::orchestrator) environment: String,
     event: Mutex<Option<(&'static str, Event)>>,
+    is_key_lost: AtomicBool,
 }
 
 impl TestRecords {
@@ -345,7 +399,14 @@ impl Records for TestRecords {
 
     async fn read(&self) -> Result<Vec<StoredResource>, String> {
         let read = self.registry.read_resources(self.environment.clone());
-        self.send("read", read).await
+        let mut stored = self.send("read", read).await?;
+        if self.is_key_lost.load(Ordering::Relaxed) {
+            for stored in &mut stored {
+                let values = stored.values.iter_mut().chain(&mut stored.secrets);
+                values.for_each(|value| value.text = None);
+            }
+        }
+        Ok(stored)
     }
 
     async fn record(
@@ -444,6 +505,7 @@ impl Fake {
 #[expect(clippy::unused_async_trait_impl, reason = "a fake waits for nothing")]
 impl Adapter for Fake {
     const KIND: &'static str = "fake";
+    const SCHEMA: &'static str = "{}";
     type Settings = Settings;
     type Record = Record;
 
@@ -470,11 +532,20 @@ impl Adapter for Fake {
     }
 
     fn output_names(&self, _: &Settings) -> Vec<OutputName> {
-        Vec::new()
+        vec!["SIZE".into(), "URL".into()]
     }
 
-    fn outputs(&self, _: &Record, _: &Values) -> Result<Outputs, Failure> {
-        Ok(Outputs::new())
+    fn outputs(&self, record: &Record, values: &Values) -> Result<Outputs, Failure> {
+        let password = match &record.password {
+            Some(path) => format!(":{}", values.setting(path)?),
+            None => String::new(),
+        };
+        let token = values.made("token")?;
+        let url = format!("fake://{token}{password}@{}", record.server);
+        Ok(Outputs::from([
+            ("SIZE".into(), Output::Plain(record.size.clone())),
+            ("URL".into(), Output::Secret(url.into())),
+        ]))
     }
 
     fn describe(&self, record: &Record) -> String {
@@ -482,11 +553,14 @@ impl Adapter for Fake {
     }
 
     async fn check(&self, settings: &Settings, values: &Values) -> Result<(), Failure> {
-        if let Some(password) = &settings.password {
-            values.setting(password)?;
+        let mut checked = settings.size.clone();
+        if let Some(password) = &settings.password
+            && !values.later.contains(password)
+        {
+            checked.push_str(values.setting(password)?);
         }
-        // It is not told the name of the resource, so a size has to do.
-        self.take(FakeStep::Check, &settings.size)
+        // It is not told the name of the resource, so its settings have to do.
+        self.take(FakeStep::Check, &checked)
     }
 
     async fn plan(

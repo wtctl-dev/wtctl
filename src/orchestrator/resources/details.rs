@@ -6,6 +6,7 @@ use wtctl_adapters::{Failure, Values};
 use wtctl_model::{ResourceRecord, ResourceSecret, SettingPath, StoredResource};
 
 use super::Declared;
+use super::declared::FilledIn;
 
 /// What the server keeps of a resource without understanding it.
 #[derive(Serialize, Deserialize)]
@@ -66,26 +67,29 @@ fn secret_name(path: &SettingPath) -> String {
     path.to_string()
 }
 
-impl Declared {
+impl FilledIn {
     /// What an adapter can use before there is a record.
     pub(super) fn values(&self) -> Values {
-        let named = self.named.iter();
-        Values {
-            settings: named
-                .map(|(path, named)| (path.clone(), Some(named.secret.clone())))
-                .collect(),
-            made: BTreeMap::new(),
+        let mut values = Values::default();
+        for (path, text) in &self.0 {
+            if text.is_some() {
+                values.settings.insert(path.clone(), text.clone());
+            } else {
+                values.later.insert(path.clone());
+            }
         }
+        values
     }
 
     /// What the server has to keep for `Details::values`.
     pub(super) fn secrets(&self) -> Vec<ResourceSecret> {
-        let named = self.named.iter();
-        named
-            .map(|(path, named)| ResourceSecret {
+        let known = self.0.iter();
+        let known = known.filter_map(|(path, text)| {
+            Some(ResourceSecret {
                 name: secret_name(path),
-                text: named.secret.clone(),
+                text: text.clone()?,
             })
-            .collect()
+        });
+        known.collect()
     }
 }

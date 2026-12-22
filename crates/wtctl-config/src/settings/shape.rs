@@ -2,10 +2,17 @@ use std::fmt;
 
 use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
-/// What a config looks like, without what is in it: the shape of each setting in
-/// the order they are in, or nothing for anything that does not hold settings.
+/// What a config looks like, without what is in it.
 #[derive(Default)]
-pub(super) struct Shape(pub(super) Option<Vec<Shape>>);
+pub(super) enum Shape {
+    /// A text, or anything else that holds nothing.
+    #[default]
+    Single,
+    /// The shape of each item.
+    List(Vec<Shape>),
+    /// The shape of each setting, in the order they are in.
+    Settings(Vec<Shape>),
+}
 
 impl<'de> Deserialize<'de> for Shape {
     /// Accepts everything that is YAML.
@@ -24,40 +31,43 @@ impl<'de> Visitor<'de> for ReadingShape {
     }
 
     fn visit_bool<E>(self, _: bool) -> Result<Shape, E> {
-        Ok(Shape(None))
+        Ok(Shape::Single)
     }
 
     fn visit_i64<E>(self, _: i64) -> Result<Shape, E> {
-        Ok(Shape(None))
+        Ok(Shape::Single)
     }
 
     fn visit_i128<E>(self, _: i128) -> Result<Shape, E> {
-        Ok(Shape(None))
+        Ok(Shape::Single)
     }
 
     fn visit_u64<E>(self, _: u64) -> Result<Shape, E> {
-        Ok(Shape(None))
+        Ok(Shape::Single)
     }
 
     fn visit_u128<E>(self, _: u128) -> Result<Shape, E> {
-        Ok(Shape(None))
+        Ok(Shape::Single)
     }
 
     fn visit_f64<E>(self, _: f64) -> Result<Shape, E> {
-        Ok(Shape(None))
+        Ok(Shape::Single)
     }
 
     fn visit_str<E>(self, _: &str) -> Result<Shape, E> {
-        Ok(Shape(None))
+        Ok(Shape::Single)
     }
 
     fn visit_unit<E>(self) -> Result<Shape, E> {
-        Ok(Shape(None))
+        Ok(Shape::Single)
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<Shape, A::Error> {
-        while items.next_element::<IgnoredAny>()?.is_some() {}
-        Ok(Shape(None))
+        let mut shapes = Vec::new();
+        while let Some(shape) = items.next_element()? {
+            shapes.push(shape);
+        }
+        Ok(Shape::List(shapes))
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut values: A) -> Result<Shape, A::Error> {
@@ -66,6 +76,6 @@ impl<'de> Visitor<'de> for ReadingShape {
         while let Some((IgnoredAny, shape)) = values.next_entry()? {
             settings.push(shape);
         }
-        Ok(Shape(Some(settings)))
+        Ok(Shape::Settings(settings))
     }
 }

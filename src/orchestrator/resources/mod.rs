@@ -5,6 +5,7 @@
 
 mod declared;
 mod details;
+mod given;
 mod hash;
 mod order;
 mod outcome;
@@ -12,20 +13,40 @@ mod records;
 mod set_up;
 mod take_down;
 #[cfg(test)]
-mod testing;
+pub(super) mod testing;
+
+use std::collections::BTreeMap;
 
 use wtctl_adapters::{Adapters, Failure};
-use wtctl_model::StoredResource;
+use wtctl_model::{Outputs, ResourceName, StoredResource};
 
-pub(crate) use declared::Declared;
+pub(crate) use declared::{Declared, Fragment, Named};
 use details::Details;
-pub(crate) use outcome::{Leftover, NotSetUp, Reason, Removed, Report, Unremovable};
+pub(crate) use outcome::{
+    Action, Leftover, NotSetUp, Outcome, Reason, Removed, Report, Unremovable,
+};
 pub(crate) use records::Records;
+pub(crate) use set_up::Prepared;
 
 /// The resources of one environment.
 pub(crate) struct Resources<R> {
     pub(crate) adapters: Adapters,
     pub(crate) records: R,
+}
+
+impl<R: Records> Resources<R> {
+    /// What each resource gives that the environment has, whether or not it is ready. It
+    /// contacts none of them.
+    pub(crate) async fn outputs(
+        &self,
+    ) -> Result<BTreeMap<ResourceName, Result<Outputs, Failure>>, R::Error> {
+        let stored = self.records.read().await?.into_iter();
+        let outputs = stored.map(|stored| {
+            let outputs = given::outputs(&self.adapters, &stored);
+            (stored.record.name, outputs)
+        });
+        Ok(outputs.collect())
+    }
 }
 
 impl<R> Resources<R> {

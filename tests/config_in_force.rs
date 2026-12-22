@@ -286,7 +286,7 @@ fn one_worktree_can_use_another_config() {
     );
     assert_eq!(
         attached,
-        json!({"worktree": trial, "environment": id, "created": false, "config": file, "warnings": []})
+        json!({"worktree": trial, "environment": id, "created": false, "config": file, "warnings": [], "resources": []})
     );
     sandbox.assert_env(&trial, "A=2");
     sandbox.assert_env(&project, "A=1");
@@ -500,7 +500,7 @@ fn an_environment_of_another_project_is_not_unknown() {
     let all = sandbox.data(&project, &["status", "--all"]);
     let mut current = sandbox.data(&project, &["status"]);
     // Only the status of one worktree has them.
-    for field in ["ports", "leftovers"] {
+    for field in ["ports", "leftovers", "resources"] {
         current.as_object_mut().unwrap().remove(field);
     }
     assert_eq!(all["worktrees"], json!([current]));

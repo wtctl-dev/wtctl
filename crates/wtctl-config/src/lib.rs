@@ -7,6 +7,7 @@ mod config;
 mod create;
 mod disk;
 mod file;
+mod kinds;
 mod name;
 mod parts;
 mod problem;
@@ -17,11 +18,12 @@ mod template;
 #[cfg(test)]
 mod testing;
 
-pub use config::{Config, Namespace, Value};
+pub use config::{Config, Namespace, Node, Resource, Value};
 pub use create::create;
 pub use disk::{base_branch, read, validate};
 pub use file::{NAME, find, paths_in};
+pub use kinds::Kinds;
 pub use parts::{Parts, Source};
 pub use problem::{Problem, ReadError};
-pub use schema::SCHEMA;
-pub use template::{Part, Reference, RelativeName, Template, TemplateError};
+pub use schema::{KindSchema, schema};
+pub use template::{Part, Reference, RelativeName, RelativeOutput, Template, TemplateError};

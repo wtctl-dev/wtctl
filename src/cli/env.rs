@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::Serialize;
@@ -7,7 +8,7 @@ use super::config;
 use super::error::Error;
 use super::folder::{self, Claim};
 use super::output::Warning;
-use super::{client, git};
+use super::{client, git, resources};
 use crate::orchestrator::{self, Resolved, Sources, VariablesError};
 use crate::protocol::Asker;
 
@@ -83,10 +84,16 @@ pub(super) async fn env(namespace: Option<String>) -> Result<Env, Error> {
         };
         client::vault_values(scope, needed).await?
     };
+    let outputs = if config.needs_outputs(name) {
+        resources::outputs(&environment).await?
+    } else {
+        BTreeMap::new()
+    };
     let sources = Sources {
         environment: &environment,
         generated,
         vault,
+        outputs,
         shell: |name: &str| std::env::var_os(name),
     };
     let resolved = orchestrator::variables(config, name, sources);

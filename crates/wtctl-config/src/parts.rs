@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use crate::settings::{DeclaredNamespace, Project};
-use crate::{Config, Namespace, Problem, ReadError, references};
+use crate::{Config, Kinds, Namespace, Problem, ReadError, references};
 
 /// A config as it was found. Nothing is known yet about what is in it.
 pub struct Source {
@@ -63,14 +63,18 @@ impl Parts {
 
     /// Settings that wtctl does not know are ignored, because a branch can hold
     /// a config for another version of wtctl.
-    pub fn finish(self) -> Result<Config, ReadError> {
+    pub fn finish(self, kinds: &impl Kinds) -> Result<Config, ReadError> {
         let Self { file, project } = self;
-        // Any other mistake can keep variables out of the project, and each correct
-        // reference to one of those would be reported too.
-        let order = if project.problems.is_empty() {
-            references::order(&project.namespaces)
-        } else {
-            Err(project.problems)
+        let mut problems = project.problems;
+        // Any other mistake can keep variables and resources out of the project, and each
+        // correct reference to one of those would be reported too.
+        let order = match references::outputs(&project.namespaces, kinds) {
+            Ok(outputs) if problems.is_empty() => references::order(&project.namespaces, &outputs),
+            Ok(_) => Err(problems),
+            Err(found) => {
+                problems.extend(found);
+                Err(problems)
+            }
         };
         match (project.id, order) {
             (Some(id), Ok(order)) => Ok(Config {
@@ -102,9 +106,11 @@ impl Parts {
 impl From<DeclaredNamespace> for Namespace {
     fn from(declared: DeclaredNamespace) -> Self {
         let variables = declared.variables.into_iter();
+        let resources = declared.resources.into_iter();
         Self {
             path: declared.path,
             variables: variables.map(|(name, v)| (name, v.value)).collect(),
+            resources: resources.map(|(name, r)| (name, r.resource)).collect(),
         }
     }
 }

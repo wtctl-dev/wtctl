@@ -29,7 +29,7 @@ pub(super) async fn validate() -> Result<Valid, Error> {
     let root = git::root().await?;
     let claim = folder::read(&root)?;
     let chosen = claim.config();
-    let config = wtctl_config::validate(&root, chosen, git::is_repository)
+    let config = wtctl_config::validate(&root, chosen, git::is_repository, &config::kinds())
         .map_err(|error| config::not_on_disk(error, chosen))?;
 
     let on_branch = match chosen {
@@ -40,7 +40,7 @@ pub(super) async fn validate() -> Result<Valid, Error> {
         Ok(Some(parts)) => (
             Some(parts.file().to_owned()),
             parts
-                .finish()
+                .finish(&config::kinds())
                 .map(|other| config.says_the_same(&other))
                 .map_err(|error| config::not_on_disk(error, None)),
         ),

@@ -28,6 +28,11 @@ pub(crate) fn is_namespace_name(name: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+/// Resources become part of the same names.
+pub(crate) fn is_resource_name(name: &str) -> bool {
+    is_namespace_name(name)
+}
+
 /// Whether no namespace can have this name, although it has the right form.
 pub(crate) fn is_kept(name: &str) -> bool {
     KEPT.contains(&name)

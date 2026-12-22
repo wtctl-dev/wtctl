@@ -6,6 +6,7 @@ mod generator;
 mod included;
 mod namespaces;
 mod report;
+mod resources;
 mod root;
 mod section;
 mod shape;
@@ -24,6 +25,9 @@ use root::Root;
 use section::parse;
 
 pub(crate) use namespaces::DeclaredNamespace;
+pub(crate) use report::Place;
+pub(crate) use resources::DeclaredResource;
+pub(crate) use variables::DeclaredVariable;
 
 /// What the configs of a project say, as far as they keep to the rules. It
 /// starts with the root config, and takes the included ones one by one.
@@ -63,6 +67,7 @@ impl Project {
             let namespace = DeclaredNamespace {
                 path: ".".to_owned(),
                 variables: root.variables.map_or_default(|(_, v)| v),
+                resources: root.resources.map_or_default(|(_, r)| r),
             };
             root.namespaces.insert(name, namespace);
         }
@@ -110,6 +115,7 @@ impl Project {
                         let namespace = DeclaredNamespace {
                             path: folder.path.clone(),
                             variables: included.variables,
+                            resources: included.resources,
                         };
                         self.namespaces.insert(name, namespace);
                     }
@@ -124,28 +130,32 @@ impl Project {
 
 #[cfg(test)]
 mod tests {
-    use crate::testing::{config, read_text, worktree};
+    use crate::testing::{Fake, config, read_text, worktree};
     use crate::{NAME, validate};
 
     #[test]
     fn both_forms_give_the_same_namespaces() {
         let one_file = config(
             "  root: {path: ., variables: {A: 1}}\n  \
-             web: {path: apps/web, variables: {A: 2, B: {generate: port, range: web}}}\n",
+             web: {path: apps/web, variables: {A: 2, B: {generate: port, range: web}}, \
+             resources: {dev: {kind: fake}}}\n",
         );
         let root = "project: w8n3r6ty\ninclude: [./apps/web/]\nnamespace: root\nvariables: {A: 1}";
-        let web = "namespace: web\nvariables: {A: 2, B: {range: web, generate: port}}";
+        let web = "namespace: web\nvariables: {A: 2, B: {range: web, generate: port}}\n\
+            resources: {dev: {kind: fake}}";
         let split = worktree(&[(NAME, root), ("apps/web/wtctl.yaml", web)]);
 
-        let split = validate(split.path(), None, |_| false).unwrap();
+        let split = validate(split.path(), None, |_| false, &Fake).unwrap();
         assert_eq!(split.namespaces, read_text(&one_file).namespaces);
         assert_eq!(split.included, ["apps/web"]);
     }
 
     #[test]
     fn a_single_app_means_the_same_in_every_way_to_write_it() {
-        let namespaces = read_text(&config("  root: {path: ., variables: {A: 1}}\n"));
-        let alone = "project: w8n3r6ty\nbase_branch: main\nnamespace: root\nvariables: {A: 1}\n";
+        let namespaces = "  root: {path: ., variables: {A: 1}, resources: {dev: {kind: fake}}}\n";
+        let namespaces = read_text(&config(namespaces));
+        let alone = "project: w8n3r6ty\nbase_branch: main\nnamespace: root\nvariables: {A: 1}\n\
+            resources: {dev: {kind: fake}}\n";
         for text in [alone, &format!("{alone}include: []\n")] {
             assert!(read_text(text).says_the_same(&namespaces), "{text}");
         }

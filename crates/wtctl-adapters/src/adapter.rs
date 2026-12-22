@@ -11,6 +11,8 @@ use crate::Values;
 pub trait Adapter: Send + Sync + 'static {
     /// How the config names the kind.
     const KIND: &'static str;
+    /// The JSON Schema of its settings. It allows `kind`, whose value is checked elsewhere.
+    const SCHEMA: &'static str;
     /// What the config says of a resource, once it is understood.
     type Settings: Send + Sync;
     /// Enough to create the resource, and to find and remove it without the config. It
@@ -35,7 +37,8 @@ pub trait Adapter: Send + Sync + 'static {
     fn describe(&self, record: &Self::Record) -> String;
 
     /// Whether the resource can be created, as far as that shows without changing
-    /// anything. The program that it needs has to be there.
+    /// anything. The program that it needs has to be there. When a value of the settings
+    /// is not known yet, as `Values::later` says, that is all that can be checked.
     fn check(
         &self,
         settings: &Self::Settings,

@@ -1,5 +1,7 @@
+use std::collections::BTreeMap;
 use std::fmt;
 
+use serde::Serialize;
 use wtctl_adapters::{Failure, LeftBehind};
 use wtctl_model::ResourceName;
 
@@ -67,12 +69,42 @@ pub(crate) enum Reason {
     NotInConfig,
 }
 
+/// What `attach` did with a resource.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Action {
+    /// It was as the config says already.
+    Kept,
+    Created,
+    /// It was begun earlier.
+    Finished,
+    /// It was created from scratch, because its settings have changed.
+    Rebuilt,
+    /// The config no longer has it.
+    Removed,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Outcome {
+    pub(crate) kind: String,
+    pub(crate) action: Action,
+}
+
 /// What a person should know after the resources were set up, or after that failed. Nothing
 /// else knows of it any more.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Report {
+    /// What came of each resource that is done.
+    pub(crate) outcomes: BTreeMap<ResourceName, Outcome>,
+    /// Each that was removed, also one that was to be created again.
     pub(crate) removed: Vec<Removed>,
     pub(crate) leftovers: Vec<Leftover>,
+}
+
+impl Report {
+    pub(super) fn add(&mut self, resource: ResourceName, kind: String, action: Action) {
+        self.outcomes.insert(resource, Outcome { kind, action });
+    }
 }
 
 /// Why the resources of an environment are not as the config says.

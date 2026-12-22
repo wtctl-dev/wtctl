@@ -27,4 +27,14 @@ pub enum Output {
     Secret(ResourceText),
 }
 
+impl Output {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Plain(text) => text,
+            Self::Secret(text) => text.as_str(),
+        }
+    }
+}
+
 pub type Outputs = BTreeMap<OutputName, Output>;

@@ -1,30 +1,18 @@
 use std::collections::BTreeMap;
 
 use serde::de::MapAccess;
-use wtctl_model::{VariableName, is_variable_name};
+use wtctl_model::is_variable_name;
 
 use super::generator::generator;
 use super::report::{Place, Report};
 use super::section::Section;
+use super::shape::Shape;
 use crate::Value;
 
 /// A variable as a config declares it.
 pub(crate) struct DeclaredVariable {
     pub(crate) place: Place,
     pub(crate) value: Value,
-}
-
-impl DeclaredVariable {
-    /// The variables that it refers to when it is one of `namespace`.
-    pub(crate) fn refers_to(&self, namespace: &str) -> impl Iterator<Item = VariableName> {
-        let template = match &self.value {
-            Value::Text(template) => Some(template),
-            Value::Generated(_) => None,
-        };
-        template
-            .into_iter()
-            .flat_map(|template| template.variables(namespace))
-    }
 }
 
 #[derive(Default)]
@@ -50,10 +38,9 @@ impl Section for Variables {
             report.broken(line, "names that start with `WTCTL_` are kept for wtctl");
         }
         let place = report.place(line);
-        let value = if report.shape.0.is_some() {
-            generator(line, values, report)?.map(Value::Generated)
-        } else {
-            text(line, values, report)?
+        let value = match report.shape {
+            Shape::Settings(_) => generator(line, values, report)?.map(Value::Generated),
+            Shape::Single | Shape::List(_) => text(line, values, report)?,
         };
         if let Some(value) = value {
             let variable = DeclaredVariable { place, value };

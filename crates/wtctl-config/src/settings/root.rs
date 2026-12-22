@@ -7,6 +7,7 @@ use wtctl_model::Id;
 use super::folder::{Folder, folder};
 use super::namespaces::{DeclaredNamespace, Namespaces, namespace_name};
 use super::report::Report;
+use super::resources::{DeclaredResource, Resources};
 use super::section::{Section, section, text, unknown};
 use super::variables::{DeclaredVariable, Variables};
 
@@ -21,6 +22,7 @@ pub(super) struct Root {
     pub(super) include: Option<(u64, Include)>,
     pub(super) namespace: Option<(u64, Option<String>)>,
     pub(super) variables: Option<(u64, BTreeMap<String, DeclaredVariable>)>,
+    pub(super) resources: Option<(u64, BTreeMap<String, DeclaredResource>)>,
 }
 
 #[derive(Default)]
@@ -37,6 +39,8 @@ impl Root {
         }
         let namespace = self.namespace.as_ref().map(|(line, _)| *line);
         let variables = self.variables.as_ref().map(|(line, _)| *line);
+        let resources = self.resources.as_ref().map(|(line, _)| *line);
+        let content = [("variables", variables), ("resources", resources)];
 
         match (self.namespaces_at, &self.include) {
             (Some(line), Some(_)) => {
@@ -45,7 +49,7 @@ impl Root {
                 report.broken_at("namespaces", line, message);
             }
             (Some(_), None) => {
-                for (key, line) in [("namespace", namespace), ("variables", variables)] {
+                for (key, line) in [("namespace", namespace)].into_iter().chain(content) {
                     if let Some(line) = line {
                         let message = "it does not go together with `namespaces`; describe the \
                             app in there";
@@ -55,7 +59,7 @@ impl Root {
                 return;
             }
             // An app that has only lost its name is reported below.
-            (None, _) if namespace.is_some() || variables.is_some() => {}
+            (None, _) if namespace.is_some() || content.iter().any(|(_, line)| line.is_some()) => {}
             (None, Some((line, include))) => {
                 if include.is_empty {
                     let message = "it holds no folder, and the config has no `namespace` either, \
@@ -68,10 +72,14 @@ impl Root {
                  `namespace: root`",
             ),
         }
-        if let (Some(line), None) = (variables, namespace) {
-            let message = "they belong to no namespace; add `namespace`, the name of the app at \
-                the root, or move them into the config of an app";
-            report.broken_at("variables", line, message);
+        if namespace.is_none() {
+            for (key, line) in content {
+                if let Some(line) = line {
+                    let message = "they belong to no namespace; add `namespace`, the name of the \
+                        app at the root, or move them into the config of an app";
+                    report.broken_at(key, line, message);
+                }
+            }
         }
     }
 }
@@ -121,6 +129,10 @@ impl Section for Root {
                 let variables = section(Variables::default(), values, report)?;
                 self.variables = Some((line, variables.by_name));
             }
+            "resources" => {
+                let resources = section(Resources::default(), values, report)?;
+                self.resources = Some((line, resources.by_name));
+            }
             _ => unknown(line, values, report)?,
         }
         Ok(())
@@ -165,7 +177,7 @@ fn include<'de, A: MapAccess<'de>>(
 #[cfg(test)]
 mod tests {
     use crate::testing::RefusedBy::{Both, OnlyUs};
-    use crate::testing::{Case, config, worktree};
+    use crate::testing::{Case, Fake, config, worktree};
     use crate::{NAME, ReadError, base_branch, read, validate};
 
     /// What there is beside a root config that includes `web`.
@@ -529,7 +541,7 @@ mod tests {
     fn a_project_does_not_need_an_app_at_the_root() {
         let root = "project: w8n3r6ty\ninclude: [web]";
         let files = worktree(&[(NAME, root), ("web/wtctl.yaml", "namespace: web")]);
-        let config = read(files.path(), None).unwrap();
+        let config = read(files.path(), None, &Fake).unwrap();
         assert_eq!(config.namespaces.keys().collect::<Vec<_>>(), ["web"]);
     }
 
@@ -575,7 +587,8 @@ include: [api]
 namespace: app
 variables: {U: '${api.PORT}'}
 ";
-        let Err(ReadError::Invalid(found)) = base_branch(worktree(&[(NAME, root)]).path()) else {
+        let Err(ReadError::Invalid(found)) = base_branch(worktree(&[(NAME, root)]).path(), &Fake)
+        else {
             panic!("the name has no value");
         };
         assert_eq!(found.len(), 1, "{found:?}");
@@ -585,7 +598,7 @@ project: w8n3r6ty
 namespaces:
   api: {path: ., variables: {U: '${api.PORT}'}, varaibles: {PORT: 1}}
 ";
-        let refused = validate(worktree(&[(NAME, root)]).path(), None, |_| false);
+        let refused = validate(worktree(&[(NAME, root)]).path(), None, |_| false, &Fake);
         let Err(ReadError::Invalid(found)) = refused else {
             panic!("{refused:?}");
         };

@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashSet};
+use std::fmt;
 
-use wtctl_model::{Generator, Id, VariableName};
+use wtctl_model::{Generator, Id, ResourceName, Setting, SettingText, VariableName};
 
 use crate::template::Template;
 
@@ -12,8 +13,8 @@ pub struct Config {
     pub project: Id,
     pub(crate) base_branch: Option<String>,
     pub namespaces: BTreeMap<String, Namespace>,
-    /// Every variable, after those it refers to.
-    pub(crate) order: Vec<VariableName>,
+    /// Every variable and every resource, after those it refers to.
+    pub(crate) order: Vec<NodeName>,
     /// The folders whose own configs are part of this one.
     pub(crate) included: Vec<String>,
 }
@@ -25,6 +26,62 @@ pub struct Namespace {
     /// or `.` for the root.
     pub path: String,
     pub variables: BTreeMap<String, Value>,
+    pub resources: BTreeMap<String, Resource>,
+}
+
+/// Something that an environment owns, as the config declares it.
+#[derive(Debug)]
+pub struct Resource {
+    pub kind: String,
+    /// All others.
+    pub settings: Setting<Template>,
+}
+
+impl Resource {
+    /// What is known of its settings before anybody fills them in.
+    pub(crate) fn unfilled(&self) -> Setting {
+        self.settings.map(|_, template| {
+            template
+                .without_references()
+                .map_or(SettingText::Open, SettingText::Plain)
+        })
+    }
+}
+
+/// A resource means the same on whichever lines it is.
+impl PartialEq for Resource {
+    fn eq(&self, other: &Self) -> bool {
+        let Self { kind, settings } = self;
+        *kind == other.kind && settings.says_the_same(&other.settings)
+    }
+}
+
+impl Eq for Resource {}
+
+/// The name of something that can refer to others, and that others can refer to.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum NodeName {
+    Variable(VariableName),
+    Resource(ResourceName),
+}
+
+impl fmt::Display for NodeName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Variable(name) => name.fmt(f),
+            // A variable can have the same name.
+            Self::Resource(ResourceName { namespace, name }) => {
+                write!(f, "{namespace}.resource.{name}")
+            }
+        }
+    }
+}
+
+/// What resources need, and the resources themselves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Node<'a> {
+    Variable(&'a VariableName, &'a Value),
+    Resource(&'a ResourceName, &'a Resource),
 }
 
 /// Where the value of a variable comes from.
@@ -55,6 +112,12 @@ impl Config {
             && *included == other.included
     }
 
+    /// Every text that can hold references, of variables and of resources.
+    pub fn templates(&self) -> impl Iterator<Item = &Template> {
+        let nodes = self.order.iter().filter_map(|name| self.node(name));
+        nodes.flat_map(|node| node.templates())
+    }
+
     /// The namespace that a command works on when it names no other, with its
     /// name.
     #[must_use]
@@ -62,29 +125,108 @@ impl Config {
         self.namespaces.iter().find(|(_, n)| n.path == ".")
     }
 
-    /// The variables of a namespace and all that these refer to, each after those
-    /// it refers to itself.
+    /// The variables of a namespace and all variables that these refer to, each after
+    /// those it refers to itself. What the settings of a resource refer to is not among
+    /// them.
     #[must_use]
     pub fn needed_by(&self, namespace: &str) -> Vec<(&VariableName, &Value)> {
+        let nodes = self.reached(|node| match node {
+            Node::Variable(name, _) => name.namespace == namespace,
+            Node::Resource(..) => false,
+        });
+        let variables = nodes.into_iter().filter_map(|node| match node {
+            Node::Variable(name, value) => Some((name, value)),
+            Node::Resource(..) => None,
+        });
+        variables.collect()
+    }
+
+    /// Every resource, and all variables that these refer to, each after those it refers
+    /// to itself.
+    #[must_use]
+    pub fn needed_by_resources(&self) -> Vec<Node<'_>> {
+        self.reached(|node| matches!(node, Node::Resource(..)))
+    }
+
+    /// What `is_start` chooses, and all variables that it refers to, in their order.
+    fn reached(&self, is_start: impl Fn(&Node) -> bool) -> Vec<Node<'_>> {
         let mut referred = HashSet::new();
-        let mut needed: Vec<_> = self
+        let mut reached: Vec<_> = self
             .order
             .iter()
             // Whatever refers to a variable has been seen before it this way.
             .rev()
             .filter_map(|name| {
-                if name.namespace != namespace && !referred.contains(name) {
+                let node = self.node(name)?;
+                let is_referred = match node {
+                    Node::Variable(name, _) => referred.contains(name),
+                    Node::Resource(..) => false,
+                };
+                if !is_referred && !is_start(&node) {
                     return None;
                 }
-                let value = self.namespaces.get(&name.namespace)?;
-                let value = value.variables.get(&name.name)?;
-                if let Value::Text(template) = value {
-                    referred.extend(template.variables(&name.namespace));
-                }
-                Some((name, value))
+                let templates = node.templates().into_iter();
+                referred.extend(templates.flat_map(|text| text.variables(node.namespace())));
+                Some(node)
             })
             .collect();
-        needed.reverse();
-        needed
+        reached.reverse();
+        reached
+    }
+
+    fn node<'a>(&'a self, name: &'a NodeName) -> Option<Node<'a>> {
+        match name {
+            NodeName::Variable(name) => {
+                let namespace = self.namespaces.get(&name.namespace)?;
+                let value = namespace.variables.get(&name.name)?;
+                Some(Node::Variable(name, value))
+            }
+            NodeName::Resource(name) => {
+                let namespace = self.namespaces.get(&name.namespace)?;
+                let resource = namespace.resources.get(&name.name)?;
+                Some(Node::Resource(name, resource))
+            }
+        }
+    }
+
+    /// Whether a variable that the namespace needs refers to an output of a resource.
+    #[must_use]
+    pub fn needs_outputs(&self, namespace: &str) -> bool {
+        let needed = self.needed_by(namespace).into_iter();
+        let mut templates = needed.filter_map(|(_, value)| value.template());
+        templates.any(|text| text.outputs(namespace).next().is_some())
+    }
+}
+
+impl Value {
+    /// The text that can hold references.
+    #[must_use]
+    pub const fn template(&self) -> Option<&Template> {
+        match self {
+            Self::Text(template) => Some(template),
+            Self::Generated(_) => None,
+        }
+    }
+}
+
+impl<'a> Node<'a> {
+    /// The texts that can hold references.
+    #[must_use]
+    pub fn templates(&self) -> Vec<&'a Template> {
+        match self {
+            Self::Variable(_, value) => value.template().into_iter().collect(),
+            Self::Resource(_, resource) => {
+                let texts = resource.settings.texts().into_iter();
+                texts.map(|setting| setting.text).collect()
+            }
+        }
+    }
+
+    /// The namespace that it belongs to.
+    fn namespace(&self) -> &'a str {
+        match self {
+            Self::Variable(name, _) => &name.namespace,
+            Self::Resource(name, _) => &name.namespace,
+        }
     }
 }

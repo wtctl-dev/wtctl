@@ -2,8 +2,12 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 
+use wtctl_adapters::Failure;
 use wtctl_config::{Config, Part, Reference, Template, Value};
-use wtctl_model::{GeneratedValue, StoredVaultValue, VariableName, VaultName, WantedValue};
+use wtctl_model::{
+    GeneratedValue, OutputName, Outputs, ResourceName, StoredVaultValue, VariableName, VaultName,
+    WantedValue,
+};
 
 use super::vault::NoVaultValue;
 
@@ -11,7 +15,7 @@ use super::vault::NoVaultValue;
 /// have together. Linux accepts 128 KiB for one variable, with the `=` and the
 /// byte at its end. Other systems have no such limit, but a config that works on
 /// one system has to work on all.
-const LONGEST_VARIABLE: usize = 128 * 1024 - 2;
+pub(super) const LONGEST_VARIABLE: usize = 128 * 1024 - 2;
 
 /// The values that the server has to make, for every namespace.
 pub(crate) fn wanted_values(config: &Config) -> Vec<WantedValue> {
@@ -63,6 +67,18 @@ pub(crate) enum Missing {
     NotUtf8(String),
     #[error(transparent)]
     Vault(#[from] NoVaultValue),
+    #[error("the environment has no resource {0} yet; run `wtctl attach` to create it")]
+    NoResource(ResourceName),
+    #[error(
+        "the resource {resource} cannot tell its {}: {reason}; run `wtctl attach` to bring it in \
+         line with the config",
+        output.as_str()
+    )]
+    NoOutput {
+        resource: ResourceName,
+        output: OutputName,
+        reason: Failure,
+    },
 }
 
 /// Where the values of an environment come from, apart from the config.
@@ -73,22 +89,64 @@ pub(crate) struct Sources<'a, S> {
     pub(crate) generated: Vec<GeneratedValue>,
     /// What the vault has of the values that the namespace needs.
     pub(crate) vault: Vec<StoredVaultValue>,
+    /// What each resource gives that the environment has.
+    pub(crate) outputs: BTreeMap<ResourceName, Result<Outputs, Failure>>,
     /// Looks up a variable of the caller's shell.
     pub(crate) shell: S,
+}
+
+impl<S: Fn(&str) -> Option<OsString>> Sources<'_, S> {
+    pub(super) fn in_shell(&self, variable: &str) -> Result<String, Missing> {
+        in_shell(variable, &self.shell)
+    }
+
+    pub(super) fn in_vault(&self, name: &VaultName) -> Result<&str, NoVaultValue> {
+        let stored = self.vault.iter().find(|stored| stored.name == *name);
+        let stored = stored.ok_or_else(|| NoVaultValue::Missing(name.clone()))?;
+        match &stored.value {
+            Some(value) => Ok(value.as_str()),
+            None => Err(NoVaultValue::unreadable(name.clone(), stored.source)),
+        }
+    }
+
+    fn output(&self, resource: &ResourceName, output: &OutputName) -> Result<&str, Missing> {
+        let no_output = |reason| Missing::NoOutput {
+            resource: resource.clone(),
+            output: output.clone(),
+            reason,
+        };
+        match self.outputs.get(resource) {
+            None => Err(Missing::NoResource(resource.clone())),
+            Some(Err(reason)) => Err(no_output(reason.clone())),
+            Some(Ok(outputs)) => match outputs.get(output) {
+                Some(value) => Ok(value.as_str()),
+                // The config has given it another kind since.
+                None => Err(no_output(Failure::new("it has none"))),
+            },
+        }
+    }
+}
+
+pub(super) fn in_shell(
+    variable: &str,
+    shell: impl Fn(&str) -> Option<OsString>,
+) -> Result<String, Missing> {
+    let value = shell(variable).ok_or_else(|| Missing::NotSet(variable.to_owned()))?;
+    value
+        .into_string()
+        .map_err(|_| Missing::NotUtf8(variable.to_owned()))
 }
 
 /// What the app of a namespace gets in an environment.
 pub(crate) fn variables(
     config: &Config,
     namespace: &str,
-    sources: Sources<'_, impl Fn(&str) -> Option<OsString>>,
+    mut sources: Sources<'_, impl Fn(&str) -> Option<OsString>>,
 ) -> Result<BTreeMap<String, Resolved>, VariablesError> {
-    let generated = sources.generated.into_iter();
+    let generated = std::mem::take(&mut sources.generated).into_iter();
     let mut made: BTreeMap<_, _> = generated.map(|made| (made.variable, made.value)).collect();
     let mut known = Known {
-        environment: sources.environment,
-        vault: sources.vault,
-        shell: sources.shell,
+        sources,
         variables: BTreeMap::new(),
     };
     for (name, value) in config.needed_by(namespace) {
@@ -110,9 +168,7 @@ pub(crate) fn variables(
 
 /// What references can stand for.
 struct Known<'a, S> {
-    environment: &'a str,
-    vault: Vec<StoredVaultValue>,
-    shell: S,
+    sources: Sources<'a, S>,
     variables: BTreeMap<&'a VariableName, Resolved>,
 }
 
@@ -125,15 +181,24 @@ impl<S: Fn(&str) -> Option<OsString>> Known<'_, S> {
         for part in template.parts() {
             texts.push(match part {
                 Part::Text(text) => text.into(),
-                Part::Reference(Reference::EnvironmentId) => self.environment.into(),
-                Part::Reference(Reference::Shell(variable)) => match self.in_shell(variable) {
-                    Ok(value) => value.into(),
-                    Err(missing) => return Ok(Resolved::Missing(missing)),
-                },
-                Part::Reference(Reference::Vault(name)) => match self.in_vault(name) {
+                Part::Reference(Reference::EnvironmentId) => self.sources.environment.into(),
+                Part::Reference(Reference::Shell(variable)) => {
+                    match self.sources.in_shell(variable) {
+                        Ok(value) => value.into(),
+                        Err(missing) => return Ok(Resolved::Missing(missing)),
+                    }
+                }
+                Part::Reference(Reference::Vault(name)) => match self.sources.in_vault(name) {
                     Ok(value) => value.into(),
                     Err(missing) => return Ok(Resolved::Missing(missing.into())),
                 },
+                Part::Reference(Reference::Output(output)) => {
+                    let resource = output.seen_from(&name.namespace);
+                    match self.sources.output(&resource, &output.output) {
+                        Ok(value) => value.into(),
+                        Err(missing) => return Ok(Resolved::Missing(missing)),
+                    }
+                }
                 Part::Reference(Reference::Variable(other)) => {
                     let other = other.seen_from(&name.namespace);
                     match self.variables.get(&other) {
@@ -165,22 +230,6 @@ impl<S: Fn(&str) -> Option<OsString>> Known<'_, S> {
         }
         Ok(Resolved::Value(value))
     }
-
-    fn in_shell(&self, variable: &str) -> Result<String, Missing> {
-        let value = (self.shell)(variable).ok_or_else(|| Missing::NotSet(variable.to_owned()))?;
-        value
-            .into_string()
-            .map_err(|_| Missing::NotUtf8(variable.to_owned()))
-    }
-
-    fn in_vault(&self, name: &VaultName) -> Result<&str, NoVaultValue> {
-        let stored = self.vault.iter().find(|stored| stored.name == *name);
-        let stored = stored.ok_or_else(|| NoVaultValue::Missing(name.clone()))?;
-        match &stored.value {
-            Some(value) => Ok(value.as_str()),
-            None => Err(NoVaultValue::unreadable(name.clone(), stored.source)),
-        }
-    }
 }
 
 #[cfg(test)]
@@ -189,9 +238,10 @@ mod tests {
     use std::fmt::Write;
     use std::os::unix::ffi::OsStrExt;
 
-    use wtctl_config::{Parts, Source};
-    use wtctl_model::{Generator, PortRange, VaultSource};
+    use wtctl_model::{Generator, Output, PortRange, VaultSource};
 
+    use super::super::resources::testing::name as resource;
+    use super::super::testing::read;
     use super::*;
 
     const ENVIRONMENT: &str = "k7m2x9qd";
@@ -201,18 +251,14 @@ mod tests {
     fn config(variables: &str) -> Config {
         let mut text = "project: w8n3r6ty\nnamespaces:\n  \
             api: {path: api, variables: {PORT: {generate: port}, KEY: '${shell.API_KEY}', \
-            MAIL_KEY: '${vault.MAIL}'}}\n  \
+            MAIL_KEY: '${vault.MAIL}'}, resources: {ready: {kind: fake}, lost: {kind: fake}, \
+            other: {kind: fake}, new: {kind: fake}}}\n  \
             app:\n    path: .\n    variables:\n"
             .to_owned();
         for line in variables.lines() {
             writeln!(text, "      {line}").unwrap();
         }
-        let file = "wtctl.yaml".to_owned();
-        let found = Source {
-            file,
-            text: Ok(text),
-        };
-        Parts::new(vec![found]).unwrap().finish().unwrap()
+        read(text)
     }
 
     fn port() -> GeneratedValue {
@@ -248,11 +294,29 @@ mod tests {
         vec![stored("TOKEN", Some("a${PORT}")), stored("LOST", None)]
     }
 
+    /// `ready` has all outputs, and nobody can tell those of `lost`.
+    fn outputs() -> BTreeMap<ResourceName, Result<Outputs, Failure>> {
+        let ready = Outputs::from([
+            ("SIZE".into(), Output::Plain("7".to_owned())),
+            (
+                "URL".into(),
+                Output::Secret("fake://a${PORT}".to_owned().into()),
+            ),
+        ]);
+        let lost = Failure::new("its value `token` cannot be decrypted");
+        BTreeMap::from([
+            (resource("api.ready"), Ok(ready)),
+            (resource("api.lost"), Err(lost)),
+            (resource("api.other"), Ok(Outputs::new())),
+        ])
+    }
+
     fn of_app(variables_of_app: &str) -> Result<BTreeMap<String, Resolved>, VariablesError> {
         let sources = Sources {
             environment: ENVIRONMENT,
             generated: vec![port()],
             vault: vault(),
+            outputs: outputs(),
             shell,
         };
         variables(&config(variables_of_app), "app", sources)
@@ -338,11 +402,55 @@ OLD: ${vault.LOST}",
     }
 
     #[test]
+    fn an_output_is_that_of_the_resource_as_it_is() {
+        let found = of_app(
+            "SIZE: ${api.resource.ready.SIZE}
+URL: ${api.resource.ready.URL}/db
+NEW: ${api.resource.new.URL}
+TOO: ${NEW}
+LOST: ${api.resource.lost.URL}
+OTHER: ${api.resource.other.URL}",
+        );
+        let not_there = Missing::NoResource(resource("api.new"));
+        let no_output = |name: &str, reason: &str| Missing::NoOutput {
+            resource: resource(name),
+            output: "URL".into(),
+            reason: Failure::new(reason),
+        };
+        let expected = [
+            ("SIZE", value("7")),
+            ("URL", value("fake://a${PORT}/db")),
+            ("NEW", Resolved::Missing(not_there.clone())),
+            ("TOO", Resolved::Missing(not_there)),
+            (
+                "LOST",
+                Resolved::Missing(no_output(
+                    "api.lost",
+                    "its value `token` cannot be decrypted",
+                )),
+            ),
+            // It was created with another kind than the config has by now.
+            (
+                "OTHER",
+                Resolved::Missing(no_output("api.other", "it has none")),
+            ),
+        ];
+        for (_, resolved) in &expected {
+            if let Resolved::Missing(missing) = resolved {
+                assert!(missing.to_string().contains("`wtctl attach`"), "{missing}");
+            }
+        }
+        let expected = expected.map(|(name, resolved)| (name.to_owned(), resolved));
+        assert_eq!(found, Ok(BTreeMap::from(expected)));
+    }
+
+    #[test]
     fn a_value_that_the_server_did_not_make_is_an_error() {
         let sources = Sources {
             environment: ENVIRONMENT,
             generated: Vec::new(),
             vault: Vec::new(),
+            outputs: BTreeMap::new(),
             shell,
         };
         let found = variables(&config("URL: ${api.PORT}"), "app", sources);

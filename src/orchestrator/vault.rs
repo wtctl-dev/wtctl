@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use serde::{Serialize, Serializer};
-use wtctl_config::{Config, Template, Value};
+use wtctl_config::{Config, Template};
 use wtctl_model::{ListedVaultValue, VaultName, VaultSource};
 
 /// Why the vault gives no value for a reference.
@@ -95,18 +95,25 @@ impl Serialize for Standing {
 /// that it refers to included.
 pub(crate) fn needed_from_vault(config: &Config, namespace: &str) -> Vec<VaultName> {
     let needed = config.needed_by(namespace).into_iter();
-    let names: BTreeSet<_> = needed.flat_map(|(_, value)| names_in(value)).collect();
+    names_in(needed.filter_map(|(_, value)| value.template()))
+}
+
+/// The values of the vault that the resources need, those of the variables that they
+/// refer to included.
+pub(crate) fn needed_from_vault_by_resources(config: &Config) -> Vec<VaultName> {
+    let needed = config.needed_by_resources().into_iter();
+    names_in(needed.flat_map(|node| node.templates()))
+}
+
+fn names_in<'a>(templates: impl Iterator<Item = &'a Template>) -> Vec<VaultName> {
+    let names: BTreeSet<_> = templates.flat_map(Template::vault_names).collect();
     names.into_iter().cloned().collect()
 }
 
 /// How it stands with every value that the vault has, and with those that any
 /// namespace refers to, sorted by name. `listed` is what the vault has.
 pub(crate) fn standings(config: &Config, listed: Vec<ListedVaultValue>) -> Vec<Standing> {
-    let namespaces = config.namespaces.values();
-    let mut used: BTreeSet<_> = namespaces
-        .flat_map(|namespace| namespace.variables.values())
-        .flat_map(names_in)
-        .collect();
+    let mut used: BTreeSet<_> = config.templates().flat_map(Template::vault_names).collect();
     let mut standings: Vec<_> = listed
         .into_iter()
         .map(
@@ -134,10 +141,29 @@ pub(crate) fn standings(config: &Config, listed: Vec<ListedVaultValue>) -> Vec<S
     standings
 }
 
-fn names_in(value: &Value) -> impl Iterator<Item = &VaultName> {
-    let template = match value {
-        Value::Text(template) => Some(template),
-        Value::Generated(_) => None,
-    };
-    template.into_iter().flat_map(Template::vault_names)
+#[cfg(test)]
+mod tests {
+    use super::super::testing::read;
+    use super::*;
+
+    #[test]
+    fn a_value_that_only_a_resource_refers_to_is_used() {
+        let text = "\
+project: w8n3r6ty
+namespace: app
+variables: {ADMIN: '${vault.THROUGH}', KEY: '${vault.KEY}'}
+resources:
+  dev: {kind: fake, server: {password: '${vault.DIRECT}${ADMIN}'}}
+";
+        let config = read(text.to_owned());
+        let standings = standings(&config, Vec::new());
+        let used: Vec<_> = standings.iter().filter_map(Standing::gap).collect();
+        let used: Vec<_> = used.iter().map(|gap| gap.name().to_string()).collect();
+        assert_eq!(used, ["DIRECT", "KEY", "THROUGH"]);
+
+        let needed = needed_from_vault_by_resources(&config).into_iter();
+        let needed: Vec<_> = needed.map(|name| name.to_string()).collect();
+        assert_eq!(needed, ["DIRECT", "THROUGH"]);
+        assert_eq!(needed_from_vault(&config, "app").len(), 2);
+    }
 }

@@ -101,6 +101,34 @@ error[config_invalid]: [DIR]/app/wtctl.yaml:3: namespaces.web.path: there is no 
 "#]]);
 }
 
+/// No server is running, so `attach` fails before it asks for one.
+#[test]
+fn a_resource_of_an_unknown_kind_stops_every_command() {
+    let sandbox = Sandbox::new();
+    let project = sandbox.repository("app", "main");
+    let config = "\
+project: w8n3r6ty
+namespace: app
+resources:
+  dev:
+    kind: postgress
+";
+    fs::write(project.join("wtctl.yaml"), config).unwrap();
+    sandbox.commit(&project);
+
+    for command in ["validate", "attach"] {
+        // `attach` uses the config of the base branch.
+        sandbox
+            .wtctl_in(&project, &[command])
+            .code(1)
+            .stdout_eq(str![""])
+            .stderr_eq(str![[r#"
+error[config_invalid]: [..]wtctl.yaml:5: resources.dev.kind: there is no kind `postgress`; this wtctl knows no kind of resource yet
+
+"#]]);
+    }
+}
+
 #[test]
 fn included_configs_are_checked_from_any_folder() {
     let sandbox = Sandbox::new();

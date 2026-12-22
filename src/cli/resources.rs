@@ -1,26 +1,70 @@
 //! What the commands do with the resources of an environment.
 
-use wtctl_adapters::Adapters;
-use wtctl_model::Id;
+use std::collections::BTreeMap;
+
+use wtctl_adapters::{Adapters, Failure};
+use wtctl_config::Config;
+use wtctl_model::{GeneratedValue, Id, Outputs, ResourceName, VaultScope};
 
 use super::client::{self, EnvironmentRecords, Removal};
 use super::error::Error;
 use super::output::Warning;
 use crate::orchestrator::{
-    Declared, Leftover, NotSetUp, Reason, Removed, Report, Resources, Unremovable,
+    self, Leftover, NoVaultValue, NotSetUp, Prepared, Reason, Removed, Report, Resources,
+    SettingsError, Sources, Unremovable,
 };
+
+/// Fails when a resource needs a value that the shell does not have, or one of `gaps`,
+/// which the vault does not give. Nothing is asked of the server.
+pub(super) fn require_values(config: &Config, gaps: &[NoVaultValue]) -> Result<(), Error> {
+    let missing = orchestrator::missing_for_resources(config, gaps, |name| std::env::var_os(name));
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::ValueMissing(missing))
+    }
+}
+
+/// Fills in the resources of the config, and finds out what there is to do for them.
+/// `generated` are the values of the variables.
+pub(super) async fn prepare(
+    config: &Config,
+    environment: &str,
+    generated: Vec<GeneratedValue>,
+) -> Result<Prepared, Error> {
+    let resources = of(environment);
+    let needed = orchestrator::needed_from_vault_by_resources(config);
+    let vault = if needed.is_empty() {
+        Vec::new()
+    } else {
+        let scope = VaultScope::Environment {
+            id: environment.to_owned(),
+            project: config.project.to_string(),
+        };
+        client::vault_values(scope, needed).await?
+    };
+    let sources = Sources {
+        environment,
+        generated,
+        vault,
+        outputs: BTreeMap::new(),
+        shell: |name: &str| std::env::var_os(name),
+    };
+    let declared = orchestrator::declared(config, &resources.adapters, &sources)?;
+    Ok(resources.prepare(declared).await?)
+}
 
 /// Brings the resources of the environment in line with those that the config asks for.
 pub(super) async fn set_up(
     project: &Id,
     environment: &str,
-    declared: Vec<Declared>,
+    prepared: Prepared,
 ) -> Result<Report, Error> {
     let id = Id::parse(environment)
         .ok_or_else(|| client::wrong_answer("the ID of the environment is none"))?;
     let mut report = Report::default();
     let resources = of(environment);
-    let set_up = resources.set_up(project, &id, declared, &mut report);
+    let set_up = resources.set_up(project, &id, prepared, &mut report);
     if let Err(error) = set_up.await {
         // A failure has no result that could say what is gone.
         let removed = report.removed.iter().map(Warning::from);
@@ -28,6 +72,13 @@ pub(super) async fn set_up(
         return Err(Error::from(error).after(removed.chain(left_behind).collect()));
     }
     Ok(report)
+}
+
+/// What each resource gives that the environment has.
+pub(super) async fn outputs(
+    environment: &str,
+) -> Result<BTreeMap<ResourceName, Result<Outputs, Failure>>, Error> {
+    of(environment).outputs().await
 }
 
 /// Removes the resources of the environment, and then the environment. A warning is added
@@ -70,6 +121,19 @@ impl From<NotSetUp<Self>> for Error {
     }
 }
 
+impl From<SettingsError> for Error {
+    fn from(error: SettingsError) -> Self {
+        match error {
+            SettingsError::NoValue(_) => client::wrong_answer(&error.to_string()),
+            // It was there a moment ago.
+            SettingsError::Missing(missing) => Self::ValueMissing(vec![missing]),
+            SettingsError::TooLong { .. } | SettingsError::NoAdapter { .. } => {
+                Self::ResourceFailed(error.to_string())
+            }
+        }
+    }
+}
+
 impl From<&Leftover> for Warning {
     fn from(leftover: &Leftover) -> Self {
         Self {
@@ -81,18 +145,13 @@ impl From<&Leftover> for Warning {
 
 impl From<&Removed> for Warning {
     fn from(Removed { resource, reason }: &Removed) -> Self {
-        let because = because(*reason);
+        let because = match reason {
+            Reason::SettingsChanged => "its settings have changed",
+            Reason::NotInConfig => "the config no longer has it",
+        };
         Self {
             name: resource.to_string(),
             message: format!("the resource {resource} was removed, because {because}"),
         }
-    }
-}
-
-/// Says why `attach` removed a resource.
-pub(super) const fn because(reason: Reason) -> &'static str {
-    match reason {
-        Reason::SettingsChanged => "its settings have changed",
-        Reason::NotInConfig => "the config no longer has it",
     }
 }

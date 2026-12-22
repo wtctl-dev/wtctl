@@ -32,13 +32,17 @@ hands it their settings.
 ```rust
 pub trait Kinds {
     fn names(&self) -> Vec<&str>;
-    fn check(&self, kind: &str, settings: &Setting) -> Result<Vec<OutputName>, Vec<SettingProblem>>;
+    fn check(
+        &self,
+        kind: &str,
+        settings: &Setting,
+    ) -> Option<Result<Vec<OutputName>, Vec<SettingProblem>>>;
 }
 ```
 
 The orchestrator implements it with the set of adapters. Each function that reads a config
-takes it. The answer has the outputs that the resource will have, which is all that the
-references need. A `SettingProblem` has the path and the line, and `wtctl-config` adds the file
+takes it. There is no answer for a kind that is not there. Otherwise it has the outputs that
+the resource will have, which is all that the references need. A `SettingProblem` has the path and the line, and `wtctl-config` adds the file
 and the key before it.
 
 *Alternative:* checking the resources in a second pass, outside of `wtctl-config`. A person
@@ -77,21 +81,32 @@ have no dot. So the parts between the dots tell the forms apart:
 
 ### 5. Filling in settings
 
-`orchestrator::variables` resolves templates today. The same code fills in the settings, and
-keeps for each text whether it is `Plain` or `Named`:
+`orchestrator::variables` resolves the templates of variables to a text. The settings need to
+know where each part of a text comes from, so a module of its own, `orchestrator::settings`,
+fills them in. Both look up the shell and the vault with the same code. Each text of the
+settings becomes `Plain` or `Named`:
 
 - It is `Named` when the adapter calls the setting secret, or when any reference in it leads,
   through variables or not, to the vault, to a generated value or to an output.
-- For a `Named` text, the orchestrator stores the text of the config with every variable
-  replaced by what it stands for, until only references to the vault, generated values and
-  outputs are left. A part that comes from the shell or is written in the config is stored as
-  part of it, unless the setting is secret. Then the whole text is a secret of the resource,
-  and only its references are given for the hash.
+- For a `Named` text, the hash gets the text of the config with every variable replaced by what
+  it stands for, until only references to the vault, generated values and outputs are left. A
+  part that comes from the shell or is written in the config is a part of it, unless the
+  setting is secret. Then only the references are given for the hash.
+- What a `Named` text comes to is stored as a secret of the resource, so it is encrypted, and
+  `cleanup` needs neither the config nor the shell.
 
 `attach` already stores those secrets again when they have changed, also for a resource that it
 leaves alone, so that a password that was changed in the shell is there for `cleanup`.
 
-A reference to the vault is stored with the ID of the project, because `cleanup` has no config.
+*Alternative:* storing a reference to the vault with the ID of the project, and looking it up
+when it is needed. The current value would then be there without another `attach`. But a text
+can mix a reference with other parts, and can go through variables that the config no longer
+has, so whoever removes the resource would have to resolve templates too. With one way for all
+texts, `cleanup` uses the value of the last `attach`.
+
+An output is known only once its resource is recorded. So it is filled in just before the
+resource that uses it is planned. The check runs earlier. When an output is still missing then,
+the adapter is told which settings it cannot know yet, and looks only for its program.
 
 ### 6. The steps of attach
 
@@ -102,14 +117,24 @@ A reference to the vault is stored with the ID of the project, because `cleanup`
 ```
 
 When something fails before `.wtctl` is written, the environment is removed again, as today.
-From then on, the worktree is attached, and the next `attach` goes on. The check comes after the
-values are made, because a setting can use one.
+When something fails after that and no resource is recorded yet, such as when the first one
+cannot be planned, a new worktree is detached again. The server decides this: it refuses to
+drop an environment that has a resource. From the first record on, the worktree stays attached,
+and the next `attach` goes on. The check comes after the values are made, because a setting can
+use one.
+
+A worktree that is detached again keeps the config that was chosen for it before.
+
+A worktree that is attached already and goes over to another config is different. Making the
+values can replace some, such as a port, so `.wtctl` is written right after that and before the
+check. When the check fails, the worktree is on the new config, and its values and its config
+still agree. The next `attach` goes on from there.
 
 ### 7. Outputs in variables
 
 `env`, `exec` and `shell` ask for the resources only when the namespace needs an output. Its
 adapter works it out from the record. `Resolved::Missing` gains two reasons: there is no such
-resource yet, and a secret of it cannot be decrypted.
+resource yet, and its output cannot be told, such as when a secret of it cannot be decrypted.
 
 An output that holds a secret is marked by the adapter. This matters only for the hash and for
 what a record holds. `wtctl env` prints it, as it prints any secret of the environment.

@@ -6,17 +6,27 @@ use wtctl_model::{
     StoredResourceValue, Uses,
 };
 
+use super::given::Given;
 use super::order::{Linked, sorted};
-use super::{Declared, Details, Leftover, NotSetUp, Reason, Records, Removed, Report, Resources};
+use super::{
+    Action, Declared, Details, Leftover, NotSetUp, Reason, Records, Removed, Report, Resources,
+};
+
+/// What there is to do, after a look at what there is. Nothing is changed yet.
+pub(crate) struct Prepared {
+    steps: Vec<Step>,
+    stale: Vec<Stale>,
+}
 
 /// What there is to do for a resource that the config asks for.
 enum Step {
-    Create(Declared),
+    /// One with other settings may have to be removed before.
+    Create { declared: Declared, action: Action },
     /// The resource was begun or is ready, with the same settings.
     Keep {
-        stored: StoredResource,
+        stored: Box<StoredResource>,
+        declared: Declared,
         settings: SettingsHash,
-        secrets: Vec<ResourceSecret>,
     },
 }
 
@@ -37,6 +47,48 @@ impl Linked for Stale {
 }
 
 impl<R: Records> Resources<R> {
+    /// Compares the resources that the config asks for with those of the environment, and
+    /// checks all that are to be created.
+    pub(crate) async fn prepare(
+        &self,
+        declared: Vec<Declared>,
+    ) -> Result<Prepared, NotSetUp<R::Error>> {
+        let recorded = self.records.read().await.map_err(NotSetUp::Records)?;
+        let prepared = compare(declared, recorded);
+
+        // Each step comes after those whose outputs it can use, and sees them as `set_up`
+        // will leave them.
+        let mut given = Given::new(&self.adapters);
+        for step in &prepared.steps {
+            match step {
+                // One that is recorded is not checked. Its server was chosen when it was
+                // begun, and the settings could lead to another one by now.
+                Step::Create { declared, .. } => {
+                    let not_created = not_created(&declared.name);
+                    let values = declared.fill(&given).map_err(&not_created)?.values();
+                    let checked = self
+                        .adapters
+                        .check(&declared.kind, &declared.settings, &values);
+                    checked.await.map_err(&not_created)?;
+                }
+                Step::Keep {
+                    stored, declared, ..
+                } => {
+                    let secrets = declared.secrets_when_kept(stored.state, &given);
+                    let secrets = secrets.map_err(not_created(&declared.name))?;
+                    // The address of an unfinished one is known, but nothing may be there
+                    // yet. So it counts as one that is still to come.
+                    if stored.state == ResourceState::Ready {
+                        let mut stored = StoredResource::clone(stored);
+                        put_secrets(&mut stored, secrets);
+                        given.add(stored);
+                    }
+                }
+            }
+        }
+        Ok(prepared)
+    }
+
     /// Brings the resources of the environment in line with those that the config asks
     /// for. When it is cut short, the next run goes on from there. What is done is added to
     /// `report`, also when this fails.
@@ -44,56 +96,56 @@ impl<R: Records> Resources<R> {
         &self,
         project: &Id,
         environment: &Id,
-        declared: Vec<Declared>,
+        Prepared { steps, stale }: Prepared,
         report: &mut Report,
     ) -> Result<(), NotSetUp<R::Error>> {
-        let recorded = self.records.read().await.map_err(NotSetUp::Records)?;
-        let (steps, stale) = compare(declared, recorded);
-
-        // One that is recorded is not checked. Its server was chosen when it was begun,
-        // and the settings could lead to another one by now.
-        for step in &steps {
-            if let Step::Create(declared) = step {
-                let Declared { kind, settings, .. } = declared;
-                let values = declared.values();
-                let checked = self.adapters.check(kind, settings, &values);
-                checked.await.map_err(not_created(&declared.name))?;
-            }
-        }
-
         for Stale { stored, reason } in stale {
             let parts = self.remove(&stored).await.map_err(NotSetUp::NotRemoved)?;
-            let resource = stored.record.name;
+            let ResourceRecord { name, kind, .. } = stored.record;
             report.leftovers.extend(parts);
             report.removed.push(Removed {
-                resource: resource.clone(),
+                resource: name.clone(),
                 reason,
             });
             // The server must not call it ready any longer. If the config were changed
             // back, nobody would create it again.
-            let forgotten = self.records.forget(&resource).await;
+            let forgotten = self.records.forget(&name).await;
             forgotten.map_err(NotSetUp::Records)?;
+            match reason {
+                Reason::NotInConfig => report.add(name, kind, Action::Removed),
+                // It is done when it is there again.
+                Reason::SettingsChanged => {}
+            }
         }
 
+        let mut given = Given::new(&self.adapters);
         for step in steps {
-            let stored = match step {
-                Step::Create(declared) => {
+            let (stored, action) = match step {
+                Step::Create { declared, action } => {
                     let name = declared.name.outside(project, environment);
-                    self.record(declared, &name).await?
+                    (self.record(declared, &name, &given).await?, action)
                 }
                 Step::Keep {
                     mut stored,
+                    declared,
                     settings,
-                    secrets,
                 } => {
+                    let secrets = declared.secrets_when_kept(stored.state, &given);
+                    let secrets = secrets.map_err(not_created(&declared.name))?;
                     self.update(&mut stored, settings, secrets).await?;
-                    match stored.state {
-                        ResourceState::Ready => continue,
-                        ResourceState::Creating => stored,
-                    }
+                    let action = match stored.state {
+                        ResourceState::Ready => Action::Kept,
+                        ResourceState::Creating => Action::Finished,
+                    };
+                    (*stored, action)
                 }
             };
-            self.create(&stored, report).await?;
+            if action != Action::Kept {
+                self.create(&stored, report).await?;
+            }
+            let ResourceRecord { name, kind, .. } = &stored.record;
+            report.add(name.clone(), kind.clone(), action);
+            given.add(stored);
         }
         Ok(())
     }
@@ -103,15 +155,17 @@ impl<R: Records> Resources<R> {
         &self,
         declared: Declared,
         name: &str,
+        given: &Given<'_>,
     ) -> Result<StoredResource, NotSetUp<R::Error>> {
         let not_created = not_created(&declared.name);
-        let (kind, values) = (&declared.kind, declared.values());
+        let filled = declared.fill(given).map_err(&not_created)?;
+        let (kind, values) = (&declared.kind, filled.values());
         let planned = self.adapters.plan(kind, &declared.settings, &values, name);
         let Plan { record, wanted } = planned.await.map_err(&not_created)?;
         let details = Details::new(record, &declared).to_json();
         let details = details.map_err(&not_created)?;
 
-        let secrets = declared.secrets();
+        let secrets = filled.secrets();
         let record = ResourceRecord {
             settings: declared.settings_hash(),
             name: declared.name,
@@ -145,11 +199,7 @@ impl<R: Records> Resources<R> {
             return Err(NotSetUp::EnvironmentGone);
         }
         stored.record.settings = settings;
-        for ResourceSecret { name, text } in secrets {
-            stored.secrets.retain(|known| known.name != name);
-            let text = Some(text);
-            stored.secrets.push(StoredResourceValue { name, text });
-        }
+        put_secrets(stored, secrets);
         Ok(())
     }
 
@@ -190,6 +240,15 @@ impl<R: Records> Resources<R> {
     }
 }
 
+/// Puts the secrets in place of those of the same name.
+fn put_secrets(stored: &mut StoredResource, secrets: Vec<ResourceSecret>) {
+    for ResourceSecret { name, text } in secrets {
+        stored.secrets.retain(|known| known.name != name);
+        let text = Some(text);
+        stored.secrets.push(StoredResourceValue { name, text });
+    }
+}
+
 fn not_created<E>(resource: &ResourceName) -> impl Fn(Failure) -> NotSetUp<E> + use<E> {
     let resource = resource.clone();
     move |reason| NotSetUp::NotCreated {
@@ -198,8 +257,9 @@ fn not_created<E>(resource: &ResourceName) -> impl Fn(Failure) -> NotSetUp<E> + 
     }
 }
 
-/// What there is to do, and before that, what there is to remove. Each is in its order.
-fn compare(declared: Vec<Declared>, recorded: Vec<StoredResource>) -> (Vec<Step>, Vec<Stale>) {
+/// Finds out what there is to do, and before that, what there is to remove. Each is in its
+/// order.
+fn compare(declared: Vec<Declared>, recorded: Vec<StoredResource>) -> Prepared {
     let recorded = recorded.into_iter();
     let mut recorded: BTreeMap<_, _> = recorded
         .map(|stored| (stored.record.name.clone(), stored))
@@ -208,20 +268,21 @@ fn compare(declared: Vec<Declared>, recorded: Vec<StoredResource>) -> (Vec<Step>
     let mut stale = Vec::new();
     for declared in sorted(declared) {
         let Some(stored) = recorded.remove(&declared.name) else {
-            steps.push(Step::Create(declared));
+            let action = Action::Created;
+            steps.push(Step::Create { declared, action });
             continue;
         };
         let settings = declared.settings_hash();
         if settings.is_change_from(&stored.record.settings) {
             let reason = Reason::SettingsChanged;
             stale.push(Stale { stored, reason });
-            steps.push(Step::Create(declared));
+            let action = Action::Rebuilt;
+            steps.push(Step::Create { declared, action });
         } else {
-            let secrets = declared.secrets();
             steps.push(Step::Keep {
-                stored,
+                stored: Box::new(stored),
+                declared,
                 settings,
-                secrets,
             });
         }
     }
@@ -231,14 +292,14 @@ fn compare(declared: Vec<Declared>, recorded: Vec<StoredResource>) -> (Vec<Step>
     }));
     let mut stale = sorted(stale);
     stale.reverse();
-    (steps, stale)
+    Prepared { steps, stale }
 }
 
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
-    use super::super::testing::{Event, FakeStep, World, declared, name};
+    use super::super::testing::{Event, FakeStep, World, actions, declared, name, using_dev};
     use super::*;
 
     const NOTHING: [&str; 0] = [];
@@ -260,14 +321,16 @@ mod tests {
         let resource = name(resource);
         Report {
             removed: vec![Removed { resource, reason }],
-            leftovers: Vec::new(),
+            ..Report::default()
         }
     }
 
     #[tokio::test]
     async fn resources_are_created_once_and_in_order() {
         let world = World::new().await;
-        assert_eq!(world.set_up(three()).await.unwrap(), Report::default());
+        let report = world.set_up(three()).await.unwrap();
+        let created = ["api.dev created", "api.pg created", "web.dev created"];
+        assert_eq!(actions(&report), created);
         assert_eq!(
             world.take_log(),
             [
@@ -282,7 +345,9 @@ mod tests {
         let ready = ["api.dev ready", "api.pg ready", "web.dev ready"];
         assert_eq!(world.recorded().await, ready);
 
-        assert_eq!(world.set_up(three()).await.unwrap(), Report::default());
+        let report = world.set_up(three()).await.unwrap();
+        let kept = ["api.dev kept", "api.pg kept", "web.dev kept"];
+        assert_eq!(actions(&report), kept);
         assert_eq!(world.take_log(), NOTHING);
     }
 
@@ -394,17 +459,49 @@ mod tests {
         world.take_log();
 
         // The second one is ready by then, and is left alone.
-        for (password, log) in [("right", ["create api_dev"].as_slice()), ("newer", &[])] {
-            assert_eq!(
-                world.set_up(with(password)).await.unwrap(),
-                Report::default()
-            );
+        for (password, action, log) in [
+            ("right", "api.dev finished", ["create api_dev"].as_slice()),
+            ("newer", "api.dev kept", &[]),
+        ] {
+            let report = world.set_up(with(password)).await.unwrap();
+            assert_eq!(actions(&report), [action]);
             assert_eq!(world.take_log(), log);
             let [stored] = world.stored().await.try_into().unwrap();
             let secret = stored.secrets[0].text.as_ref().unwrap();
             assert_eq!(secret.as_str(), password);
             assert!(world.content("local/api_dev").contains("password right"));
         }
+    }
+
+    #[tokio::test]
+    async fn a_new_resource_gets_the_output_that_a_corrected_secret_makes() {
+        let world = World::new().await;
+        let dev = |password: &str| {
+            let settings = json!({"server": {"password": password}});
+            declared("api.dev", settings, &[])
+        };
+        world.set_up(vec![dev("stale-pw")]).await.unwrap();
+
+        // The check fails if it sees the password that is stored.
+        world.fail(FakeStep::Check, "stale-pw");
+        let wanted = vec![dev("fresh-pw"), using_dev("api.web", 1)];
+        let report = world.set_up(wanted).await.unwrap();
+        assert_eq!(actions(&report), ["api.dev kept", "api.web created"]);
+        let content = world.content("local/api_web");
+        assert!(content.contains(":fresh-pw@local"), "{content}");
+    }
+
+    #[tokio::test]
+    async fn a_ready_resource_is_kept_when_what_it_uses_cannot_be_told() {
+        let world = World::new().await;
+        let wanted = || vec![declared("api.dev", json!({}), &[]), using_dev("api.app", 1)];
+        world.set_up(wanted()).await.unwrap();
+        world.take_log();
+
+        world.lose_key();
+        let report = world.set_up(wanted()).await.unwrap();
+        assert_eq!(actions(&report), ["api.app kept", "api.dev kept"]);
+        assert_eq!(world.take_log(), NOTHING);
     }
 
     #[tokio::test]
@@ -421,7 +518,8 @@ mod tests {
         assert!(records.finish(&name("api.dev")).await.unwrap());
         world.take_log();
 
-        assert_eq!(world.set_up(dev("1")).await.unwrap(), Report::default());
+        let report = world.set_up(dev("1")).await.unwrap();
+        assert_eq!(actions(&report), ["api.dev kept"]);
         assert_eq!(world.take_log(), NOTHING);
         assert_eq!(world.stored().await[0].record.settings, current);
     }
@@ -434,7 +532,7 @@ mod tests {
         world.take_log();
 
         let report = world.set_up(dev("2")).await.unwrap();
-        assert_eq!(report, removed("api.dev", Reason::SettingsChanged));
+        assert_eq!(actions(&report), ["api.dev rebuilt"]);
         assert_eq!(
             world.take_log(),
             ["remove api_dev", "plan api_dev", "create api_dev"]
@@ -472,6 +570,8 @@ mod tests {
         let expected = ["web.dev", "api.dev", "api.pg"];
         let expected = expected.map(|name| (name.to_owned(), Reason::NotInConfig));
         assert_eq!(gone, expected);
+        let gone = ["api.dev removed", "api.pg removed", "web.dev removed"];
+        assert_eq!(actions(&report), gone);
         assert_eq!(
             world.take_log(),
             ["remove web_dev", "remove api_dev", "remove api_pg"]

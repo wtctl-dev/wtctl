@@ -9,6 +9,7 @@ use wtctl_model::{ErrorCode, VaultName};
 use wtctl_platform::NoDirectories;
 
 use super::output::Warning;
+use crate::orchestrator::Missing;
 
 /// Any failure a command can report.
 #[derive(Debug, thiserror::Error)]
@@ -133,6 +134,10 @@ pub(super) enum Error {
     #[error("{0}")]
     ResourceFailed(String),
 
+    /// There is at least one.
+    #[error("{}", missing_message(.0))]
+    ValueMissing(Vec<Missing>),
+
     #[error("{0}")]
     NotGenerated(String),
 
@@ -238,6 +243,7 @@ impl Error {
             Self::DatabaseFailed { .. } => ErrorCode::DatabaseFailed,
             Self::NoFreePort => ErrorCode::NoFreePort,
             Self::ResourceFailed(_) => ErrorCode::ResourceFailed,
+            Self::ValueMissing(_) => ErrorCode::ValueMissing,
             Self::NotGenerated(_) => ErrorCode::NotGenerated,
             Self::VariableTooLong(_) => ErrorCode::VariableTooLong,
             Self::VaultValueInvalid { .. } => ErrorCode::VaultValueInvalid,
@@ -309,6 +315,12 @@ fn summary(problems: &[Problem]) -> String {
     format!("the {configs} {files} {have} {} problems", problems.len())
 }
 
+fn missing_message(missing: &[Missing]) -> String {
+    let missing: Vec<_> = missing.iter().map(ToString::to_string).collect();
+    let missing = missing.join("; ");
+    format!("the resources cannot be created without values that are missing: {missing}")
+}
+
 fn not_found_message(not_found: &[String], removed: &[String]) -> String {
     format!(
         "the server knows no {}; {}",
@@ -348,6 +360,22 @@ pub(super) fn program_failure(program: &str, status: ExitStatus, words: &str) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::orchestrator::NoVaultValue;
+
+    #[test]
+    fn every_missing_value_is_named_with_its_command() {
+        let error = Error::ValueMissing(vec![
+            Missing::NotSet("DB_HOST".to_owned()),
+            Missing::Vault(NoVaultValue::Missing("PG_ADMIN".parse().unwrap())),
+        ]);
+        assert_eq!(error.code(), ErrorCode::ValueMissing);
+        assert_eq!(
+            error.to_string(),
+            "the resources cannot be created without values that are missing: the shell has no \
+             variable DB_HOST; the vault has no value PG_ADMIN; store it with \
+             `wtctl vault set PG_ADMIN`"
+        );
+    }
 
     /// A script must learn what was removed, whatever ended the command.
     #[test]

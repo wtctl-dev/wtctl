@@ -242,8 +242,10 @@ same on every system.
 ### Requirement: The value of a shell variable
 A reference to a variable of the shell SHALL give the value it has when the
 command is run. An empty value counts as one. wtctl SHALL NOT send the value to
-the server or store it, unless a resource uses it. `attach` SHALL then store it
-with the resource, and as a secret value when the setting is a secret one.
+the server or store it, unless a resource uses it or it is written into an env
+file. `attach` SHALL store what a resource uses with the resource, and as a secret
+value when the setting is a secret one. An env file SHALL hold the value of the
+shell in which it was written.
 
 #### Scenario: The home folder
 - **WHEN** a variable holds `${shell.HOME}/shop-data`, `HOME` is `/home/ada`, and
@@ -269,6 +271,11 @@ with the resource, and as a secret value when the setting is a secret one.
 - **WHEN** a secret setting of a resource holds `${shell.DB_PASSWORD}`, the worktree is
   attached, and the file `wtctl.db` is searched for the password
 - **THEN** it is not found
+
+#### Scenario: An env file
+- **WHEN** the root namespace has `env_files: [.env]` and a variable that holds `${shell.REGION}`, and
+  `wtctl attach` is run in a shell in which `REGION` is `eu`
+- **THEN** `.env` has `eu`, and the value is not in the database
 
 ### Requirement: A shell variable that is missing
 When the shell does not have a variable that a reference names, or when its

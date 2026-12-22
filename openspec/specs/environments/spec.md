@@ -29,8 +29,8 @@ In a worktree that is attached, `attach` SHALL keep the environment, with and
 without `--override`, and SHALL report it. It SHALL change nothing, except that
 it makes generated values that are missing or whose generator was changed, that
 it brings the resources in line with the config, that it copies what the `copy`
-of a namespace selects and the worktree does not have, and that `--config` and
-`--default-config` change which config the worktree uses.
+of a namespace selects and the worktree does not have, that it writes env files,
+and that `--config` and `--default-config` change which config is used.
 
 #### Scenario: Attach is run twice
 - **WHEN** `wtctl attach` is run in a worktree that is attached
@@ -646,8 +646,9 @@ attached, where a value of the environment SHALL count.
 In JSON, `data` of `wtctl attach` SHALL also hold `warnings`, a list of objects
 with the strings `name` and `message`, sorted by name. `name` is the value of
 the vault that is missing, the resource of which something was left behind, the
-path that could not be copied, or `copy` when it is about all copies. It is empty
-when there is nothing to warn about.
+path that could not be copied, `copy` when it is about all copies, the variable
+with its namespace that is not in an env file, or the path of an env file that
+git does not ignore. It is empty when there is nothing to warn about.
 
 #### Scenario: A value of the vault is missing
 - **WHEN** the config refers to `STRIPE_KEY` in two namespaces, nothing is stored,
@@ -657,6 +658,11 @@ when there is nothing to warn about.
 #### Scenario: Something cannot be copied
 - **WHEN** `apps/web/dist` cannot be copied, and `wtctl attach --json` is run
 - **THEN** `data.warnings` holds one object whose `name` is `apps/web/dist`
+
+#### Scenario: An env file that git does not ignore
+- **WHEN** `web` in `apps/web` has `env_files: [.env]`, git does not ignore the file, and
+  `wtctl attach --json` is run
+- **THEN** `data.warnings` holds one object whose `name` is `apps/web/.env`
 
 ### Requirement: Attach sets up the resources
 `attach` SHALL set up every resource of the config in force, of every namespace. When it
@@ -673,8 +679,9 @@ succeeds, each of them SHALL be ready.
 - **THEN** `dev` is removed, and the output says so
 
 ### Requirement: Attach that fails at a resource
-When `attach` fails after it has recorded a resource, the worktree SHALL be attached, and the
-next `attach` SHALL go on in the same environment. When it fails before, a worktree that was
+When `attach` fails after it has recorded a resource, or when an env file cannot be written, the
+worktree SHALL be attached, and the next `attach` SHALL go on in the same environment. When it
+fails before, a worktree that was
 not attached SHALL stay so, and the server SHALL have no new environment.
 
 #### Scenario: A resource cannot be created
@@ -686,6 +693,12 @@ not attached SHALL stay so, and the server SHALL have no new environment.
 #### Scenario: The check fails
 - **WHEN** the same is run, and the program that the resource needs is missing
 - **THEN** the worktree is not attached
+
+#### Scenario: An env file cannot be written
+- **WHEN** the config has no resource, an env file cannot be written, and `wtctl attach` is run in a
+  worktree that is not attached
+- **THEN** the command fails with the error code `environment_file_failed`
+- **AND** the worktree is attached, and the next `wtctl attach` keeps its environment
 
 ### Requirement: A value that a resource needs
 When a setting of a resource refers to a value that the shell or the vault does not have, or

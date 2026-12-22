@@ -77,7 +77,7 @@ have selected.
 - **THEN** the worktree has `apps/web/.env`
 
 ### Requirement: What the worktree has is kept
-`attach` SHALL NOT change, replace or remove anything that is in the worktree. A folder that a
+Copying SHALL NOT change, replace or remove anything that is in the worktree. A folder that a
 pattern selects as a whole, and that git ignores as a whole, SHALL be one item: when the worktree
 has it, the pattern SHALL copy nothing into it. This SHALL also hold for a folder that git ignores as
 a whole and that is inside a selected folder. A folder whose own `.gitignore` makes git ignore

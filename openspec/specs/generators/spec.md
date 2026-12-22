@@ -14,7 +14,7 @@ config gives a generator. Once made, the value SHALL stay the same until it is
 rotated, its generator is changed or the environment is removed, also when the
 server is started again, the worktree is moved, or it changes branch. A secret
 value that cannot be decrypted SHALL count as one that the environment does not
-have.
+have, unless a resource uses it.
 
 #### Scenario: Two worktrees
 - **WHEN** the config holds `PORT: { generate: port }` and two worktrees are
@@ -39,8 +39,9 @@ have.
 ### Requirement: Making missing values
 `attach`, `env`, `exec` and `shell` SHALL make every value that the config in
 force asks for, in any namespace, and that the environment does not have. They
-SHALL make all of them or none. They SHALL NOT remove a value that the config no
-longer asks for, and SHALL replace one only when its generator was changed.
+SHALL make all of them or none. They SHALL NOT remove a value that the config
+no longer asks for, and SHALL replace one only when its generator was changed.
+Only `attach` SHALL replace one that a resource uses.
 
 #### Scenario: A variable is added
 - **WHEN** a worktree is attached, a variable with a generator is added to the
@@ -61,9 +62,9 @@ longer asks for, and SHALL replace one only when its generator was changed.
 
 ### Requirement: A generator that was changed
 When the config gives a variable another generator than the one its value was
-made with, the commands that make missing values SHALL replace the value. Another
-kind and another option SHALL both count. wtctl SHALL NOT change anything for a
-program that is running.
+made with, the commands that make missing values SHALL replace the value, but
+only `attach` when a resource uses it. Another kind and another option SHALL
+both count. wtctl SHALL NOT change anything for a program that is running.
 
 #### Scenario: The range is changed
 - **WHEN** an environment has a port from the common range, the variable is given
@@ -168,10 +169,11 @@ stay so.
 - **AND** the worktree is not attached
 
 ### Requirement: The rotate command
-`wtctl rotate` SHALL throw away every generated value that the current worktree's
-environment has for the root namespace, and SHALL make a new one for each that
-the config in force asks for there. It SHALL do so in any folder of the worktree,
-and SHALL NOT ask for confirmation. It SHALL replace all of them or none.
+`wtctl rotate` SHALL throw away every generated value that the current
+worktree's environment has for the root namespace, those of its resources
+included, and SHALL make a new one for each that the config in force or a
+resource asks for there. It SHALL do so in any folder of the worktree, and
+SHALL NOT ask for confirmation. It SHALL replace all of them or none.
 
 #### Scenario: The root namespace
 - **WHEN** an environment has a port for `root.PORT` and one for `web.PORT`, a
@@ -188,11 +190,16 @@ and SHALL NOT ask for confirmation. It SHALL replace all of them or none.
 - **WHEN** two worktrees are attached and `wtctl rotate --all` is run in one
 - **THEN** the values of the other are the same as before
 
+#### Scenario: The password of a resource
+- **WHEN** the root namespace has a resource with a password that wtctl made, and
+  `wtctl rotate` is run
+- **THEN** the password is another one than before
+
 ### Requirement: Rotating a part
 `wtctl rotate --namespace <name>` SHALL do this for the values of another
-namespace. `wtctl rotate <variable>` SHALL do it for one value of the root
-namespace, and with `--namespace <name>` for one of that namespace. None of them
-SHALL touch another value.
+namespace, those of its resources included. `wtctl rotate <variable>` SHALL do
+it for one value of the root namespace, and with `--namespace <name>` for one
+of that namespace. None of them SHALL touch another value.
 
 #### Scenario: One port
 - **WHEN** a program listens on the port of `web.PORT`, and
@@ -285,10 +292,11 @@ without one of them with the same error codes as `env`.
 - **THEN** the command fails with the error code `not_attached`
 
 ### Requirement: The output of rotate
-In JSON, `data` SHALL hold the string `environment`, and the lists `rotated` and
-`removed` of objects with the strings `namespace` and `name`. The human form
-SHALL name the same, and SHALL say that running programs keep the old values. It
-SHALL NOT hold a value.
+In JSON, `data` SHALL hold the string `environment`, and the lists `rotated`
+and `removed` of objects with the strings `namespace` and `name`, and a list
+`renewed` of such objects for the resources that have a new value. The human
+form SHALL name the same, and SHALL say that running programs keep the old
+values. It SHALL NOT hold a value.
 
 #### Scenario: A value is replaced and another removed
 - **WHEN** `wtctl rotate --namespace web --json` replaces `web.PORT` and removes
@@ -300,6 +308,11 @@ SHALL NOT hold a value.
 - **WHEN** `wtctl rotate --all --json` is run and neither the config nor the
   environment has a generated value
 - **THEN** the command succeeds and both lists are empty
+
+#### Scenario: A resource is renewed
+- **WHEN** `wtctl rotate --json` replaces the password of the resource `dev` of `root`
+- **THEN** `data.renewed` is `[{"namespace":"root","name":"dev"}]`
+- **AND** `data.rotated` holds nothing for `dev`
 
 ### Requirement: Rotating everything
 `wtctl rotate --all` SHALL rotate the values of every namespace, also of those
@@ -377,3 +390,26 @@ so that the value is replaced. `secret: false` SHALL mean the same as no `secret
 - **WHEN** an environment has a text, `secret: false` is added to the variable,
   and `wtctl env` is run
 - **THEN** the value is the same as before
+
+### Requirement: A value that a resource uses
+`env`, `exec` and `shell` SHALL NOT replace a generated value that belongs to a resource or
+that a resource uses. When its generator was changed, they SHALL give the old value. When it
+cannot be decrypted, they SHALL treat it as a missing value of the vault, and the warning
+SHALL name `wtctl attach`. `attach` SHALL replace it in both cases.
+
+#### Scenario: The generator is changed
+- **WHEN** a resource uses `PG_KEY`, `length: 64` is added to that variable, and `wtctl env` is
+  run before and after `wtctl attach`
+- **THEN** the first output holds the old value, and the second a new one of 64 characters
+- **AND** the resource has the new one
+
+#### Scenario: The key of the vault was lost
+- **WHEN** a resource uses the secret text `PG_KEY`, the server is started without its key, and
+  `wtctl exec` runs a program
+- **THEN** the program has no `PG_KEY`
+- **AND** a line on standard error names `PG_KEY` and `wtctl attach`
+
+#### Scenario: It is no longer in the config
+- **WHEN** a resource uses `PG_KEY`, both are taken out of the config, and `wtctl rotate` is run
+  before `wtctl attach`
+- **THEN** the environment still has the value of `PG_KEY`

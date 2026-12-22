@@ -107,9 +107,10 @@ async fn carry_out(request: Request, registry: &Registry) -> Result<Found, Chang
         Request::MakeValues {
             environment,
             wanted,
+            in_use,
             path,
         } => {
-            let made = registry.make_values(environment.clone(), wanted, path);
+            let made = registry.make_values(environment.clone(), wanted, in_use, path);
             if let Some(MadeValues { values, lost }) = made.await? {
                 warn_of_lost(lost, &environment);
                 found.environments = vec![environment];

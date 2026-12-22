@@ -12,7 +12,7 @@ const FORM: u32 = 1;
 impl Declared {
     /// Changes when the resource has to be created again. The value of a secret is left
     /// out, and only the references in its place count.
-    pub(super) fn settings_hash(&self) -> SettingsHash {
+    pub(in crate::orchestrator) fn settings_hash(&self) -> SettingsHash {
         let mut text = Hashed(Sha256::new());
         text.add("kind", &self.kind);
         text.add_setting(&self.settings);

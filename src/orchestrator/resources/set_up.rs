@@ -75,9 +75,10 @@ impl<R: Records> Resources<R> {
                     stored, declared, ..
                 } => {
                     let secrets = declared.secrets_when_kept(stored.state, &given);
-                    let secrets = secrets.map_err(not_created(&declared.name))?;
+                    let secrets = secrets.map_err(not_finished(stored))?;
                     // The address of an unfinished one is known, but nothing may be there
-                    // yet. So it counts as one that is still to come.
+                    // yet, or not with these values. So it counts as one that is still to
+                    // come.
                     if stored.state == ResourceState::Ready {
                         let mut stored = StoredResource::clone(stored);
                         put_secrets(&mut stored, secrets);
@@ -119,9 +120,11 @@ impl<R: Records> Resources<R> {
         }
 
         let mut given = Given::new(&self.adapters);
+        let mut is_any_new = false;
         for step in steps {
             let (stored, action) = match step {
                 Step::Create { declared, action } => {
+                    is_any_new = true;
                     let name = declared.name.outside(project, environment);
                     (self.record(declared, &name, &given).await?, action)
                 }
@@ -130,24 +133,37 @@ impl<R: Records> Resources<R> {
                     declared,
                     settings,
                 } => {
+                    // A new resource has new values, which this one may need.
+                    if is_any_new {
+                        stored.state = self.state(&stored.record.name).await?;
+                    }
                     let secrets = declared.secrets_when_kept(stored.state, &given);
-                    let secrets = secrets.map_err(not_created(&declared.name))?;
+                    let secrets = secrets.map_err(not_finished(&stored))?;
                     self.update(&mut stored, settings, secrets).await?;
                     let action = match stored.state {
                         ResourceState::Ready => Action::Kept,
                         ResourceState::Creating => Action::Finished,
+                        ResourceState::Renewing => Action::Renewed,
                     };
                     (*stored, action)
                 }
             };
             if action != Action::Kept {
-                self.create(&stored, report).await?;
+                self.finish(&stored, &mut report.leftovers).await?;
             }
             let ResourceRecord { name, kind, .. } = &stored.record;
             report.add(name.clone(), kind.clone(), action);
             given.add(stored);
         }
         Ok(())
+    }
+
+    /// The state that the resource is in by now.
+    async fn state(&self, name: &ResourceName) -> Result<ResourceState, NotSetUp<R::Error>> {
+        let recorded = self.records.read().await.map_err(NotSetUp::Records)?;
+        let stored = recorded.into_iter().find(|r| r.record.name == *name);
+        let stored = stored.ok_or(NotSetUp::EnvironmentGone)?;
+        Ok(stored.state)
     }
 
     /// Plans the resource, and records it before anything of it is there.
@@ -179,7 +195,7 @@ impl<R: Records> Resources<R> {
 
     /// Stores the secrets as they are by now, so that a corrected password gets to
     /// whatever is done with the resource next. The record stays as it is.
-    async fn update(
+    pub(super) async fn update(
         &self,
         stored: &mut StoredResource,
         settings: SettingsHash,
@@ -203,19 +219,24 @@ impl<R: Records> Resources<R> {
         Ok(())
     }
 
-    /// Creates what is missing of the resource, from what is stored of it alone.
-    async fn create(
+    /// Carries out the operation that was begun with the resource, from what is stored of it
+    /// alone. With one that is ready, there is nothing to do.
+    pub(super) async fn finish(
         &self,
         stored: &StoredResource,
-        report: &mut Report,
+        leftovers: &mut Vec<Leftover>,
     ) -> Result<(), NotSetUp<R::Error>> {
         let ResourceRecord { name, kind, .. } = &stored.record;
-        let created = async {
+        let done = async {
             let details = Details::read(&stored.record)?;
-            let values = details.values(stored);
-            self.adapters.create(kind, &details.record, &values).await
+            let (record, values) = (&details.record, details.values(stored));
+            match stored.state {
+                ResourceState::Ready => Ok(()),
+                ResourceState::Creating => self.adapters.create(kind, record, &values).await,
+                ResourceState::Renewing => self.adapters.renew(kind, record, &values).await,
+            }
         };
-        match created.await {
+        match done.await {
             Ok(()) => {
                 let finished = self.records.finish(name).await;
                 if finished.map_err(NotSetUp::Records)? {
@@ -226,15 +247,15 @@ impl<R: Records> Resources<R> {
                 // When the server does not answer, the reason is still worth more.
                 let recorded = self.records.read().await;
                 if recorded.map_or(true, |all| all.iter().any(|r| r.record.name == *name)) {
-                    return Err(not_created(name)(reason));
+                    return Err(not_finished(stored)(reason));
                 }
             }
         }
         // Whoever removed the environment can have come before the resource, or a part of
         // it, was there.
         match self.remove(stored).await {
-            Ok(parts) => report.leftovers.extend(parts),
-            Err(whole) => report.leftovers.push(Leftover::Whole(whole)),
+            Ok(parts) => leftovers.extend(parts),
+            Err(whole) => leftovers.push(Leftover::Whole(whole)),
         }
         Err(NotSetUp::EnvironmentGone)
     }
@@ -254,6 +275,21 @@ fn not_created<E>(resource: &ResourceName) -> impl Fn(Failure) -> NotSetUp<E> + 
     move |reason| NotSetUp::NotCreated {
         resource: resource.clone(),
         reason,
+    }
+}
+
+/// The same for a resource that is recorded, which may be there already.
+pub(super) fn not_finished<E>(stored: &StoredResource) -> impl Fn(Failure) -> NotSetUp<E> + use<E> {
+    let state = stored.state;
+    let resource = stored.record.name.clone();
+    move |reason| {
+        let resource = resource.clone();
+        match state {
+            ResourceState::Ready | ResourceState::Creating => {
+                NotSetUp::NotCreated { resource, reason }
+            }
+            ResourceState::Renewing => NotSetUp::NotRenewed { resource, reason },
+        }
     }
 }
 
@@ -635,10 +671,10 @@ mod tests {
         let [stored] = world.stored().await.try_into().unwrap();
         world.fail(FakeStep::CreateHalf, "api_dev");
         world.meanwhile("read", Event::RemoveEnvironment);
-        let mut report = Report::default();
-        let created = world.resources.create(&stored, &mut report).await;
-        assert!(matches!(created, Err(NotSetUp::EnvironmentGone)));
+        let mut leftovers = Vec::new();
+        let finished = world.resources.finish(&stored, &mut leftovers).await;
+        assert!(matches!(finished, Err(NotSetUp::EnvironmentGone)));
         assert_eq!(world.files(), NOTHING);
-        assert_eq!(report, Report::default());
+        assert_eq!(leftovers, []);
     }
 }

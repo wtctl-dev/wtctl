@@ -15,8 +15,8 @@ use std::ops::Not;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite};
 use wtctl_model::{
-    EnvironmentRecord, GeneratedValue, ListedResource, ListedValue, ListedVaultValue, ResourceName,
-    ResourceRecord, ResourceSecret, Rotation, Scope, SettingsHash, StoredResource,
+    EnvironmentRecord, GeneratedValue, InUse, ListedResource, ListedValue, ListedVaultValue,
+    ResourceName, ResourceRecord, ResourceSecret, Rotation, Scope, SettingsHash, StoredResource,
     StoredVaultValue, VaultName, VaultScope, VaultValue, WantedResourceValue, WantedValue,
 };
 
@@ -65,15 +65,20 @@ pub(crate) enum Request {
     /// Makes the values that are missing or that another generator has made.
     /// The answer holds all that are wanted, and the ID if the server knows the
     /// environment. Sent again, it finds the values that were made before.
+    /// `in_use` says what to do with a value that a resource uses. When it is replaced,
+    /// the resource counts as unfinished.
     /// `path` is the root of the worktree, which only `attach` sends.
     MakeValues {
         environment: String,
         wanted: Vec<WantedValue>,
+        in_use: InUse,
         path: Option<String>,
     },
-    /// Replaces the values in the scope that are wanted, and removes the others in
-    /// it. The answer says which those were, if the server knows the environment. Sent again, it replaces them
-    /// again, and no longer names those that it has removed.
+    /// Replaces the values in the scope that are wanted or belong to a resource, and
+    /// removes the others in it, but none that a resource uses. The answer says which those
+    /// were and which resources need a new value, if the server knows the environment. Those
+    /// resources count as unfinished. Sent again, it replaces the values again, and no longer
+    /// names those that it has removed.
     RotateValues {
         environment: String,
         wanted: Vec<WantedValue>,

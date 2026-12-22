@@ -1,10 +1,11 @@
+use std::collections::BTreeSet;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::{Generator, Id, VariableName};
+use crate::{Generator, Id, ValueOwner, VariableName};
 
 /// What tells a resource from all others of an environment.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -52,6 +53,8 @@ pub enum ResourceState {
     Ready,
     /// Somebody began to create it. Any part of it may be there.
     Creating,
+    /// It is there with its data, and may not have the values that were made for it last.
+    Renewing,
 }
 
 /// What a resource needs that is not its own.
@@ -60,6 +63,39 @@ pub struct Uses {
     pub resources: Vec<ResourceName>,
     /// The variables whose generated values it uses.
     pub variables: Vec<VariableName>,
+}
+
+/// The resources that need a new value when those of these owners are replaced: each that
+/// one belongs to, each that uses one, and each that uses such a resource, as far as the
+/// links go.
+#[must_use]
+pub fn affected_by<'a>(
+    replaced: &BTreeSet<ValueOwner>,
+    records: &(impl Iterator<Item = &'a ResourceRecord> + Clone),
+) -> BTreeSet<ResourceName> {
+    let mut affected: BTreeSet<_> = replaced
+        .iter()
+        .filter_map(|owner| match owner {
+            ValueOwner::Variable(_) => None,
+            ValueOwner::Resource { resource, .. } => Some(resource.clone()),
+        })
+        .collect();
+    let users = records.clone().filter(|record| {
+        let mut variables = record.uses.variables.iter();
+        variables.any(|name| replaced.contains(&ValueOwner::Variable(name.clone())))
+    });
+    affected.extend(users.map(|record| record.name.clone()));
+    loop {
+        let before = affected.len();
+        for record in records.clone() {
+            if record.uses.resources.iter().any(|r| affected.contains(r)) {
+                affected.insert(record.name.clone());
+            }
+        }
+        if affected.len() == before {
+            return affected;
+        }
+    }
 }
 
 /// Tells whether the settings of a resource are still those that it was created with.

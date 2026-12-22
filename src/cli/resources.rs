@@ -4,14 +4,14 @@ use std::collections::BTreeMap;
 
 use wtctl_adapters::{Adapters, Failure};
 use wtctl_config::Config;
-use wtctl_model::{GeneratedValue, Id, Outputs, ResourceName, VaultScope};
+use wtctl_model::{GeneratedValue, Id, Outputs, ResourceName, Rotation, Scope, VaultScope};
 
 use super::client::{self, EnvironmentRecords, Removal};
 use super::error::Error;
 use super::output::Warning;
 use crate::orchestrator::{
-    self, Leftover, NoVaultValue, NotSetUp, Prepared, Reason, Removed, Report, Resources,
-    SettingsError, Sources, Unremovable,
+    self, Leftover, NoVaultValue, NotRotated, NotSetUp, Prepared, Reason, Removed, Report,
+    Resources, SettingsError, Sources, Unremovable,
 };
 
 /// Fails when a resource needs a value that the shell does not have, or one of `gaps`,
@@ -74,6 +74,21 @@ pub(super) async fn set_up(
     Ok(report)
 }
 
+/// Replaces the generated values in the scope, and gives them to the resources that need
+/// them.
+pub(super) async fn rotate(
+    config: Config,
+    environment: &str,
+    scope: &Scope,
+) -> Result<Rotation, Error> {
+    let mut leftovers = Vec::new();
+    let resources = of(environment);
+    let shell = |name: &str| std::env::var_os(name);
+    let rotated = resources.rotate(config, scope, environment, shell, &mut leftovers);
+    let rotated = rotated.await;
+    rotated.map_err(|error| Error::from(error).after(leftovers.iter().map(Warning::from).collect()))
+}
+
 /// What each resource gives that the environment has.
 pub(super) async fn outputs(
     environment: &str,
@@ -109,6 +124,10 @@ impl From<NotSetUp<Self>> for Error {
             NotSetUp::NotCreated { resource, reason } => Self::ResourceFailed(format!(
                 "the resource {resource} cannot be created: {reason}"
             )),
+            NotSetUp::NotRenewed { resource, reason } => Self::ResourceFailed(format!(
+                "the resource {resource} may not have its new values yet: {reason}; run \
+                 `wtctl attach` to finish it"
+            )),
             NotSetUp::NotRemoved(Unremovable {
                 resource,
                 description,
@@ -117,6 +136,21 @@ impl From<NotSetUp<Self>> for Error {
                 "the resource {resource}, {description}, cannot be removed: {reason}"
             )),
             NotSetUp::EnvironmentGone => Self::EnvironmentGone,
+        }
+    }
+}
+
+impl From<NotRotated<Self>> for Error {
+    fn from(error: NotRotated<Self>) -> Self {
+        match error {
+            NotRotated::ValueMissing(missing) => Self::ValueMissing(missing),
+            NotRotated::AttachFirst { resource, reason } => Self::ResourceFailed(format!(
+                "nothing was replaced, because the resource {resource} cannot be given a new \
+                 value: {reason}; run `wtctl attach` first, which creates a resource from \
+                 scratch when its settings have changed"
+            )),
+            NotRotated::Settings(error) => error.into(),
+            NotRotated::Resources(error) => error.into(),
         }
     }
 }

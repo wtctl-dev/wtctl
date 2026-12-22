@@ -204,11 +204,13 @@ impl<'a> Store<'a> {
 
 const READY: &str = "ready";
 const CREATING: &str = "creating";
+const RENEWING: &str = "renewing";
 
 const fn text(state: ResourceState) -> &'static str {
     match state {
         ResourceState::Ready => READY,
         ResourceState::Creating => CREATING,
+        ResourceState::Renewing => RENEWING,
     }
 }
 
@@ -216,6 +218,7 @@ fn state(row: &Row<'_>, column: usize) -> rusqlite::Result<ResourceState> {
     match row.get_ref(column)?.as_str()? {
         READY => Ok(ResourceState::Ready),
         CREATING => Ok(ResourceState::Creating),
+        RENEWING => Ok(ResourceState::Renewing),
         other => {
             let error = format!("there is no state {other:?} of a resource");
             Err(Error::FromSqlConversionFailure(

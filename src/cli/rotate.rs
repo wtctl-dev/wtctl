@@ -7,7 +7,7 @@ use wtctl_model::{Rotation, Scope, VariableName};
 use super::config::{self, InForce};
 use super::error::Error;
 use super::state::State;
-use super::{args, client, git};
+use super::{args, client, git, resources};
 use crate::orchestrator;
 
 #[derive(Serialize)]
@@ -34,15 +34,12 @@ pub(super) async fn rotate(args: args::Rotate) -> Result<Rotate, Error> {
     let generated = wanted.iter().map(|w| &w.variable).chain(made).collect();
     check(&scope, &generated, &in_force)?;
 
-    match client::rotate_values(environment.clone(), wanted, scope.clone()).await? {
-        Some(rotation) => Ok(Rotate {
-            environment,
-            scope,
-            rotation,
-        }),
-        // Another command has detached the worktree since.
-        None => Err(Error::NotAttached { worktree: root }),
-    }
+    let rotation = resources::rotate(in_force.config, &environment, &scope).await?;
+    Ok(Rotate {
+        environment,
+        scope,
+        rotation,
+    })
 }
 
 /// What the command line asks to rotate.
@@ -104,7 +101,7 @@ fn check(
     Err(Error::NotGenerated(message))
 }
 
-fn list(names: &[VariableName]) -> String {
+fn list(names: &[impl ToString]) -> String {
     let names: Vec<_> = names.iter().map(ToString::to_string).collect();
     names.join(", ")
 }
@@ -114,9 +111,14 @@ impl fmt::Display for Rotate {
         let Self {
             environment,
             scope,
-            rotation: Rotation { rotated, removed },
+            rotation:
+                Rotation {
+                    rotated,
+                    removed,
+                    renewed,
+                },
         } = self;
-        if rotated.is_empty() && removed.is_empty() {
+        if rotated.is_empty() && removed.is_empty() && renewed.is_empty() {
             match scope {
                 Scope::Environment => write!(f, "environment {environment}"),
                 Scope::Namespace(namespace) => write!(f, "namespace {namespace}"),
@@ -132,6 +134,13 @@ impl fmt::Display for Rotate {
                 f,
                 "removed from environment {environment}: {}",
                 list(removed)
+            )?;
+        }
+        if !renewed.is_empty() {
+            let renewed = list(renewed);
+            writeln!(
+                f,
+                "gave new values to resources of environment {environment}: {renewed}"
             )?;
         }
         f.write_str("running programs keep the old values until they are started again")

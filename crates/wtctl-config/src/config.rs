@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
 
 use wtctl_model::{Generator, Id, ResourceName, Setting, SettingText, VariableName};
@@ -172,6 +172,22 @@ impl Config {
             .collect();
         reached.reverse();
         reached
+    }
+
+    /// Leaves out every resource that is not among these.
+    pub fn retain_resources(&mut self, kept: &BTreeSet<ResourceName>) {
+        for (namespace, content) in &mut self.namespaces {
+            content.resources.retain(|name, _| {
+                kept.contains(&ResourceName {
+                    namespace: namespace.clone(),
+                    name: name.clone(),
+                })
+            });
+        }
+        self.order.retain(|node| match node {
+            NodeName::Variable(_) => true,
+            NodeName::Resource(name) => kept.contains(name),
+        });
     }
 
     fn node<'a>(&'a self, name: &'a NodeName) -> Option<Node<'a>> {

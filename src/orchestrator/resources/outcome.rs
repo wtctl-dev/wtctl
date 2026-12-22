@@ -78,6 +78,8 @@ pub(crate) enum Action {
     Created,
     /// It was begun earlier.
     Finished,
+    /// It has new values, and kept its data.
+    Renewed,
     /// It was created from scratch, because its settings have changed.
     Rebuilt,
     /// The config no longer has it.
@@ -113,6 +115,11 @@ pub(crate) enum NotSetUp<E> {
     /// The server did not do what it was asked.
     Records(E),
     NotCreated {
+        resource: ResourceName,
+        reason: Failure,
+    },
+    /// It is there, and may still have its old values.
+    NotRenewed {
         resource: ResourceName,
         reason: Failure,
     },

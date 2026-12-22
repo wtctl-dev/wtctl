@@ -5,14 +5,14 @@ use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::time::{sleep, timeout};
 use wtctl_model::{
-    EnvironmentRecord, GeneratedValue, ListedResource, ListedValue, ListedVaultValue, ResourceName,
-    ResourceRecord, ResourceSecret, Rotation, Scope, SettingsHash, StoredResource,
+    EnvironmentRecord, GeneratedValue, Id, InUse, ListedResource, ListedValue, ListedVaultValue,
+    ResourceName, ResourceRecord, ResourceSecret, Rotation, Scope, SettingsHash, StoredResource,
     StoredVaultValue, VaultName, VaultScope, VaultValue, WantedResourceValue, WantedValue,
 };
 use wtctl_platform::{ConnectError, Directories, Stream};
 
 use super::error::Error;
-use crate::orchestrator::Records;
+use crate::orchestrator::{Records, ValueRecords};
 use crate::protocol::{self, Answer, Asker, Database, ErrorKind, Found, Reply, Request};
 
 /// How often a request is sent when the connection is reset.
@@ -158,7 +158,7 @@ pub(super) async fn remove_environment(
     }))
 }
 
-/// The records of the resources of an environment, which the server keeps.
+/// The records of an environment, which the server keeps of its resources and values.
 pub(super) struct EnvironmentRecords {
     /// The ID of the environment.
     pub(super) environment: String,
@@ -232,6 +232,36 @@ impl Records for EnvironmentRecords {
     }
 }
 
+impl ValueRecords for EnvironmentRecords {
+    async fn values(&self, wanted: Vec<WantedValue>) -> Result<Vec<GeneratedValue>, Error> {
+        let made = make_values(self.environment.clone(), wanted, InUse::Keep, None);
+        made.await?.ok_or(Error::EnvironmentGone)
+    }
+
+    async fn rotate(&self, wanted: Vec<WantedValue>, scope: &Scope) -> Result<Rotation, Error> {
+        let socket = Directories::from_env()?.socket();
+        let request = Request::RotateValues {
+            environment: self.environment.clone(),
+            wanted,
+            scope: scope.clone(),
+        };
+        let rotation = send(&socket, request).await?.found.rotation;
+        rotation.ok_or(Error::EnvironmentGone)
+    }
+
+    async fn vault_values(
+        &self,
+        project: &Id,
+        names: Vec<VaultName>,
+    ) -> Result<Vec<StoredVaultValue>, Error> {
+        let scope = VaultScope::Environment {
+            id: self.environment.clone(),
+            project: project.to_string(),
+        };
+        vault_values(scope, names).await
+    }
+}
+
 /// Asks for a new environment of `project`, and returns its ID. `path` is the
 /// root of the worktree.
 pub(super) async fn create_environment(
@@ -249,39 +279,25 @@ pub(super) async fn create_environment(
     created.ok_or_else(|| unreachable(&socket, "its answer names no environment"))
 }
 
-/// Asks for values of the environment, which are made if they are missing. There
-/// is nothing when the server does not know the environment. `path` is the root
-/// of the worktree, which only `attach` sends.
+/// Asks for values of the environment, which are made if they are missing. `in_use` says
+/// what to do when one has to be replaced that a resource uses. There is nothing when the
+/// server does not know the environment. `path` is the root of the worktree, which only
+/// `attach` sends.
 pub(super) async fn make_values(
     environment: String,
     wanted: Vec<WantedValue>,
+    in_use: InUse,
     path: Option<String>,
 ) -> Result<Option<Vec<GeneratedValue>>, Error> {
     let socket = Directories::from_env()?.socket();
     let request = Request::MakeValues {
         environment,
         wanted,
+        in_use,
         path,
     };
     let found = send(&socket, request).await?.found;
     Ok((!found.environments.is_empty()).then_some(found.values))
-}
-
-/// Asks to replace the values in the scope that are wanted, and to remove the
-/// others in it. There is nothing when the server does not know the
-/// environment.
-pub(super) async fn rotate_values(
-    environment: String,
-    wanted: Vec<WantedValue>,
-    scope: Scope,
-) -> Result<Option<Rotation>, Error> {
-    let socket = Directories::from_env()?.socket();
-    let request = Request::RotateValues {
-        environment,
-        wanted,
-        scope,
-    };
-    Ok(send(&socket, request).await?.found.rotation)
 }
 
 /// Asks for every value that the environment has. A secret comes without its text.

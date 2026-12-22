@@ -51,8 +51,8 @@ impl Declared {
         filled.collect::<Result<_, _>>().map(FilledIn)
     }
 
-    /// The secrets to store for the resource when it is kept, in the `state` it is in. One
-    /// that is ready is not created again, so when they cannot be told, it goes on with
+    /// The secrets to store for the resource when it is kept, in the `state` it is in. With
+    /// one that is ready, nothing is done, so when they cannot be told, it goes on with
     /// those it has.
     pub(super) fn secrets_when_kept(
         &self,
@@ -60,9 +60,9 @@ impl Declared {
         given: &Given,
     ) -> Result<Vec<ResourceSecret>, Failure> {
         match (self.fill(given), state) {
-            (Ok(filled), ResourceState::Ready | ResourceState::Creating) => Ok(filled.secrets()),
+            (Ok(filled), _) => Ok(filled.secrets()),
             (Err(_), ResourceState::Ready) => Ok(Vec::new()),
-            (Err(reason), ResourceState::Creating) => Err(reason),
+            (Err(reason), ResourceState::Creating | ResourceState::Renewing) => Err(reason),
         }
     }
 }

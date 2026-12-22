@@ -156,6 +156,8 @@ pub(crate) fn record_use(
 
 #[cfg(test)]
 mod tests {
+    use wtctl_model::InUse;
+
     use super::*;
     use crate::testing::open;
 
@@ -247,7 +249,9 @@ mod tests {
 
         let recent = used_ago(&registry, 30).await;
         assert!(registry.use_environment(id.clone()).await.unwrap());
-        let made = registry.make_values(id.clone(), Vec::new(), None).await;
+        let made = registry
+            .make_values(id.clone(), Vec::new(), InUse::Replace, None)
+            .await;
         made.unwrap();
         assert_eq!(last_used().await, recent);
 
@@ -265,12 +269,16 @@ mod tests {
         assert_eq!(path().await.as_deref(), Some("/a"));
 
         registry.use_environment(id.clone()).await.unwrap();
-        let made = registry.make_values(id.clone(), Vec::new(), None).await;
+        let made = registry
+            .make_values(id.clone(), Vec::new(), InUse::Replace, None)
+            .await;
         made.unwrap();
         assert_eq!(path().await.as_deref(), Some("/a"));
 
         let moved = Some("/b".to_owned());
-        let made = registry.make_values(id, Vec::new(), moved.clone()).await;
+        let made = registry
+            .make_values(id, Vec::new(), InUse::Replace, moved.clone())
+            .await;
         made.unwrap();
         assert_eq!(path().await, moved);
     }

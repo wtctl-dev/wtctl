@@ -4,7 +4,7 @@ use std::io;
 use serde::Serialize;
 
 use super::error::Error;
-use super::{config, git};
+use super::{config, git, skill};
 
 #[derive(Serialize)]
 pub(super) struct Init {
@@ -12,6 +12,8 @@ pub(super) struct Init {
     created: bool,
     #[serde(flatten)]
     settings: Option<Settings>,
+    #[serde(skip)]
+    has_skill: bool,
 }
 
 /// What a new config holds.
@@ -60,6 +62,7 @@ pub(super) async fn init(base_branch: Option<String>) -> Result<Init, Error> {
                 base_branch: name,
                 reason,
             }),
+            has_skill: skill::is_installed(),
         }),
         // Another `init` was faster.
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
@@ -82,26 +85,31 @@ fn existing(config: String, base_branch: Option<&str>) -> Result<Init, Error> {
         config,
         created: false,
         settings: None,
+        has_skill: skill::is_installed(),
     })
 }
 
 impl fmt::Display for Init {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Some(settings) = &self.settings else {
-            return write!(f, "there is a config already: {}", self.config);
-        };
-        let Settings {
-            project,
-            base_branch,
-            reason,
-        } = settings;
-        write!(
-            f,
-            "created {}\n\
-             its project ID is {project}\n\
-             its base branch is {base_branch}, {reason}\n\
-             commit the file; every worktree follows the version that is committed on {base_branch}",
-            self.config
-        )
+        match &self.settings {
+            None => write!(f, "there is a config already: {}", self.config),
+            Some(Settings {
+                project,
+                base_branch,
+                reason,
+            }) => write!(
+                f,
+                "created {}\n\
+                 its project ID is {project}\n\
+                 its base branch is {base_branch}, {reason}\n\
+                 commit the file; every worktree follows the version that is committed on \
+                 {base_branch}",
+                self.config
+            ),
+        }?;
+        if !self.has_skill {
+            f.write_str("\nrun `wtctl skill install` to teach your coding agents to use wtctl")?;
+        }
+        Ok(())
     }
 }

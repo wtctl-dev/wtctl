@@ -2,12 +2,14 @@
 //! with nobody present.
 //!
 //! The server removes and suspends. It never creates a worktree or a
-//! resource, never starts a container, and never copies data. This module
+//! resource, never starts a container, and never copies data. It keeps the skill
+//! for coding agents up to date where somebody has installed it. This module
 //! never uses `cli`: what the two share lives in `orchestrator` and
 //! `protocol`.
 
 mod connection;
 mod log;
+mod skills;
 
 use std::future::ready;
 use std::io;
@@ -90,6 +92,8 @@ pub(crate) async fn run() -> Result<(), Error> {
             directories.key().display()
         );
     }
+    // Before the first answer, so that whoever has started this server finds the new skill.
+    skills::refresh().await;
     info!("listening on {}", listener.path().display());
 
     let mut connections = JoinSet::new();

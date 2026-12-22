@@ -160,7 +160,8 @@ pub(super) enum Error {
     #[error("{0}")]
     NoTerminal(String),
 
-    #[error("nothing was removed, because {0}")]
+    /// Nothing was changed.
+    #[error("{0}")]
     NotConfirmed(&'static str),
 
     #[error("cannot run `{}`: {source}", program.display())]
@@ -168,6 +169,19 @@ pub(super) enum Error {
         program: OsString,
         source: io::Error,
     },
+
+    #[error(transparent)]
+    Skill(#[from] wtctl_skill::Error),
+
+    /// At least one place failed. The others were seen to.
+    #[error("{}", skill_message(failures, done))]
+    SkillIncomplete {
+        failures: Vec<wtctl_skill::Error>,
+        done: Vec<String>,
+    },
+
+    #[error("cannot tell where agents look for skills: set HOME to an absolute path")]
+    NoHome,
 
     /// The server that this process ran has failed.
     #[error("{message}")]
@@ -264,6 +278,10 @@ impl Error {
             Self::NoTerminal(_) => ErrorCode::NoTerminal,
             Self::NotConfirmed(_) => ErrorCode::NotConfirmed,
             Self::ExecFailed { .. } => ErrorCode::ExecFailed,
+            Self::Skill(wtctl_skill::Error::NotOurs { .. }) => ErrorCode::SkillExists,
+            Self::Skill(wtctl_skill::Error::Failed { .. })
+            | Self::SkillIncomplete { .. }
+            | Self::NoHome => ErrorCode::SkillFailed,
             Self::Server { code, .. } => *code,
             Self::RotatedOnly(source)
             | Self::CutShort { source, .. }
@@ -344,6 +362,16 @@ fn not_found_message(not_found: &[String], removed: &[String]) -> String {
         environments(not_found),
         removed_message(removed)
     )
+}
+
+fn skill_message(failures: &[wtctl_skill::Error], done: &[String]) -> String {
+    let failures: Vec<_> = failures.iter().map(ToString::to_string).collect();
+    let failures = failures.join("; ");
+    if done.is_empty() {
+        failures
+    } else {
+        format!("{failures}; apart from that, {}", done.join("; "))
+    }
 }
 
 fn removed_message(removed: &[String]) -> String {

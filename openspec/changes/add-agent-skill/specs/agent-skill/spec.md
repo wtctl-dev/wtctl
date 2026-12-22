@@ -85,9 +85,17 @@ skills:
 - `~/.cline/skills`: `cline`
 - `~/.kiro/skills`: `kiro`
 
+When one of these folders is a symbolic link to another, their agents SHALL count as sharing one
+folder.
+
 #### Scenario: Agents that share a folder
 - **WHEN** `wtctl skill install --agents codex` has succeeded
 - **THEN** the skill is there for Zed and Antigravity too, because they read the same folder
+
+#### Scenario: A folder linked to another
+- **WHEN** `~/.claude/skills` is a link to `~/.agents/skills`, the skill is installed, and `wtctl
+  skill remove --all` is run
+- **THEN** the command succeeds, and its output names the folder once, with Claude Code and Codex
 
 ### Requirement: Installing the skill
 `wtctl skill install --agents <names>` SHALL write the skill for each of the agents, which are
@@ -189,8 +197,9 @@ from which the skill was removed.
 ### Requirement: Only what wtctl wrote
 wtctl SHALL replace or remove only a skill that carries its mark, and SHALL leave any other file in
 that folder. When `install`, or `remove` with `--agents`, concerns a folder that holds another skill
-called `wtctl`, or a symbolic link of that name, it SHALL change nothing at all and fail with the
-error code `skill_exists`. The message SHALL name the path. `remove --all` SHALL pass over it.
+called `wtctl`, a symbolic link of that name, or a `SKILL.md` in it that is a symbolic link, it SHALL
+change nothing at all and fail with the error code `skill_exists`. The message SHALL name the path.
+`remove --all` SHALL pass over it.
 
 #### Scenario: A skill of somebody else
 - **WHEN** `~/.kiro/skills/wtctl/SKILL.md` was written by the user, and `wtctl skill install --agents
@@ -202,6 +211,12 @@ error code `skill_exists`. The message SHALL name the path. `remove --all` SHALL
 - **WHEN** the user has put `notes.md` beside an installed `SKILL.md`, and the skill is removed
 - **THEN** `SKILL.md` is gone and `notes.md` is still there
 
+#### Scenario: A linked file
+- **WHEN** `~/.claude/skills/wtctl/SKILL.md` is a link to a copy of the skill in another folder, and
+  `wtctl skill install --agents claude` is run
+- **THEN** the command fails with the error code `skill_exists`, and the link and the copy are
+  unchanged
+
 #### Scenario: A version of the user's own
 - **WHEN** the user has taken the mark out of an installed skill
 - **THEN** wtctl no longer replaces or removes that file
@@ -209,11 +224,18 @@ error code `skill_exists`. The message SHALL name the path. `remove --all` SHALL
 ### Requirement: A skill that cannot be written
 When the home folder is not known, or a skill cannot be read, written or removed, the command SHALL
 fail with the error code `skill_failed`, and the message SHALL name the path. An agent SHALL never
-find a part of a skill. Running the command again SHALL complete the work.
+find a part of a skill. The command SHALL go on with the other folders, and the message SHALL say
+what was done there. Running the command again SHALL complete the work.
 
 #### Scenario: A folder that is read-only
 - **WHEN** `~/.kiro/skills` cannot be written to and `wtctl skill install --agents kiro` is run
 - **THEN** the command fails with the error code `skill_failed`, and the message names the folder
+
+#### Scenario: Another copy cannot be replaced
+- **WHEN** an old skill in `~/.agents/skills` cannot be replaced, and `wtctl skill install --agents
+  claude` is run
+- **THEN** the skill is installed for `claude`
+- **AND** the command fails with the error code `skill_failed`, and the message names both files
 
 ### Requirement: The output of the skill commands
 In JSON, `data` of both commands SHALL hold `skills`, a list of objects sorted by path. Each SHALL

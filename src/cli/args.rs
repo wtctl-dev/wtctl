@@ -1,9 +1,11 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
+use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::error::ErrorKind;
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use wtctl_model::{NotAVaultName, VaultName};
+use wtctl_skill::Harness;
 
 use super::error::{Advice, Error};
 use super::output::Format;
@@ -167,6 +169,15 @@ pub(super) enum Command {
     /// Check the project config, and print every problem in it
     Validate,
 
+    /// Install the skill that teaches coding agents to use wtctl, or remove it
+    ///
+    /// The skill belongs to this machine, not to a project. These commands work in any
+    /// folder, and need no server.
+    Skill {
+        #[command(subcommand)]
+        command: SkillCommand,
+    },
+
     /// Run the server in the foreground until it is stopped
     Server {
         #[command(subcommand)]
@@ -245,6 +256,44 @@ pub(super) enum VaultCommand {
         #[arg(long)]
         environment: bool,
     },
+}
+
+#[derive(Subcommand)]
+pub(super) enum SkillCommand {
+    /// Install the skill for the agents that you tick in a list, and remove it for the
+    /// others
+    ///
+    /// With `--agents`, it shows no list and removes nothing. Either way, it brings every
+    /// installed skill up to date.
+    Install {
+        /// Install the skill for these agents, separated by commas
+        #[arg(long, value_name = "NAMES", value_delimiter = ',', value_parser = harness())]
+        agents: Option<Vec<&'static Harness>>,
+    },
+
+    /// Remove the skill
+    ///
+    /// Several agents read the same folder. When the skill is removed for one of them, it
+    /// is removed for all of them.
+    Remove(SkillRemove),
+}
+
+#[derive(Args)]
+#[group(required = true, multiple = false)]
+pub(super) struct SkillRemove {
+    /// Remove the skill for these agents, separated by commas
+    #[arg(long, value_name = "NAMES", value_delimiter = ',', value_parser = harness())]
+    pub(super) agents: Option<Vec<&'static Harness>>,
+
+    /// Remove the skill for every agent
+    #[arg(long)]
+    pub(super) all: bool,
+}
+
+/// Help and errors list the names that it takes.
+fn harness() -> impl TypedValueParser<Value = &'static Harness> {
+    let names = Harness::all().iter().map(|harness| harness.name);
+    PossibleValuesParser::new(names).try_map(|name| name.parse::<&'static Harness>())
 }
 
 #[derive(Subcommand)]
@@ -400,5 +449,31 @@ fn usage(error: &clap::Error) -> Error {
     Error::Usage {
         message: message.lines().map(str::trim).collect::<Vec<_>>().join(" "),
         advice: Advice::Hint(hint.to_owned()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An agent runs what the skill says, so the skill must not name a command or a flag that
+    /// is gone.
+    #[test]
+    fn every_command_in_the_skill_exists() {
+        let code: Vec<_> = wtctl_skill::TEXT.split('`').skip(1).step_by(2).collect();
+        let commands: Vec<_> = code
+            .iter()
+            .filter(|code| code.starts_with("wtctl "))
+            .collect();
+        assert_ne!(commands.len(), 0);
+
+        for command in commands {
+            let args: Vec<_> = command.split_whitespace().map(OsString::from).collect();
+            if let Err(error) = parse(&args) {
+                panic!("`{command}`: {error}");
+            }
+        }
+        // Without its command, nothing can check a flag.
+        assert_eq!(code.iter().find(|code| code.starts_with('-')), None);
     }
 }

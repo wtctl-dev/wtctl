@@ -53,9 +53,12 @@ impl EndSignals {
 
     pub(crate) async fn received(&mut self) -> Caught {
         tokio::select! {
-            _ = self.stop.interrupt.recv() => Caught(SIGINT),
+            // What draws a list on the terminal adds an interrupt to every other signal.
+            biased;
+
             _ = self.stop.terminate.recv() => Caught(SIGTERM),
             _ = self.hang_up.recv() => Caught(SIGHUP),
+            _ = self.stop.interrupt.recv() => Caught(SIGINT),
             // By itself, it would also write the memory of the process to disk.
             _ = self.quit.recv() => Caught(SIGINT),
         }

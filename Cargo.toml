@@ -12,6 +12,7 @@ categories = ["command-line-utilities", "development-tools"]
 
 [dependencies]
 clap.workspace = true
+dialoguer.workspace = true
 getrandom.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -26,6 +27,7 @@ wtctl-exec.workspace = true
 wtctl-model.workspace = true
 wtctl-platform.workspace = true
 wtctl-registry.workspace = true
+wtctl-skill.workspace = true
 
 [dev-dependencies]
 rusqlite.workspace = true
@@ -66,6 +68,8 @@ chacha20poly1305 = { version = "0.11", default-features = false, features = ["al
 # Without its `color` feature, clap renders plain text only.
 clap = { version = "4.6", default-features = false, features = ["derive", "error-context", "help", "std", "suggestions", "usage"] }
 close_fds = "0.3"
+# Draws a list on the terminal in which somebody ticks entries.
+dialoguer = { version = "0.12", default-features = false }
 getrandom = { version = "0.4", features = ["std"] }
 # For tests. Without its default features, it cannot fetch schemas over the network.
 jsonschema = { version = "0.67", default-features = false }
@@ -96,6 +100,7 @@ wtctl-exec = { path = "crates/wtctl-exec" }
 wtctl-model = { path = "crates/wtctl-model" }
 wtctl-platform = { path = "crates/wtctl-platform" }
 wtctl-registry = { path = "crates/wtctl-registry" }
+wtctl-skill = { path = "crates/wtctl-skill" }
 
 # One lint configuration for every crate. Each crate opts in with
 # `[lints] workspace = true`. The checks run Clippy with `-D warnings`, so a

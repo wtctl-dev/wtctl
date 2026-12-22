@@ -19,8 +19,8 @@ write a skill whose text is the same, and SHALL say in its log which ones it rep
 
 ### Requirement: What the server leaves alone
 The server SHALL NOT install the skill for an agent that does not have it, and SHALL NOT remove one.
-It SHALL NOT change a skill that does not carry the mark of wtctl, or one behind a symbolic link of
-the name `wtctl`.
+It SHALL NOT change a skill that does not carry the mark of wtctl, one behind a symbolic link of the
+name `wtctl`, or a `SKILL.md` that is a symbolic link.
 
 #### Scenario: The skill was removed
 - **WHEN** the folder `~/.claude/skills/wtctl` was deleted, and the server is started

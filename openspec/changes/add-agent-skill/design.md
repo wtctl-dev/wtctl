@@ -162,8 +162,9 @@ The files of the crate each have one job:
 - `harness.rs`: `Harness` and the list.
 - `folder.rs`: one skill folder. What is in it is an enum: nothing, a skill of wtctl that is current or
   out of date, or something else. It writes and removes the skill there.
-- `skills.rs`: `Skills`, which installs and removes across the folders. It groups the list by `skills`,
-  so agents that share a folder are one, and a new folder needs no entry elsewhere.
+- `skills.rs`: `Skills`, which installs and removes across the folders. It groups the list by the
+  folder that `skills` leads to, so agents that share a folder are one, and a new folder needs no entry
+  elsewhere.
 
 *Alternative:* a trait that each agent implements. They differ only in names and paths, which is data.
 A trait would add about a dozen types with the same methods, and a list of them all the same. If an
@@ -188,9 +189,12 @@ read the same file.
 `generated-by: wtctl` in the front matter says that wtctl wrote the file. The standard allows keys of
 one's own under `metadata`. Without the mark, the file belongs to the user. A `wtctl` folder that is a
 symbolic link counts as the user's too: wtctl never makes one, and through it would change a file
-somewhere else. The folder `skills` itself may be a link, as in a home folder that is kept in git.
+somewhere else. So does a `SKILL.md` that is a link, which wtctl would replace with a file. The folder
+`skills` itself may be a link, as in a home folder that is kept in git. When it leads to the folder of
+other agents, the two are one place.
 
-All folders that a command concerns are checked before the first is changed.
+All folders that a command concerns are checked before the first is changed. After that, a folder that
+cannot be read or changed does not hold up the others: the command does what it can, and then fails.
 
 *Alternative:* a hash of every text that was ever released, as OpenSpec keeps. It tells an edited file
 from an untouched one, but grows with every release. The file says that changes are lost.

@@ -65,7 +65,7 @@ pub(super) async fn detach(confirmation: Confirmation) -> Result<Detach, Error> 
 fn refuse_another(root: &Path, confirmed: &str) -> Result<(), Error> {
     match folder::read(root)? {
         Claim::Environment { id, .. } if id != confirmed => Err(Error::NotConfirmed(
-            "the worktree has another environment by now",
+            "nothing was removed, because the worktree has another environment by now",
         )),
         Claim::Copied => Err(Error::WorktreeCopied {
             worktree: root.to_owned(),

@@ -95,6 +95,12 @@ impl Directories {
     }
 }
 
+/// The home folder of the user, if it is known.
+#[must_use]
+pub fn home() -> Option<PathBuf> {
+    absolute(std::env::var_os("HOME"))
+}
+
 /// A variable that does not hold an absolute path counts as unset.
 pub(crate) fn absolute(value: Option<OsString>) -> Option<PathBuf> {
     value.map(PathBuf::from).filter(|path| path.is_absolute())

@@ -12,6 +12,7 @@ use wtctl_model::{
 
 use super::error::Error;
 use super::folder::Claim;
+use super::pool::Standing;
 use super::state::State;
 use super::table::table;
 use super::time::Time;
@@ -26,6 +27,8 @@ pub(super) struct Worktree {
     state: Result<State, Error>,
     /// The command was run in it.
     is_current: bool,
+    /// How it stands in the pool, if it belongs to it and can be read.
+    pool: Option<Standing>,
 }
 
 #[derive(Serialize)]
@@ -94,7 +97,8 @@ pub(super) async fn current() -> Result<Current, Error> {
         resources: listed(resources),
         worktree: Worktree {
             state: Ok(state),
-            branch: git::branch().await?,
+            branch: git::branch(&path).await?,
+            pool: Standing::of(&path).await,
             path,
             is_current: true,
         },
@@ -207,6 +211,7 @@ pub(super) async fn all() -> Result<Project, Error> {
         worktrees.push(Worktree {
             state: state(&path, &known).await?,
             is_current: real(&path) == current,
+            pool: Standing::of(&path).await,
             path,
             branch,
         });
@@ -214,7 +219,8 @@ pub(super) async fn all() -> Result<Project, Error> {
     if !worktrees.iter().any(|worktree| worktree.is_current) {
         worktrees.push(Worktree {
             state: state(&root, &known).await?,
-            branch: git::branch().await?,
+            branch: git::branch(&root).await?,
+            pool: Standing::of(&root).await,
             path: root,
             is_current: true,
         });
@@ -263,13 +269,14 @@ impl Serialize for Worktree {
             Ok(State::Unknown { .. }) => "unknown",
             Err(_) => "unreadable",
         };
-        let mut fields = serializer.serialize_struct("Worktree", 6)?;
+        let mut fields = serializer.serialize_struct("Worktree", 7)?;
         fields.serialize_field("worktree", &self.path.display().to_string())?;
         fields.serialize_field("branch", &self.branch)?;
         fields.serialize_field("environment", &self.environment())?;
         fields.serialize_field("state", state)?;
         fields.serialize_field("current", &self.is_current)?;
         fields.serialize_field("config", &self.config())?;
+        fields.serialize_field("pool", &self.pool.as_ref().map(Standing::as_str))?;
         fields.end()
     }
 }
@@ -295,9 +302,22 @@ impl fmt::Display for Worktree {
             ),
             Err(error) => write!(f, "is unreadable: {error}"),
         }?;
-        match self.config() {
-            Some(config) => write!(f, "\nit uses the config {config}"),
-            None => Ok(()),
+        if let Some(config) = self.config() {
+            write!(f, "\nit uses the config {config}")?;
+        }
+        match &self.pool {
+            Some(Standing::Free) => {
+                f.write_str("\nit is free, and the next `wtctl lease` can take it")
+            }
+            Some(Standing::Unfinished(Ok(unfinished))) => {
+                write!(f, "\n{}", unfinished.advice(&self.path))
+            }
+            Some(Standing::Unfinished(Err(error))) => write!(
+                f,
+                "\n`wtctl lease` does not hand it out, because it cannot tell whether there is \
+                 unfinished work: {error}"
+            ),
+            Some(Standing::Leased) | None => Ok(()),
         }
     }
 }
@@ -348,7 +368,10 @@ impl fmt::Display for Project {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let has_config = self.worktrees.iter().any(|w| w.config().is_some());
         let config = if has_config { "CONFIG" } else { "" };
-        let mut rows = vec![[" ", "WORKTREE", "BRANCH", "ENVIRONMENT", config].map(str::to_owned)];
+        let has_pool = self.worktrees.iter().any(|w| w.pool.is_some());
+        let pool = if has_pool { "POOL" } else { "" };
+        let header = [" ", "WORKTREE", "BRANCH", "ENVIRONMENT", pool, config];
+        let mut rows = vec![header.map(str::to_owned)];
         for worktree in &self.worktrees {
             let state = match &worktree.state {
                 Ok(State::Attached { environment, .. }) => environment,
@@ -362,6 +385,11 @@ impl fmt::Display for Project {
                 worktree.path.display().to_string(),
                 worktree.branch.clone().unwrap_or_else(|| "-".to_owned()),
                 state.to_owned(),
+                match &worktree.pool {
+                    Some(standing) => standing.as_str().to_owned(),
+                    None if has_pool => "-".to_owned(),
+                    None => String::new(),
+                },
                 worktree.config().unwrap_or_default(),
             ]);
         }

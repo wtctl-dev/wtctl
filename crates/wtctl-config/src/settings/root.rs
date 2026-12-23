@@ -13,6 +13,7 @@ use super::resources::{DeclaredResource, Resources};
 use super::section::{Section, section, text, unknown};
 use super::variables::{DeclaredVariable, Variables};
 use super::variants::{DeclaredVariant, Variants};
+use super::worktree_folder::WorktreeFolder;
 use crate::Pattern;
 
 /// The root config. The settings that only one of its two forms has come with
@@ -21,6 +22,7 @@ use crate::Pattern;
 pub(super) struct Root {
     has_project: bool,
     pub(super) id: Option<Id>,
+    pub(super) worktree_folder: Option<WorktreeFolder>,
     namespaces_at: Option<u64>,
     pub(super) namespaces: BTreeMap<String, DeclaredNamespace>,
     pub(super) include: Option<(u64, Include)>,
@@ -128,6 +130,13 @@ impl Section for Root {
                 report.base_branch = text(values, report)?.filter(|name| !name.is_empty());
                 if report.base_branch.is_none() {
                     report.broken(line, "it has no value, the name of a branch");
+                }
+            }
+            "worktree_folder" => {
+                let folder = text(values, report)?.unwrap_or_default();
+                match folder.parse() {
+                    Ok(folder) => self.worktree_folder = Some(folder),
+                    Err(error) => report.broken(line, error.to_string()),
                 }
             }
             "namespaces" => {

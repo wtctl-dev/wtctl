@@ -29,6 +29,14 @@ pub enum ErrorCode {
     /// Git is missing, or failed in a way the command does not expect.
     GitFailed,
     BaseBranchNotFound,
+    /// The branch that a new one was to start from.
+    BranchNotFound,
+    /// A branch that was to be created is there already.
+    BranchExists,
+    /// The branch is checked out in a worktree that cannot be handed out.
+    BranchInUse,
+    /// The repository has only linked worktrees, such as a bare one.
+    NoMainCheckout,
     ConfigExists,
     ConfigWriteFailed,
     ConfigNotFound,
@@ -93,6 +101,10 @@ impl ErrorCode {
             Self::NotInWorktree => "not_in_worktree",
             Self::GitFailed => "git_failed",
             Self::BaseBranchNotFound => "base_branch_not_found",
+            Self::BranchNotFound => "branch_not_found",
+            Self::BranchExists => "branch_exists",
+            Self::BranchInUse => "branch_in_use",
+            Self::NoMainCheckout => "no_main_checkout",
             Self::ConfigExists => "config_exists",
             Self::ConfigWriteFailed => "config_write_failed",
             Self::ConfigNotFound => "config_not_found",
@@ -137,6 +149,10 @@ impl ErrorCode {
             | Self::NotInWorktree
             | Self::GitFailed
             | Self::BaseBranchNotFound
+            | Self::BranchNotFound
+            | Self::BranchExists
+            | Self::BranchInUse
+            | Self::NoMainCheckout
             | Self::ConfigExists
             | Self::ConfigWriteFailed
             | Self::ConfigNotFound

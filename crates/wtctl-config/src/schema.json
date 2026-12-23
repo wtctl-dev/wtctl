@@ -75,6 +75,16 @@
       "minLength": 1,
       "examples": ["main", "develop"]
     },
+    "worktree_folder": {
+      "description": "The folder in which `wtctl lease` creates worktrees, relative to the root of the main checkout, with `/` between its parts. It may start with one or more `..`, and cannot be absolute, start with `~`, be the main checkout itself, or be in `.git` or `.wtctl`. Without this setting, it is `.wtctl/worktrees`, which git ignores. A folder in the repository belongs in `.gitignore`. After a change, the worktrees that are there stay where they are, and are used again. It belongs only in the root config.",
+      "type": ["string", "number", "boolean"],
+      "minLength": 1,
+      "not": {
+        "type": "string",
+        "pattern": "^[/~]|^\\.(/+\\.?)*$|(^|/)([^./][^/]*|\\.[^./][^/]*|\\.\\.[^/]+)/(.*/)?\\.\\.(/|$)|(^|/)(\\.[gG][iI][tT]|\\.[wW][tT][cC][tT][lL])(/|$)|[\\n\\r\\x00]"
+      },
+      "examples": ["../worktrees"]
+    },
     "namespaces": {
       "description": "The apps of the project by name, each with its folder, its variables, its env files, its variants, its resources and what it copies. It belongs only in a root config, in place of `namespace`, `variables`, `env_files`, `variants`, `resources`, `copy` and `include`, and needs at least one app.",
       "type": "object",
@@ -160,6 +170,7 @@
     "anyOf": [
       { "required": ["project"] },
       { "required": ["base_branch"] },
+      { "required": ["worktree_folder"] },
       { "required": ["namespaces"] },
       { "required": ["include"] }
     ]

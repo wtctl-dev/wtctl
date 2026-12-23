@@ -20,7 +20,9 @@ mod exec;
 mod folder;
 mod git;
 mod init;
+mod lease;
 mod output;
+mod pool;
 mod resources;
 mod rotate;
 mod schema;
@@ -49,6 +51,7 @@ use cleanup::Cleanup;
 use detach::Detach;
 use env::Env;
 use error::Error;
+use lease::Lease;
 use output::{Format, Warning};
 use rotate::Rotate;
 use service::AutoStart;
@@ -81,6 +84,10 @@ pub(crate) async fn run(args: &[OsString]) -> Outcome {
         } => {
             let attached = attach::attach(even_a_copy, config.as_deref(), default_config);
             report_with_warnings(attached.await, Attach::warnings, format)
+        }
+        Command::Lease { branch, from } => {
+            let leased = lease::lease(&branch, from.as_deref());
+            report_with_warnings(leased.await, Lease::warnings, format)
         }
         Command::Detach { confirmation } => {
             let detached = detach::detach(confirmation);

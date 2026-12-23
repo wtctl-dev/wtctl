@@ -6,6 +6,7 @@ use wtctl_config::Config;
 use wtctl_model::{GeneratedValue, InUse, ResourceName};
 
 use super::client::Removal;
+use super::config::InForce;
 use super::copies::{Copies, Copy};
 use super::env_files::{self, EnvFile, EnvFiles, LeftOut};
 use super::error::Error;
@@ -67,13 +68,25 @@ pub(super) async fn attach(
         None => before,
     };
     let in_force = config::in_force(&root, config).await?;
+    set_up(&root, &state, config, &in_force).await
+}
+
+/// Gives a worktree an environment, or brings the one it has in line with the config. `config`
+/// is the file that the worktree is to use from now on, if one is chosen.
+pub(super) async fn set_up(
+    root: &Path,
+    state: &State,
+    config: Option<&Path>,
+    in_force: &InForce,
+) -> Result<Attach, Error> {
+    let before = state.config();
     // This comes before anything is made, so that nothing is left behind when it
     // fails.
     let missing = vault::missing(&in_force.config, state.environment()).await?;
     resources::require_values(&in_force.config, &missing)?;
 
     let worktree = Worktree {
-        root: &root,
+        root,
         config,
         in_force: &in_force.config,
     };
@@ -88,7 +101,7 @@ pub(super) async fn attach(
         Ok(report) => report,
         Err(error) => {
             if created {
-                go_back_if_unused(&root, environment, before).await;
+                go_back_if_unused(root, environment, before).await;
             }
             return Err(error);
         }
@@ -97,13 +110,13 @@ pub(super) async fn attach(
     let Copies {
         made: copies,
         warnings: not_copied,
-    } = copies::copy(&root, &in_force).await;
+    } = copies::copy(root, in_force).await;
 
     let mut warnings: Vec<_> = missing.iter().map(Warning::from).collect();
     warnings.extend(report.leftovers.iter().map(Warning::from));
     warnings.extend(not_copied);
     // A copy can be an env file of the main checkout, with the values from there.
-    let env_files = match env_files(&root, &in_force.config, &environment).await {
+    let env_files = match env_files(root, &in_force.config, &environment).await {
         Ok((env_files, not_written)) => {
             warnings.extend(not_written);
             env_files
@@ -256,8 +269,18 @@ impl Worktree<'_> {
 }
 
 impl Attach {
+    pub(super) fn worktree(&self) -> &str {
+        &self.worktree
+    }
+
     pub(super) fn warnings(&self) -> &[Warning] {
         &self.warnings
+    }
+
+    /// Adds what the caller has to say about the worktree.
+    pub(super) fn warn(&mut self, warning: Option<Warning>) {
+        self.warnings.extend(warning);
+        self.warnings.sort_by(|a, b| a.name.cmp(&b.name));
     }
 }
 

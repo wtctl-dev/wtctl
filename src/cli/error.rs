@@ -56,6 +56,38 @@ pub(super) enum Error {
     )]
     BaseBranchNotFound { name: String },
 
+    #[error(
+        "there is no branch `{0}`, neither here nor on a remote; `git fetch` gets those that a \
+         remote has by now"
+    )]
+    BranchNotFound(String),
+
+    #[error(
+        "there is a branch `{0}` already, and `--from` is only for a new one; leave `--from` out \
+         to go on with the branch as it is"
+    )]
+    BranchExists(String),
+
+    #[error(
+        "`{name}` is a branch of a remote; to work on it, run {}",
+        lease_of_remote(name)
+    )]
+    BranchOfRemote { name: String },
+
+    #[error("the branch `{branch}` is checked out in {}{}", worktree.display(), in_use_advice(*is_gone))]
+    BranchInUse {
+        branch: String,
+        worktree: PathBuf,
+        /// The folder of the worktree was deleted.
+        is_gone: bool,
+    },
+
+    #[error(
+        "the repository has no main checkout to create worktrees in; create one with `git \
+         worktree add`, and run `wtctl attach` in it"
+    )]
+    NoMainCheckout,
+
     #[error("{0}")]
     ConfigExists(String),
 
@@ -126,6 +158,17 @@ pub(super) enum Error {
          to write them"
     )]
     RotatedOnly(Box<Error>),
+
+    /// `wtctl lease` has failed, and the worktree has an environment.
+    #[error(
+        "{source}; {} is leased and on the branch `{branch}`, and `wtctl attach` there goes on",
+        worktree.display()
+    )]
+    LeasedOnly {
+        worktree: PathBuf,
+        branch: String,
+        source: Box<Error>,
+    },
 
     /// A server in the foreground writes its log on standard error instead.
     #[error(
@@ -229,6 +272,7 @@ impl Error {
     pub(super) fn warnings(&self) -> &[Warning] {
         match self {
             Self::AfterWarnings { warnings, .. } => warnings,
+            Self::LeasedOnly { source, .. } => source.warnings(),
             _ => &[],
         }
     }
@@ -257,6 +301,10 @@ impl Error {
             Self::NotInWorktree => ErrorCode::NotInWorktree,
             Self::GitFailed(_) => ErrorCode::GitFailed,
             Self::BaseBranchNotFound { .. } => ErrorCode::BaseBranchNotFound,
+            Self::BranchNotFound(_) => ErrorCode::BranchNotFound,
+            Self::BranchExists(_) | Self::BranchOfRemote { .. } => ErrorCode::BranchExists,
+            Self::BranchInUse { .. } => ErrorCode::BranchInUse,
+            Self::NoMainCheckout => ErrorCode::NoMainCheckout,
             Self::ConfigExists(_) => ErrorCode::ConfigExists,
             Self::ConfigWriteFailed { .. } => ErrorCode::ConfigWriteFailed,
             Self::ConfigNotFound(_) => ErrorCode::ConfigNotFound,
@@ -284,6 +332,7 @@ impl Error {
             | Self::NoHome => ErrorCode::SkillFailed,
             Self::Server { code, .. } => *code,
             Self::RotatedOnly(source)
+            | Self::LeasedOnly { source, .. }
             | Self::CutShort { source, .. }
             | Self::AfterWarnings { source, .. } => source.code(),
         }
@@ -348,6 +397,23 @@ fn summary(problems: &[Problem]) -> String {
     };
     let files = files.join(" and ");
     format!("the {configs} {files} {have} {} problems", problems.len())
+}
+
+/// The command that leases the branch `name` of a remote under its own name.
+fn lease_of_remote(name: &str) -> String {
+    match name.split_once('/') {
+        Some(("origin", branch)) => format!("`wtctl lease {branch}`"),
+        Some((_, branch)) => format!("`wtctl lease {branch} --from {name}`"),
+        None => format!("`wtctl lease` with another name and `--from {name}`"),
+    }
+}
+
+fn in_use_advice(is_gone: bool) -> &'static str {
+    if is_gone {
+        ", whose folder is gone; run `git worktree prune` to make git forget it"
+    } else {
+        "; go on there, or choose another branch"
+    }
 }
 
 fn missing_message(missing: &[Missing]) -> String {

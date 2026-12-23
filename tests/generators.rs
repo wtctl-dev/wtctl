@@ -645,7 +645,7 @@ fn status_works_with_a_config_that_cannot_be_used() {
         .wtctl_in(&project, &["status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktree":"[DIR]/app","branch":"main","environment":"[..]","state":"attached","current":true,"config":null,"ports":[{"namespace":"app","variant":null,"name":"PORT","port":[..]}],"leftovers":null,"resources":[]}}
+{"schema_version":1,"data":{"worktree":"[DIR]/app","branch":"main","environment":"[..]","state":"attached","current":true,"config":null,"pool":null,"ports":[{"namespace":"app","variant":null,"name":"PORT","port":[..]}],"leftovers":null,"resources":[]}}
 
 "#]]);
     sandbox

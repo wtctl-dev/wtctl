@@ -80,10 +80,33 @@ pub(super) enum Command {
         default_config: bool,
     },
 
+    /// Get another worktree, on a branch and with an environment
+    ///
+    /// It takes a worktree that `wtctl detach` has given back, with its installed
+    /// dependencies and build caches, or creates one when none is free. The current worktree
+    /// stays as it is. A branch that is there, here or on `origin`, is checked out as it is.
+    /// Any other name is that of a new branch.
+    ///
+    /// It never fetches. To start from the newest state of a remote, run `git fetch`, and give
+    /// `--from origin/main`.
+    Lease {
+        /// The branch to work on
+        branch: String,
+
+        /// Start the new branch from this one, such as `release-2` or `origin/main`. Without
+        /// it, that is the base branch
+        #[arg(long, value_name = "BRANCH")]
+        from: Option<String>,
+    },
+
     /// Remove the environment of the current worktree
     ///
     /// It lists what goes with the environment, and asks first. Without a terminal to ask
     /// on, it needs `--yes`.
+    ///
+    /// A worktree that `wtctl lease` has created is then free for the next lease, without a
+    /// branch. With unfinished work in it, such as uncommitted changes, it stays as it is, and
+    /// is not handed out.
     Detach {
         #[command(flatten)]
         confirmation: Confirmation,
@@ -389,6 +412,17 @@ fn vault_set_usage() -> Error {
         ),
         advice: Advice::Hint(
             "Usage: wtctl vault set [OPTIONS] [NAME]\n\nFor more information, try '--help'.\n"
+                .to_owned(),
+        ),
+    }
+}
+
+/// The error for a text that git does not accept as the name of a branch.
+pub(super) fn not_a_branch_name(text: &str) -> Error {
+    Error::Usage {
+        message: format!("{text:?} cannot be the name of a branch"),
+        advice: Advice::Hint(
+            "Usage: wtctl lease [OPTIONS] <BRANCH>\n\nFor more information, try '--help'.\n"
                 .to_owned(),
         ),
     }

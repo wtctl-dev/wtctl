@@ -11,6 +11,16 @@ const FILE: &str = "environment.json";
 /// It makes git ignore the folder, this file included.
 const IGNORE: &str = ".gitignore";
 
+/// The file that says that a worktree belongs to the pool.
+pub(super) const POOL_MARK: &str = "pool.json";
+/// The file whose lock a command holds while it hands out the worktree.
+pub(super) const POOL_LOCK: &str = "pool.lock";
+/// The folder of the main checkout in which worktrees are created.
+pub(super) const WORKTREES: &str = "worktrees";
+
+/// What belongs to the pool, and not to the environment.
+const OF_THE_POOL: [&str; 3] = [POOL_MARK, POOL_LOCK, WORKTREES];
+
 #[derive(Serialize, Deserialize)]
 struct Content {
     id: String,
@@ -69,7 +79,7 @@ pub(super) fn read(root: &Path) -> Result<Claim, Error> {
 
 /// A repository can hold links, and can come from anybody. Through one, wtctl
 /// would work on files outside the worktree.
-fn refuse_link(path: &Path) -> Result<(), Error> {
+pub(super) fn refuse_link(path: &Path) -> Result<(), Error> {
     match path.symlink_metadata() {
         Ok(found) if found.is_symlink() => {
             let reason = io::Error::other("it is a symbolic link; delete it");
@@ -80,18 +90,65 @@ fn refuse_link(path: &Path) -> Result<(), Error> {
     }
 }
 
-fn read_numbered(path: &Path) -> io::Result<(Vec<u8>, u64)> {
+/// Reads a file that holds its own number, and returns it with the number it has.
+pub(super) fn read_numbered(path: &Path) -> io::Result<(Vec<u8>, u64)> {
     let mut file = File::open(path)?;
     let mut text = Vec::new();
     file.read_to_end(&mut text)?;
     Ok((text, wtctl_platform::file_number(&file)?))
 }
 
-/// Removes the folder, if it is there.
+/// Makes sure that the folder is there and that git ignores it, and returns its path.
+pub(super) fn open(root: &Path) -> Result<PathBuf, Error> {
+    let (folder, is_new) = create(root)?;
+    match new_attempt().and_then(|attempt| ignore(&folder, &attempt)) {
+        Ok(()) => Ok(folder),
+        Err(error) => {
+            if is_new {
+                remove_unused(&folder);
+            }
+            Err(failed("write to", folder, error))
+        }
+    }
+}
+
+/// Creates the folder if it is missing, and returns its path and whether it was.
+fn create(root: &Path) -> Result<(PathBuf, bool), Error> {
+    let folder = root.join(FOLDER);
+    refuse_link(&folder)?;
+    match fs::create_dir(&folder) {
+        Ok(()) => Ok((folder, true)),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok((folder, false)),
+        Err(error) => Err(failed("create", folder, error)),
+    }
+}
+
+/// Removes the folder, if it is there. What belongs to the pool stays, and git goes on ignoring
+/// it.
 pub(super) fn remove(root: &Path) -> Result<(), Error> {
     let folder = root.join(FOLDER);
-    // An interrupted copy can have left folders in it that are not writable.
-    wtctl_platform::remove_all(&folder).map_err(|error| failed("remove", folder, error))
+    remove_all_but_the_pool(&folder).map_err(|error| failed("remove", folder, error))
+}
+
+fn remove_all_but_the_pool(folder: &Path) -> io::Result<()> {
+    let is_folder = folder.symlink_metadata().is_ok_and(|found| found.is_dir());
+    let has_pool = OF_THE_POOL
+        .iter()
+        .any(|name| folder.join(name).symlink_metadata().is_ok());
+    if !is_folder || !has_pool {
+        // An interrupted copy can have left folders in it that are not writable.
+        return wtctl_platform::remove_all(folder);
+    }
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let mut kept = OF_THE_POOL.iter().chain([&IGNORE, &FILE]);
+        if !kept.any(|kept| name == *kept) {
+            wtctl_platform::remove_all(&entry.path())?;
+        }
+    }
+    // Without it, the worktree can be handed out.
+    wtctl_platform::remove_all(&folder.join(FILE))
 }
 
 /// The file that will name the environment of a worktree. Until it is
@@ -108,17 +165,9 @@ pub(super) struct Draft {
 
 impl Draft {
     pub(super) fn create(root: &Path) -> Result<Self, Error> {
-        let folder = root.join(FOLDER);
-        refuse_link(&folder)?;
-        let is_new_folder = match fs::create_dir(&folder) {
-            Ok(()) => true,
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => false,
-            Err(error) => return Err(failed("create", folder, error)),
-        };
+        let (folder, is_new_folder) = create(root)?;
         let start = || {
-            let mut bytes = [0; 16];
-            getrandom::fill(&mut bytes)?;
-            let attempt = format!("{:032x}", u128::from_le_bytes(bytes));
+            let attempt = new_attempt()?;
             ignore(&folder, &attempt)?;
             let path = folder.join(format!("{FILE}.{attempt}"));
             Ok((File::create_new(&path)?, path, attempt))
@@ -176,6 +225,13 @@ impl Draft {
     }
 }
 
+/// A name that no other command uses.
+fn new_attempt() -> io::Result<String> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes)?;
+    Ok(format!("{:032x}", u128::from_le_bytes(bytes)))
+}
+
 /// Makes git ignore the folder. The file is renamed into place, because that
 /// replaces a link, where writing to it would change the file it leads to.
 fn ignore(folder: &Path, attempt: &str) -> io::Result<()> {
@@ -200,7 +256,7 @@ fn remove_unused(folder: &Path) {
     }
 }
 
-fn failed(action: &'static str, path: PathBuf, source: io::Error) -> Error {
+pub(super) fn failed(action: &'static str, path: PathBuf, source: io::Error) -> Error {
     Error::EnvironmentFileFailed {
         action,
         path,
@@ -298,6 +354,33 @@ mod tests {
 
         remove(root.path()).unwrap();
         assert!(!root.path().join(FOLDER).exists());
+    }
+
+    #[test]
+    fn what_belongs_to_the_pool_stays() {
+        let names = |root: &Path| {
+            let entries = fs::read_dir(root.join(FOLDER)).unwrap();
+            let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+            let mut names: Vec<_> = names.collect();
+            names.sort();
+            names
+        };
+        for kept in OF_THE_POOL {
+            let root = attached();
+            let folder = root.path().join(FOLDER);
+            fs::create_dir_all(folder.join("copies/0")).unwrap();
+            fs::create_dir(folder.join(kept)).unwrap();
+            fs::write(folder.join(kept).join("file"), "mine").unwrap();
+
+            remove(root.path()).unwrap();
+            assert_eq!(names(root.path()), [IGNORE, kept]);
+            assert!(folder.join(kept).join("file").exists());
+            assert_eq!(read(root.path()).unwrap(), Claim::NoEnvironment);
+
+            // An attempt that fails takes nothing of it back.
+            Draft::create(root.path()).unwrap().discard();
+            assert_eq!(names(root.path()), [IGNORE, kept]);
+        }
     }
 
     #[test]

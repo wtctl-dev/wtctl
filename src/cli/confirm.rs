@@ -8,6 +8,7 @@ use tokio::task::block_in_place;
 use wtctl_model::{ListedResource, VaultName};
 
 use super::error::Error;
+use super::pool::Unfinished;
 use super::table::table;
 use super::{client, output};
 
@@ -22,7 +23,11 @@ pub(super) struct Loss {
 
 /// Where the worktree of an environment is.
 pub(super) enum Place {
-    Worktree(PathBuf),
+    Worktree {
+        path: PathBuf,
+        /// What keeps the next lease from getting the worktree, if it belongs to the pool.
+        unfinished: Option<Unfinished>,
+    },
     /// The worktree may have been moved or deleted since.
     LastKnown(Option<String>),
 }
@@ -90,7 +95,7 @@ impl fmt::Display for Loss {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "environment {}", self.environment)?;
         match &self.place {
-            Place::Worktree(path) => write!(f, " of {}", path.display())?,
+            Place::Worktree { path, .. } => write!(f, " of {}", path.display())?,
             Place::LastKnown(Some(path)) => write!(f, ", last known path {path}")?,
             Place::LastKnown(None) => {}
         }
@@ -106,6 +111,13 @@ impl fmt::Display for Loss {
         let rows: Vec<_> = resources.chain(vault_values).collect();
         if !rows.is_empty() {
             write!(f, ", with:\n{}", table(&rows))?;
+        }
+        if let Place::Worktree {
+            path,
+            unfinished: Some(unfinished),
+        } = &self.place
+        {
+            write!(f, "\n{}", unfinished.advice(path))?;
         }
         Ok(())
     }

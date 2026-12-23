@@ -119,6 +119,12 @@ async fn ask(socket: &Path, request: Request) -> Result<Option<Answered>, Error>
     }
 }
 
+/// Fails unless there is a server that answers this wtctl.
+pub(super) async fn require_server() -> Result<(), Error> {
+    let socket = Directories::from_env()?.socket();
+    send(&socket, Request::Status).await.map(drop)
+}
+
 /// Asks whether the server knows the environment.
 pub(super) async fn find_environment(environment: String, asker: Asker) -> Result<bool, Error> {
     let socket = Directories::from_env()?.socket();

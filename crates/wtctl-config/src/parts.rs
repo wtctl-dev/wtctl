@@ -87,6 +87,7 @@ impl Parts {
                 file,
                 project: id,
                 base_branch: project.base_branch,
+                worktree_folder: project.worktree_folder,
                 namespaces: project
                     .namespaces
                     .into_iter()

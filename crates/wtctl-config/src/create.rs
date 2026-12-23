@@ -103,6 +103,7 @@ mod tests {
             file: file.display().to_string(),
             project,
             base_branch: Some(r#"fix/"on" #1"#.to_owned()),
+            worktree_folder: None,
             namespaces: BTreeMap::from([("root".to_owned(), root_namespace)]),
             order: Vec::new(),
             included: Vec::new(),

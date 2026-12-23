@@ -1,4 +1,6 @@
+mod checkout;
 mod selection;
+mod unfinished;
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -7,7 +9,11 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 use super::error::{Error, program_failure};
+pub(super) use checkout::{
+    Checkout, add_worktree, delete_branch, head, is_branch_name, let_go, remove_worktree, switch,
+};
 pub(super) use selection::Selection;
+pub(super) use unfinished::{Operation, first_change, has_commits_on_no_branch, operation};
 
 /// The base branch of a repository that says nothing about it.
 pub(super) const USUAL_BRANCH: &str = "main";
@@ -81,10 +87,10 @@ pub(super) fn is_repository(folder: &Path) -> bool {
     folder.join(".git").exists()
 }
 
-/// The branch that is checked out, if one is.
-pub(super) async fn branch() -> Result<Option<String>, Error> {
+/// The branch that is checked out in the worktree with this root, if one is.
+pub(super) async fn branch(root: &Path) -> Result<Option<String>, Error> {
     // Without `--short`, for the reason given in `default_branch`.
-    let reference = answer(&["symbolic-ref", "--quiet", "HEAD"]).await?;
+    let reference = answer_in(root, &["symbolic-ref", "--quiet", "HEAD"]).await?;
     Ok(reference.as_deref().and_then(branch_name))
 }
 
@@ -92,32 +98,23 @@ pub(super) async fn branch() -> Result<Option<String>, Error> {
 /// branch. The folder of a bare repository is not one of them.
 pub(super) async fn worktrees() -> Result<Vec<(PathBuf, Option<String>)>, Error> {
     let listed = listed_worktrees().await?.into_iter();
-    // Git lists a deleted worktree until it is pruned, and in a submodule, it
-    // lists the folder of the repository as one. A folder that cannot be entered
-    // is still a worktree.
-    let is_there = |path: &Path| match path.join(".git").symlink_metadata() {
-        Ok(_) => true,
-        Err(error) => !matches!(
-            error.kind(),
-            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-        ),
-    };
-    let worktrees = listed.filter(|listed| !listed.is_bare && is_there(&listed.path));
+    let worktrees = listed.filter(Listed::is_there);
     Ok(worktrees.map(|w| (w.path, w.branch)).collect())
 }
 
 /// Where the checkout is that the repository was made with.
 pub(super) enum MainCheckout {
-    /// It holds the current folder.
+    /// It is the worktree that was asked about.
     Here,
     Elsewhere(PathBuf),
     /// The repository has none, such as a bare one.
     Missing,
 }
 
-pub(super) async fn main_checkout() -> Result<MainCheckout, Error> {
-    let own = git_folder("--git-dir").await?.canonicalize();
-    let common = git_folder("--git-common-dir").await?.canonicalize();
+/// `root` is that of a worktree of the repository.
+pub(super) async fn main_checkout(root: &Path) -> Result<MainCheckout, Error> {
+    let own = git_folder(root, "--git-dir").await?.canonicalize();
+    let common = git_folder(root, "--git-common-dir").await?.canonicalize();
     if let (Ok(own), Ok(common)) = (own, common)
         && own == common
     {
@@ -133,26 +130,44 @@ pub(super) async fn main_checkout() -> Result<MainCheckout, Error> {
     })
 }
 
-/// A folder in which git keeps the repository.
-async fn git_folder(option: &str) -> Result<PathBuf, Error> {
-    let output = git(&["rev-parse", option]).await?;
+/// A folder in which git keeps the repository of a worktree, or what is only about the worktree.
+async fn git_folder(root: &Path, option: &str) -> Result<PathBuf, Error> {
+    let output = git_in(root, &["rev-parse", option]).await?;
     if !output.status.success() {
         return Err(failure(&output));
     }
     let path = output.stdout.strip_suffix(b"\n");
     let path = path.unwrap_or(&output.stdout);
-    Ok(wtctl_platform::path_from_bytes(path))
+    // Git can give it relative to the folder it was asked in.
+    Ok(root.join(wtctl_platform::path_from_bytes(path)))
 }
 
 /// A worktree as git knows it.
-struct Listed {
-    path: PathBuf,
-    branch: Option<String>,
+pub(super) struct Listed {
+    pub(super) path: PathBuf,
+    pub(super) branch: Option<String>,
     /// It is the folder of a bare repository.
     is_bare: bool,
 }
 
-async fn listed_worktrees() -> Result<Vec<Listed>, Error> {
+impl Listed {
+    /// Whether it is a worktree whose folder is there. Git lists a deleted one until it is
+    /// pruned, and in a submodule, it lists the folder of the repository as one. A folder that
+    /// cannot be entered is still a worktree.
+    pub(super) fn is_there(&self) -> bool {
+        let is_worktree = match self.path.join(".git").symlink_metadata() {
+            Ok(_) => true,
+            Err(error) => !matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ),
+        };
+        !self.is_bare && is_worktree
+    }
+}
+
+/// Everything that git lists as a worktree of the repository.
+pub(super) async fn listed_worktrees() -> Result<Vec<Listed>, Error> {
     let output = git(&["worktree", "list", "--porcelain"]).await?;
     if !output.status.success() {
         return Err(failure(&output));
@@ -189,15 +204,32 @@ pub(super) async fn default_branch() -> Result<Option<String>, Error> {
     Ok(reference.and_then(|r| r.strip_prefix("refs/remotes/origin/").map(str::to_owned)))
 }
 
+#[derive(Clone)]
 pub(super) struct Branch {
     /// As git calls it, with `origin/` before the name of a branch there.
     pub(super) name: String,
-    commit: String,
+    pub(super) commit: String,
 }
+
+/// Where a branch can be, as the part of its reference between `refs/` and its name.
+const HERE: &str = "heads/";
+const ON_A_REMOTE: &str = "remotes/";
+const ON_ORIGIN: &str = "remotes/origin/";
 
 /// The branch called `name`, in the repository or else on `origin`.
 pub(super) async fn find_branch(name: &str) -> Result<Option<Branch>, Error> {
-    Ok(branch_among(&references().await?, name))
+    Ok(branch_among(&references().await?, name, &[HERE, ON_ORIGIN]))
+}
+
+/// The branch that a person means who can also name that of a remote, such as `upstream/main`.
+pub(super) async fn find_branch_anywhere(name: &str) -> Result<Option<Branch>, Error> {
+    let places = [HERE, ON_A_REMOTE, ON_ORIGIN];
+    Ok(branch_among(&references().await?, name, &places))
+}
+
+/// Whether `name` is that of a branch of a remote, with the remote in it.
+pub(super) async fn is_on_a_remote(name: &str) -> Result<bool, Error> {
+    Ok(branch_among(&references().await?, name, &[ON_A_REMOTE]).is_some())
 }
 
 /// Whether there is a branch called `name`, in the repository or on `origin`.
@@ -208,7 +240,7 @@ pub(super) async fn branch_exists(name: &str) -> Result<bool, Error> {
         let current = answer(&["symbolic-ref", "--quiet", "--short", "HEAD"]).await?;
         return Ok(current.as_deref() == Some(name));
     }
-    Ok(branch_among(&references, name).is_some())
+    Ok(branch_among(&references, name, &[HERE, ON_ORIGIN]).is_some())
 }
 
 /// Every reference after the object it leads to, one on each line.
@@ -223,20 +255,20 @@ async fn references() -> Result<Vec<u8>, Error> {
     }
 }
 
-fn branch_among(references: &[u8], name: &str) -> Option<Branch> {
+fn branch_among(references: &[u8], name: &str, places: &[&str]) -> Option<Branch> {
     // `refs/remotes/origin/HEAD` exists, but only points at a branch.
-    if name == "HEAD" {
+    if name == "HEAD" || name.ends_with("/HEAD") {
         return None;
     }
-    ["", "origin/"].into_iter().find_map(|place| {
-        let folder = if place.is_empty() { "heads" } else { "remotes" };
-        let wanted = format!("refs/{folder}/{place}{name}");
+    places.iter().find_map(|place| {
+        let wanted = format!("refs/{place}{name}");
         let commit = references.split(|byte| *byte == b'\n').find_map(|line| {
             let commit = line.strip_suffix(wanted.as_bytes())?.strip_suffix(b" ")?;
             String::from_utf8(commit.to_vec()).ok()
         })?;
+        let remote = place.strip_prefix(ON_A_REMOTE).unwrap_or_default();
         Some(Branch {
-            name: format!("{place}{name}"),
+            name: format!("{remote}{name}"),
             commit,
         })
     })
@@ -311,7 +343,11 @@ pub(super) async fn is_ignored(file: &Path) -> Result<bool, Error> {
 /// Asks git something that it answers with status 1 when there is no such
 /// thing.
 async fn answer(args: &[&str]) -> Result<Option<String>, Error> {
-    let output = git(args).await?;
+    answer_in(Path::new("."), args).await
+}
+
+async fn answer_in(folder: &Path, args: &[&str]) -> Result<Option<String>, Error> {
+    let output = git_in(folder, args).await?;
     match output.status.code() {
         Some(0) => line(output).map(Some),
         Some(1) => Ok(None),

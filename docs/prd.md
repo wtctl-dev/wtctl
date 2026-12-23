@@ -74,8 +74,9 @@ Out of scope, in addition to the list in
 [Purpose and scope](constitution/purpose-and-scope.md):
 
 - **Agents that run inside a container.** Paths and addresses differ inside a
-  container, so this needs its own design. Agents that run in an operating
-  system sandbox on the host are in scope (see AGT-6).
+  container, so this needs its own design.
+- **The sandboxes of coding agents.** What a sandbox lets a command do is up to
+  the agent and its user. wtctl is a command like any other there.
 - **Adopting existing resources.** wtctl never takes over a database or
   container it did not create, including the ones a developer already uses in
   the main checkout.
@@ -92,7 +93,7 @@ Out of scope, in addition to the list in
 1. The developer runs `wtctl init`. It writes a starter project config, with
    the ID of the project.
 2. The developer edits the config: which resources the project needs, which
-   variables the app reads, and which hooks to run.
+   variables the app reads, and, from phase 2, which hooks to run.
 3. The developer changes the app's own configuration to read those variables
    and nothing else. No port, database name or password stays hard-coded.
 4. The developer stores any values only they have, such as a third-party API
@@ -111,8 +112,8 @@ the coding agents there to use wtctl, in every project.
 2. The agent, following the skill, runs `wtctl attach`. A harness setup hook
    can run it instead.
 3. wtctl gives the worktree an environment: its own databases, ports and
-   variables, with caches copied from the main checkout. The project's hooks
-   migrate and seed the databases.
+   variables, with caches copied from the main checkout. From phase 2,
+   the project's hooks migrate and seed the databases.
 4. The agent runs everything through `wtctl exec`, which supplies the
    environment's variables. Two agents can run the same test suite at the
    same moment.
@@ -130,10 +131,13 @@ running in the main checkout.
 
 ### Reusing worktrees
 
-From phase 4, a developer or an agent can put worktrees in a pool. New work
-leases a free pooled worktree, which keeps its installed dependencies and
-build caches, and returns it afterwards. Its resources start afresh between
-sessions.
+From phase 2, a developer or an agent who needs a worktree runs `wtctl lease`.
+It hands out a free worktree from the pool, and creates one when none is free. A
+pooled worktree keeps its installed dependencies and build caches. It goes back
+with `wtctl return`, and its resources start afresh between sessions.
+
+A worktree that another tool created is not leased. It gets its environment with
+`wtctl attach`.
 
 ## 5. Concepts
 
@@ -280,13 +284,12 @@ and may change until 1.0.
   environment, without moving or recreating the worktree. The worktree can
   come from any tool: an agent harness, another worktree manager, or plain
   git.
-- **ENV-2** (phase 1). wtctl can also create, list and remove worktrees
-  itself.
 - **ENV-3** (phase 1). A worktree has at most one environment.
 - **ENV-4** (phase 1). `wtctl detach` removes an environment's resources. It
   never removes a worktree that wtctl did not create.
-- **ENV-5** (phase 1). wtctl refuses to remove a worktree that has
-  uncommitted changes unless a flag forces it.
+- **ENV-5** (phase 2). A person can remove a pooled worktree, together with its
+  environment. wtctl refuses when it has uncommitted changes, unless a flag
+  forces it.
 - **ENV-6** (phase 1). Worktrees attach in any order. The main checkout does
   not have to be attached first. A feature that needs the environment of the
   main checkout checks for it itself.
@@ -312,17 +315,17 @@ and may change until 1.0.
 - **ENV-13** (phase 1). To start afresh, a developer runs `wtctl detach` and
   then `wtctl attach`. The worktree gets a new environment, with new
   resources.
-- **ENV-14** (phase 1). The project config can set where wtctl creates
+- **ENV-14** (phase 2). The project config can set where `wtctl lease` creates
   worktrees.
 
 ### Project config
 
 - **CFG-1** (phase 1). The committed config declares a project's namespaces,
-  resources, variables, variants, env files, hooks, files to copy and cache
-  directories. Files to copy can also be listed in `.worktreeinclude` (see
-  CAC-5). The config is one file at the root, or is split as CFG-3 says. A file can be TOML
-  (`wtctl.toml`) or YAML (`wtctl.yaml` or `wtctl.yml`), with one schema for
-  both.
+  resources, variables, variants, env files, files to copy and cache
+  directories, and from phase 2 its hooks. Files to copy can also be listed in
+  `.worktreeinclude` (see CAC-5). The config is one file at the root, or is
+  split as CFG-3 says. A file can be TOML (`wtctl.toml`) or YAML (`wtctl.yaml`
+  or `wtctl.yml`), with one schema for both.
 - **CFG-2** (phase 1). A flag of `attach` can point a worktree at another
   config file, such as the one it has checked out. wtctl records that choice,
   so later commands in the worktree need no flag.
@@ -348,9 +351,9 @@ and may change until 1.0.
   `wtctl validate`. The two never disagree about the structure.
 - **CFG-9** (phase 1). `wtctl init` writes a commented starter config, with a
   new project ID and the base branch.
-- **CFG-10** (phase 4). Settings that belong to the machine, such as the
-  pool's maximum size and the idle periods, come from the user's own settings
-  and never from a branch.
+- **CFG-10** (phase 2). Settings that belong to the machine, such as the
+  pool's maximum size and, from phase 4, the idle periods, come from the user's
+  own settings and never from a branch.
 
 ### Namespaces
 
@@ -537,45 +540,46 @@ it must achieve.
 
 ### Hooks
 
-- **HK-1** (phase 1). Hooks run before and after each lifecycle point:
+- **HK-1** (phase 2). Hooks run before and after each lifecycle point:
   create, lease, return and destroy.
-- **HK-2** (phase 1). Without the pool, `attach` runs the create hooks and
+- **HK-2** (phase 2). Without the pool, `attach` runs the create hooks and
   then the lease hooks, and `detach` runs the return hooks and then the
   destroy hooks. A project's hooks need no change when it starts using the
   pool.
-- **HK-3** (phase 1). A hook is any executable committed in the repository
+- **HK-3** (phase 2). A hook is any executable committed in the repository
   and declared in the config.
-- **HK-4** (phase 1). Hooks run automatically, with no approval prompt.
-- **HK-5** (phase 1). A hook receives the worktree path, the branch and the
+- **HK-4** (phase 2). Hooks run automatically, with no approval prompt.
+- **HK-5** (phase 2). A hook receives the worktree path, the branch and the
   environment's variables. It cannot return values to wtctl.
-- **HK-6** (phase 1). wtctl does not track what a hook does. Undoing it
+- **HK-6** (phase 2). wtctl does not track what a hook does. Undoing it
   belongs in the matching return or destroy hook.
-- **HK-7** (phase 1). A failing before-hook stops the operation. A failing
+- **HK-7** (phase 2). A failing before-hook stops the operation. A failing
   after-hook is reported and the operation continues.
-- **HK-8** (phase 1). One switch disables all hooks for a single run.
+- **HK-8** (phase 2). One switch disables all hooks for a single run.
 
 ### Pool
 
-- **POOL-1** (phase 4). A person or an agent creates pooled worktrees through
-  the CLI. Only worktrees wtctl created can be pooled. The server never adds
-  one.
-- **POOL-2** (phase 4). `wtctl lease` hands a free pooled worktree to a
+- **POOL-1** (phase 2). The pool holds the worktrees that `wtctl lease` created,
+  and no others. There is no other command to create a worktree, and the server
+  never adds one. A worktree from another tool gets its environment with
+  `wtctl attach`.
+- **POOL-2** (phase 2). `wtctl lease` hands a free pooled worktree to a
   session and switches it to the requested branch. Its dependencies and build
   caches are kept.
-- **POOL-3** (phase 4). If no pooled worktree is free, `lease` creates a new
+- **POOL-3** (phase 2). If no pooled worktree is free, `lease` creates a new
   one and adds it to the pool, up to the maximum in the user's settings. At
   the maximum it fails and says so.
-- **POOL-4** (phase 4). `wtctl return` gives a worktree back. Its resources
-  start afresh, and the lease and return hooks do the rest. How they do so is
-  settled in phase 4.
+- **POOL-4** (phase 2). `wtctl return` gives a worktree back. Its resources
+  start afresh, and the lease and return hooks, once there are hooks, do the
+  rest. How they do so is settled in phase 2.
 - **POOL-5** (phase 4). The config can mark a resource as kept, so it is not
   reset between sessions.
 - **POOL-6** (phase 4). If a session ends without returning its worktree, the
   server reclaims the lease, and the reset happens at the next lease.
-- **POOL-7** (phase 4). The server never removes a pooled worktree or its
+- **POOL-7** (phase 2). The server never removes a pooled worktree or its
   environment. Only a person does. If a pooled worktree's folder disappears,
   `wtctl status` flags it.
-- **POOL-8** (phase 4). A pooled worktree with uncommitted or unpushed work
+- **POOL-8** (phase 2). A pooled worktree with uncommitted or unpushed work
   is never reused. `wtctl status` flags it, and a person decides what to do
   with the work.
 - **POOL-9** (phase 4). The server may suspend an unused pooled environment.
@@ -601,9 +605,8 @@ it must achieve.
   keeps its record, and `wtctl attach` sets it up again.
 - **IDL-6** (phase 4). The main checkout's environment and pooled
   environments are never released.
-- **IDL-7** (phase 4). After a release, the server deletes the worktree only
-  if wtctl created it and it has no uncommitted changes, untracked files or
-  unpushed commits. Other worktrees are listed as stale in `wtctl status`.
+- **IDL-7** (phase 4). The server never deletes a worktree. After a release,
+  `wtctl status` lists the worktree as stale.
 - **IDL-8** (phase 4). Every state change is recorded and shown by
   `wtctl status`.
 
@@ -623,7 +626,7 @@ it must achieve.
   `detach` cannot remove is named in a warning, and is not tried again.
 - **CLI-5** (phase 1). Agents use a small set of commands: `status`,
   `attach`, `detach`, `env`, `exec`, `rotate`, `schema` and `validate`.
-- **CLI-6** (phase 4). `lease` and `return` join the agent commands.
+- **CLI-6** (phase 2). `lease` and `return` join the agent commands.
 
 ### Agents
 
@@ -642,9 +645,6 @@ it must achieve.
   of the skill up to date, so that the skill matches wtctl after an upgrade.
 - **AGT-5** (phase 1). For harnesses with a worktree setup hook, the
   documentation gives a one-line snippet that runs `wtctl attach`.
-- **AGT-6** (phase 1). wtctl ships documented and tested sandbox settings for
-  Claude Code and Codex. When a sandbox blocks something wtctl needs, the
-  error names it.
 
 ## 8. Qualities
 
@@ -722,8 +722,6 @@ The documentation must state each of these plainly.
 - **The role of a database is a superuser.** Frameworks have to create databases
   and install extensions with it. An app can therefore change and delete every
   database on its Postgres server, also those of other worktrees.
-- **Sandboxes need opening.** The CLI runs the adapters, so an agent's
-  sandbox must allow wtctl's socket and the tools the adapters call.
 
 wtctl's handling of secrets is for local development only.
 
@@ -733,28 +731,35 @@ The order is planned and may change.
 
 | Phase | What it delivers |
 | --- | --- |
-| 1. Core | The server with its registry and encrypted vault, starting the server at login, attaching environments to worktrees, the main checkout's environment, the project config with namespaces, variables and their delivery, ports and names, cache and file copying, hooks, the CLI, the agent skill, sandbox settings for Claude Code and Codex, and the Postgres adapter on an existing server. |
-| 2. Golden copies and namespace subsets | Saving a golden copy and cloning from it, for Postgres. Attaching only some namespaces. `wtctl check`. |
+| 1. Core | The server with its registry and encrypted vault, starting the server at login, attaching environments to worktrees, the main checkout's environment, the project config with namespaces, variables and their delivery, ports and names, cache and file copying, the CLI, the agent skill, and the Postgres adapter on an existing server. |
+| 2. Leasing, hooks, golden copies and namespace subsets | Pooled worktrees with lease and return. Hooks. Saving a golden copy and cloning from it, for Postgres. Attaching only some namespaces. `wtctl check`. |
 | 3. Docker and Compose | Containers and Compose projects per environment, and a Postgres server per environment. |
-| 4. Pool and idle environments | Pooled worktrees with lease and return, reclaiming leases, suspending and releasing idle environments, and harness worktree hooks. |
+| 4. Unattended work | Reclaiming leases, suspending and releasing idle environments, and harness worktree hooks. |
 
 More adapters are added after phase 1 as demand shows, not as a phase of
 their own.
 
 ### Phase 1 in detail
 
-- A new environment's databases start empty, and an after-create hook
-  migrates and seeds them.
-- Hooks are built last, once most of the phase is done. Until then, the
-  developer migrates and seeds a database with `wtctl exec` after `attach`.
+- A new environment's databases start empty. Until there are hooks, the
+  developer or the agent migrates and seeds them with `wtctl exec` after
+  `attach`.
 - The server has no unattended job yet.
 - Phase 1 is checked against example apps in Phoenix with Ecto, Django,
   Express with Knex, and Prisma, with Postgres running natively and in a
   container.
 - **Phase 1 is done when** two agents, each in its own worktree, run the same
   example app's tests at the same time without clashing, on both macOS and
-  Linux. The test passes with Claude Code and with Codex, each with its
-  sandbox on.
+  Linux. The test passes with Claude Code and with Codex.
+
+### Phase 2 in detail
+
+- Leasing is built first, then hooks, and then golden copies and namespace
+  subsets.
+- Until there are hooks, a leased worktree's databases are migrated and seeded
+  with `wtctl exec`, as after `attach`.
+- A lease ends only with `wtctl return`. The server reclaims the leases of dead
+  sessions from phase 4.
 
 ### Direction, not yet committed
 
@@ -804,8 +809,7 @@ Each is settled in the OpenSpec change named, not before.
 
 | Question | Settled in |
 | --- | --- |
-| Where does wtctl create worktrees when the project config does not say? | Phase 1 |
-| Which sandbox settings do Claude Code and Codex need? | Phase 1 |
+| Where does wtctl create worktrees when the project config does not say? | Phase 2 |
 | How are release binaries built and published? | Phase 1 |
 | How does a namespace isolate a service that cannot be cloned, such as a cache or a broker: its own instance, or a name prefix on a shared one? | The adapter's own change |
 | How are Docker and Compose configured, and how is a Compose project copied without editing the file? | Phase 3 |

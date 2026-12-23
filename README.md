@@ -7,7 +7,7 @@ in parallel without colliding.
 > **Status: early development.** There is no release yet, and anything may
 > still change. The commands that this README shows work today in a wtctl that
 > you [build from source](#building-from-source). The list of what wtctl will
-> do also holds what is planned, such as hooks and pooling.
+> do also holds what is planned, such as leasing and hooks.
 
 Website: [wtctl.dev](https://wtctl.dev)
 
@@ -44,8 +44,9 @@ stack.
   wtctl writes them into a file such as `.env` for tools that read one.
 - **Hooks.** Your own scripts run before and after each lifecycle point:
   create, lease, return and destroy.
-- **Pooling.** Worktrees can be kept and reused, so dependencies and build
-  caches stay warm.
+- **Leasing.** `wtctl lease` hands you a worktree from a pool, and creates one
+  when none is free. Worktrees are reused, so dependencies and build caches stay
+  warm.
 - **Agent support.** Every command can print machine-readable output, and wtctl
   installs [a skill](#teach-your-coding-agents) that teaches coding agents to
   use it.
@@ -201,10 +202,10 @@ The order is planned and may change. The
 
 | Phase | What it delivers |
 | --- | --- |
-| 1. Core | The server with its registry and encrypted vault, environments attached to worktrees, the project config with namespaces, managed variables, ports and names, cache copying, hooks, the CLI, the agent skill, and a Postgres adapter. |
-| 2. Golden copies and namespace subsets | Cloning a database from a saved copy, and attaching only some of a monorepo's namespaces. |
+| 1. Core | The server with its registry and encrypted vault, environments attached to worktrees, the project config with namespaces, managed variables, ports and names, cache copying, the CLI, the agent skill, and a Postgres adapter. |
+| 2. Leasing, hooks, golden copies and namespace subsets | Reusable worktrees with lease and return. Your own scripts at each lifecycle point. Cloning a database from a saved copy, and attaching only some of a monorepo's namespaces. |
 | 3. Docker and Compose | Per-environment containers and Docker Compose projects. |
-| 4. Pool and idle environments | Reusable worktrees with lease and return, and suspending and releasing idle environments. |
+| 4. Unattended work | Taking back worktrees whose session ended, and suspending and releasing idle environments. |
 
 More adapters are added after phase 1 as demand shows.
 

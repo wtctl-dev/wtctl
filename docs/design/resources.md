@@ -539,7 +539,7 @@ These are made in the change that delivers each requirement, once agreed.
 | ENV-10 | `attach` removes what the config no longer lists, and rebuilds what changed, without a flag | [Attaching again](#attaching-again) |
 | ENV-11 | `detach` and `cleanup` ask before they delete anything, unless `--yes` is given. `rotate` does so when data would be lost | [Asking before something is destroyed](#asking-before-something-is-destroyed) |
 | ENV-13, CLI-5 | There is no `wtctl reset`. The developer runs `detach` and then `attach` | [Starting afresh](#starting-afresh) |
-| POOL-4 | How the resources of a pooled worktree start afresh is settled in phase 4 | [Starting afresh](#starting-afresh) |
+| POOL-4 | How the resources of a pooled worktree start afresh is settled in phase 2 | [Starting afresh](#starting-afresh) |
 | CLI-4 | `cleanup` does not retry removals that failed, because nothing is kept of them | [When a removal fails](#when-a-removal-fails) |
 | SRV-13 | The same for unattended removal. How it tells a person what was left behind is settled in phase 4 | [When a removal fails](#when-a-removal-fails) |
 | VLT-2, VAR-10 | A missing value is an error in `attach` when a resource needs it | [A setting without a value](#a-setting-without-a-value) |

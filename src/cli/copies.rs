@@ -96,7 +96,7 @@ async fn copy_selected(root: &Path, in_force: &InForce) -> Result<Copies, Cannot
     if lists.is_empty() && matches!(included, Ok(None)) {
         return Ok(Copies::default());
     }
-    let main_checkout = match git::main_checkout().await? {
+    let main_checkout = match git::main_checkout(root).await? {
         MainCheckout::Elsewhere(folder) => folder,
         MainCheckout::Here => return Ok(Copies::default()),
         MainCheckout::Missing => return Err(CannotCopy::NoMainCheckout),

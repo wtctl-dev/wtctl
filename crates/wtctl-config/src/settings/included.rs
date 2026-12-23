@@ -44,7 +44,7 @@ impl Section for Included {
                 self.variants = section(Variants::default(), values, report)?.by_name;
             }
             "copy" => self.copy = copy(values, report)?,
-            "project" | "base_branch" | "include" => {
+            "project" | "base_branch" | "worktree_folder" | "include" => {
                 report.broken(line, "it belongs in the root config only");
                 ignore(values)?;
             }

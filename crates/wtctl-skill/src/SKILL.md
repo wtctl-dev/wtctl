@@ -37,6 +37,16 @@ asking. Tell the user only if that fails.
 - When a value of the vault is missing, ask the user to run `wtctl vault set NAME`. Never ask for the
   value itself.
 
+## Work on something else beside this
+
+- Stay in the worktree that you were started in, and use `wtctl attach` there.
+- When the user asks for a further worktree, or for work that goes on beside this, run
+  `wtctl lease BRANCH` for each piece of work, and not `git worktree add`. The command names the
+  folder of a worktree that is on the branch and has an environment. Do the work in that folder, and
+  run every command for it there.
+- A new branch starts from the base branch, and `wtctl lease BRANCH --from OTHER` starts it from
+  another one.
+
 ## Change the config
 
 1. Read `wtctl schema`. It describes every setting.
@@ -49,7 +59,8 @@ A resource whose settings changed is created from scratch, without its data.
 ## Finish
 
 - Run `wtctl detach --yes` only when the user says that the task is finished. It deletes the databases
-  of this worktree.
+  of this worktree. Commit your work first: a leased worktree goes back to be used again, and cannot
+  be while it has uncommitted changes.
 - Run `wtctl cleanup ID` only when the user asks for it.
 
 The help of a command has its details, as in `wtctl exec --help`. If wtctl is not installed, say so,

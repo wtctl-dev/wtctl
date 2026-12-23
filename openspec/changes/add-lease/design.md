@@ -79,13 +79,19 @@ the CLI is killed.
  2  is the branch checked out?   in a free worktree --> only that one will do
                                  anywhere else      --> branch_in_use
  3  lock a free worktree without unfinished work, or create one at the start
- 4  git switch, with -c for a new branch
+ 4  git switch, with -c for a new branch      fails --> the next free one, and at last a new one
  5  attach
 ```
 
 Steps 1 and 2 change nothing, so most mistakes leave no trace. When step 4 or 5 fails and the worktree has no environment, `lease`
 lets go of the branch, and deletes it if this run has created it. The worktree stays, free. Once there is an environment, the
 rule of `attach` holds: what is there stays, and `attach` goes on with it.
+
+When git cannot switch the new worktree either, the branch is the reason, as with `a/b` beside a branch `a`. `lease` then deletes
+the new worktree again, because each attempt would leave one more behind.
+
+Before step 5, `lease` looks at the worktree with the branch in it. The branch has to lead to the same base branch, or later
+commands would not find the config. In a used worktree, what git does not ignore on this branch is a warning.
 
 A `lease` that is killed after step 4 leaves a free worktree that has the branch. Step 2 finds it, so the same command works again.
 With `--from`, it fails with `branch_exists`, which says to leave the flag out.
@@ -99,8 +105,8 @@ so it has to run on the right branch.
 
 One function answers for `lease`, `detach` and `status`. There is unfinished work when
 
-- `git status --porcelain --untracked-files=normal` prints something. The option is there because a user can have
-  untracked files switched off;
+- `git status --porcelain --untracked-files=normal --ignore-submodules=none` prints something. The options are there because
+  settings can hide untracked files and changes in submodules;
 - a merge, a rebase, a cherry-pick or a revert has not ended, because git then refuses to switch; or
 - no branch is checked out, `HEAD` is not at `free_at`, and no branch, remote branch or tag contains it.
 

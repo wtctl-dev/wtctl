@@ -41,6 +41,25 @@ impl AutoStartLock {
     }
 }
 
+/// Held by the one command that may hand out a worktree.
+#[derive(Debug)]
+pub struct WorktreeLock {
+    _file: File,
+}
+
+impl WorktreeLock {
+    /// Takes the lock on the file at `path`, whose folder has to be there. There is nothing
+    /// when another command holds it.
+    pub fn try_acquire(path: &Path) -> io::Result<Option<Self>> {
+        let file = open(path)?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(Self { _file: file })),
+            Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::Error(error)) => Err(error),
+        }
+    }
+}
+
 /// The file is never deleted. If it were, two processes could each lock a
 /// different file of the same name.
 fn open(path: &Path) -> io::Result<File> {
@@ -84,5 +103,18 @@ mod tests {
 
         drop(first);
         ServerLock::acquire(&directories).unwrap();
+    }
+
+    #[test]
+    fn a_second_command_does_not_wait_for_a_worktree() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pool.lock");
+
+        let first = WorktreeLock::try_acquire(&path).unwrap();
+        assert!(first.is_some());
+        assert!(WorktreeLock::try_acquire(&path).unwrap().is_none());
+
+        drop(first);
+        assert!(WorktreeLock::try_acquire(&path).unwrap().is_some());
     }
 }

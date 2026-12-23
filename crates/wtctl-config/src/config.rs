@@ -5,6 +5,7 @@ use wtctl_model::{Generator, Id, ResourceName, SetName, Setting, SettingText, Va
 
 use crate::env_file::EnvFile;
 use crate::pattern::Pattern;
+use crate::settings::WorktreeFolder;
 use crate::template::Template;
 
 /// What the config of a project says.
@@ -14,6 +15,8 @@ pub struct Config {
     pub file: String,
     pub project: Id,
     pub(crate) base_branch: Option<String>,
+    /// Where new worktrees are created, if it says so.
+    pub worktree_folder: Option<WorktreeFolder>,
     pub namespaces: BTreeMap<String, Namespace>,
     /// Every variable and every resource, after those it refers to.
     pub(crate) order: Vec<NodeName>,
@@ -150,6 +153,7 @@ impl Config {
             file: _,
             project,
             base_branch,
+            worktree_folder,
             namespaces,
             // It follows from the namespaces.
             order: _,
@@ -157,6 +161,7 @@ impl Config {
         } = self;
         *project == other.project
             && *base_branch == other.base_branch
+            && *worktree_folder == other.worktree_folder
             && *namespaces == other.namespaces
             && *included == other.included
     }

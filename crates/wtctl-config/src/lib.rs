@@ -30,4 +30,5 @@ pub use parts::{Parts, Source};
 pub use pattern::{Pattern, PatternError, Reach};
 pub use problem::{Problem, ReadError};
 pub use schema::{KindSchema, schema};
+pub use settings::{WorktreeFolder, WorktreeFolderError};
 pub use template::{Part, Reference, RelativeName, RelativeOutput, Template, TemplateError};

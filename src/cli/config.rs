@@ -87,6 +87,19 @@ impl InForce {
     }
 }
 
+/// The config that is committed on the base branch, with that branch.
+pub(super) struct Committed {
+    pub(super) config: Config,
+    pub(super) branch: Branch,
+}
+
+impl From<Committed> for InForce {
+    fn from(Committed { config, branch }: Committed) -> Self {
+        let branch = Some(branch);
+        Self { config, branch }
+    }
+}
+
 /// The kinds of resources that a config can declare.
 pub(super) fn kinds() -> AdapterKinds {
     AdapterKinds(Adapters::built_in())
@@ -123,6 +136,42 @@ pub(super) async fn in_force(root: &Path, chosen: Option<&Path>) -> Result<InFor
             )),
             _ => not_on_disk(error, None),
         })
+}
+
+/// The config that every worktree follows that has not chosen another one.
+pub(super) async fn committed(root: &Path) -> Result<Committed, Error> {
+    let name = base_branch_name(root).await?;
+    if let Some(branch) = git::find_branch(&name).await?
+        && let Some(parts) = on_branch(&branch).await?
+    {
+        return match parts.finish(&kinds()) {
+            Ok(config) => Ok(Committed { config, branch }),
+            Err(error) => Err(not_on_disk(error, None)),
+        };
+    }
+    Err(Error::ConfigNotFound(format!(
+        "there is no config on the base branch `{name}`; create one with `wtctl init` if there is \
+         none, and commit it there"
+    )))
+}
+
+/// Fails when the worktree with this root, which has `branch` checked out, does not lead to the
+/// base branch `expected`. Every later command there would look for the config elsewhere.
+pub(super) async fn require_base_branch(
+    root: &Path,
+    branch: &str,
+    expected: &Branch,
+) -> Result<(), Error> {
+    let found = base_branch(root).await?;
+    if found.is_some_and(|found| found.name == expected.name) {
+        return Ok(());
+    }
+    Err(Error::ConfigNotFound(format!(
+        "the branch `{branch}` has no config that names the base branch `{}`, so wtctl would not \
+         find the config of the project there; start from a branch that has it, or merge it into \
+         this one",
+        expected.name
+    )))
 }
 
 /// The root config on the base branch, with what it includes. There is nothing
@@ -177,18 +226,21 @@ fn invalid(mut problems: Vec<Problem>) -> Error {
     Error::ConfigInvalid(problems)
 }
 
+async fn base_branch(root: &Path) -> Result<Option<Branch>, Error> {
+    git::find_branch(&base_branch_name(root).await?).await
+}
+
 /// The name of the base branch is in the config, which is on the base branch.
 /// So the worktree's own config is asked for the name, and for nothing else.
-async fn base_branch(root: &Path) -> Result<Option<Branch>, Error> {
+async fn base_branch_name(root: &Path) -> Result<String, Error> {
     let name = wtctl_config::base_branch(root, &kinds());
     let name = name.map_err(|error| not_on_disk(error, None))?;
-    let name = match name {
+    Ok(match name {
         Some(name) => name,
         None => git::default_branch()
             .await?
             .unwrap_or_else(|| git::USUAL_BRANCH.to_owned()),
-    };
-    git::find_branch(&name).await
+    })
 }
 
 async fn on_branch(branch: &Branch) -> Result<Option<Parts>, Error> {

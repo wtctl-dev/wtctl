@@ -7,7 +7,7 @@ in parallel without colliding.
 > **Status: early development.** There is no release yet, and anything may
 > still change. The commands that this README shows work today in a wtctl that
 > you [build from source](#building-from-source). The list of what wtctl will
-> do also holds what is planned, such as leasing and hooks.
+> do also holds what is planned, such as hooks and containers.
 
 Website: [wtctl.dev](https://wtctl.dev)
 
@@ -42,11 +42,11 @@ stack.
 - **Managed variables.** wtctl owns every environment variable the app reads,
   so nothing is hard-coded. `wtctl exec` and `wtctl shell` supply them, and
   wtctl writes them into a file such as `.env` for tools that read one.
-- **Hooks.** Your own scripts run before and after each lifecycle point:
-  create, lease, return and destroy.
-- **Leasing.** `wtctl lease` hands you a worktree from a pool, and creates one
-  when none is free. Worktrees are reused, so dependencies and build caches stay
-  warm.
+- **Hooks.** Your own scripts run before and after wtctl creates an environment,
+  and before and after it destroys one.
+- **Leasing.** [`wtctl lease`](#worktrees-that-stay-warm) hands you a worktree
+  from a pool, and creates one when none is free. Worktrees are reused, so
+  dependencies and build caches stay warm.
 - **Agent support.** Every command can print machine-readable output, and wtctl
   installs [a skill](#teach-your-coding-agents) that teaches coding agents to
   use it.
@@ -171,6 +171,54 @@ that is used. `${root.PORT}` is the default value everywhere, and
 its own `PORT`, the tests would run on the port of the app. `wtctl rotate`
 replaces the values of the app and of all its variants.
 
+## Worktrees that stay warm
+
+`wtctl attach` works in a worktree that you or a tool created. With
+`wtctl lease`, wtctl hands you one itself, on the branch you name and with its
+environment. The config has to be committed on the base branch.
+
+```sh
+wtctl lease login-page                     # on the new branch login-page
+wtctl lease login-page --from release-2    # start from another branch than the base branch
+wtctl status --all                         # which are leased, free or unfinished
+wtctl detach                               # run it there: the worktree is free again
+```
+
+A branch that exists already, here or on `origin`, is checked out as it is.
+wtctl does not fetch, so run `git fetch` first for the newest state.
+
+`wtctl detach` removes the environment and lets go of the branch. The folder
+stays, and the next `wtctl lease` uses it again. What git ignores is still there,
+such as `node_modules` and build caches, so an install has little left to do.
+
+wtctl never deletes your work. A worktree with uncommitted changes, or with
+commits that are on no branch, is not handed out until you have dealt with them.
+To delete a free worktree, use `git worktree remove`.
+
+The worktrees are in `.wtctl/worktrees` in the main checkout. This has two
+consequences:
+
+- **`git clean -ffdx` in the main checkout deletes all of them, with their
+  uncommitted work.** With a single `f`, as in `git clean -fdx`, git leaves them
+  alone.
+- Node finds the `node_modules` of the main checkout as long as a worktree has
+  none of its own. To give each new worktree its own from the start, list it in the
+  config, and `wtctl lease` copies it from the main checkout:
+
+```yaml
+copy: [node_modules/]
+```
+
+Or let new worktrees go into a folder beside the repository, which avoids both. The
+path starts at the main checkout:
+
+```yaml
+worktree_folder: ../shop-worktrees
+```
+
+`git clean -fdx` in a leased worktree also deletes what wtctl keeps there, and the
+worktree then leaves the pool. Run `wtctl detach` first.
+
 ## Teach your coding agents
 
 wtctl carries an agent skill. With it, an agent such as Claude Code or Codex
@@ -203,7 +251,7 @@ The order is planned and may change. The
 | Phase | What it delivers |
 | --- | --- |
 | 1. Core | The server with its registry and encrypted vault, environments attached to worktrees, the project config with namespaces, managed variables, ports and names, cache copying, the CLI, the agent skill, and a Postgres adapter. |
-| 2. Leasing, hooks, golden copies and namespace subsets | Reusable worktrees with lease and return. Your own scripts at each lifecycle point. Cloning a database from a saved copy, and attaching only some of a monorepo's namespaces. |
+| 2. Leasing, hooks, golden copies and namespace subsets | Reusable worktrees with `wtctl lease`. Your own scripts when an environment is created and destroyed. Cloning a database from a saved copy, and attaching only some of a monorepo's namespaces. |
 | 3. Docker and Compose | Per-environment containers and Docker Compose projects. |
 | 4. Unattended work | Taking back worktrees whose session ended, and suspending and releasing idle environments. |
 

@@ -14,6 +14,7 @@ mod section;
 mod shape;
 mod variables;
 mod variants;
+mod worktree_folder;
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -33,6 +34,7 @@ pub(crate) use report::Place;
 pub(crate) use resources::DeclaredResource;
 pub(crate) use variables::DeclaredVariable;
 pub(crate) use variants::DeclaredVariant;
+pub use worktree_folder::{WorktreeFolder, WorktreeFolderError};
 
 /// What the configs of a project say, as far as they keep to the rules. It
 /// starts with the root config, and takes the included ones one by one.
@@ -44,6 +46,7 @@ pub(crate) struct Project {
     pub(crate) base_branch: Option<String>,
     /// Without this, nobody knows whether the root config names a base branch.
     pub(crate) is_base_branch_known: bool,
+    pub(crate) worktree_folder: Option<WorktreeFolder>,
     pub(crate) namespaces: BTreeMap<String, DeclaredNamespace>,
     /// The folders whose configs are to be added.
     pub(crate) include: Vec<Folder>,
@@ -84,6 +87,7 @@ impl Project {
             id: root.id,
             base_branch: report.base_branch,
             is_base_branch_known,
+            worktree_folder: root.worktree_folder,
             namespaces: root.namespaces,
             include: root.include.map_or_default(|(_, i)| i.folders),
             problems: report.problems,

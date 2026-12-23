@@ -190,6 +190,7 @@ fn a_worktree_of_a_bare_repository_is_attached() {
                 "state": "attached",
                 "current": true,
                 "config": null,
+                "pool": null,
             }],
             "unmatched": [],
         })
@@ -486,7 +487,7 @@ detached [DIR]/app and removed its environment [..]
         .wtctl_in(&project, &["detach", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktree":"[DIR]/app","environment":null,"warnings":[]}}
+{"schema_version":1,"data":{"worktree":"[DIR]/app","environment":null,"warnings":[],"pool":null}}
 
 "#]]);
 
@@ -564,7 +565,7 @@ run `wtctl attach` to give it an environment
         .wtctl_in(&project, &["status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktree":"[DIR]/app","branch":null,"environment":"[..]","state":"attached","current":true,"config":null,"ports":[],"leftovers":[],"resources":[]}}
+{"schema_version":1,"data":{"worktree":"[DIR]/app","branch":null,"environment":"[..]","state":"attached","current":true,"config":null,"pool":null,"ports":[],"leftovers":[],"resources":[]}}
 
 "#]]);
 }
@@ -611,6 +612,7 @@ no worktree here has these environments:
             "state": state,
             "current": path == free,
             "config": null,
+            "pool": null,
         })
     };
     let mut all = sandbox.json(&free, &["status", "--all"]);
@@ -785,7 +787,7 @@ no worktree here has these environments:
         .wtctl_in(&project, &["status", "--all", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktrees":[{"worktree":"[DIR]/app","branch":"main","environment":"[..]","state":"attached","current":true,"config":null}],"unmatched":[{"environment":"[..]","last_known_path":"[DIR]/login","last_used":"2026-12-18T10:04:00Z"}]}}
+{"schema_version":1,"data":{"worktrees":[{"worktree":"[DIR]/app","branch":"main","environment":"[..]","state":"attached","current":true,"config":null,"pool":null}],"unmatched":[{"environment":"[..]","last_known_path":"[DIR]/login","last_used":"2026-12-18T10:04:00Z"}]}}
 
 "#]]);
 

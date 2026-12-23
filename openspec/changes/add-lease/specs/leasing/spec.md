@@ -40,7 +40,8 @@ as leased as long as its `.wtctl` folder names an environment, and as free other
 
 ### Requirement: Using a worktree again
 `lease` SHALL take a free worktree of the pool, and SHALL create one only when there is none that it can take. Files that git
-ignores SHALL stay in the worktree. When a free worktree has the branch checked out already, `lease` SHALL take that one.
+ignores SHALL stay in the worktree. When there are files that the branch of the lease does not ignore, `lease` SHALL warn and
+name one. When a free worktree has the branch checked out already, `lease` SHALL take that one.
 
 #### Scenario: One is free
 - **WHEN** a leased worktree has an ignored folder `node_modules`, `wtctl detach --yes` is run in it, and then
@@ -51,6 +52,24 @@ ignores SHALL stay in the worktree. When a free worktree has the branch checked 
 #### Scenario: None is free
 - **WHEN** every worktree of the pool is leased, and `wtctl lease fix-search` is run
 - **THEN** the pool has one more worktree
+
+#### Scenario: Files that the new branch does not ignore
+- **WHEN** a free worktree has the file `.env`, which the branch of the earlier lease ignored, and `wtctl lease fix-search`
+  takes it for a branch that does not ignore the file
+- **THEN** the command succeeds with a warning that names `.env`
+
+### Requirement: A worktree that git cannot switch
+When git cannot check out the branch in a free worktree, `lease` SHALL go on to the next one, and SHALL create one when none is
+left. When git cannot check it out in the new one either, the command SHALL fail and delete the new one. A folder that git no
+longer takes for a worktree SHALL NOT be handed out, and nothing SHALL change in the main checkout.
+
+#### Scenario: A lock was left there
+- **WHEN** a crashed git has left `index.lock` in one of two free worktrees, and `wtctl lease fix-search` is run
+- **THEN** the lease is the other one
+
+#### Scenario: No worktree can have the branch
+- **WHEN** there is a branch `a`, no worktree is free, and `wtctl lease a/b` is run
+- **THEN** the command fails with the error code `git_failed`, and there is no new worktree
 
 ### Requirement: Leases at the same time
 Two `lease` commands SHALL NOT hand out the same worktree, also when they run at the same time. Neither SHALL wait for the
@@ -92,6 +111,15 @@ branch from that one and let it track it. When neither has it, `lease` SHALL cre
 #### Scenario: A branch of a colleague
 - **WHEN** only `origin` has the branch `login-page`, and `wtctl lease login-page` is run
 - **THEN** the worktree is on a branch `login-page` that tracks `origin/login-page`
+
+### Requirement: The name of a branch of a remote
+When the repository has no branch of the name, and the name is that of a branch of a remote with the remote in it, such as
+`origin/login-page`, `lease` SHALL change nothing and fail with the error code `branch_exists`. The message SHALL hold the command
+that leases that branch under its own name.
+
+#### Scenario: With the remote in the name
+- **WHEN** `origin` has the branch `login-page`, and `wtctl lease origin/login-page` is run
+- **THEN** the command fails with the error code `branch_exists`, and the message names `wtctl lease login-page`
 
 ### Requirement: Where a new branch starts
 A new branch SHALL start from the base branch that is asked for the config, or from the branch that `--from` names. That is
@@ -179,6 +207,15 @@ and say that the config has to be committed there.
 - **WHEN** `wtctl init` has created a config that is not committed, and `wtctl lease login-page` is run
 - **THEN** the command fails with the error code `config_not_found`, and there is no new worktree
 
+### Requirement: A branch that does not lead to the config
+When the later commands in the leased worktree would look for the config on another base branch than `lease` did, `lease` SHALL
+fail with the error code `config_not_found`, and SHALL create no environment. The message SHALL name the branch and the base
+branch.
+
+#### Scenario: The start has no config
+- **WHEN** only `develop` has a config, which names `develop` as the base branch, and `wtctl lease login-page --from main` is run
+- **THEN** the command fails with the error code `config_not_found`, and there is no branch `login-page`
+
 ### Requirement: No main checkout
 In a repository without a main checkout, such as a bare one, `lease` SHALL change nothing and fail with the error code
 `no_main_checkout`. The message SHALL name `git worktree add` and `wtctl attach`.
@@ -188,8 +225,8 @@ In a repository without a main checkout, such as a bare one, `lease` SHALL chang
 - **THEN** the command fails with the error code `no_main_checkout`
 
 ### Requirement: A lease that fails without an environment
-When `lease` fails before the worktree has an environment, the worktree SHALL be free, and SHALL have no branch checked out.
-A branch that the command created SHALL be gone.
+When `lease` fails before the worktree has an environment, the worktree SHALL be free, and SHALL have no branch checked out,
+unless `lease` has deleted it because git could not check out the branch there. A branch that the command created SHALL be gone.
 
 #### Scenario: No server is running
 - **WHEN** no server is running, and `wtctl lease login-page` is run

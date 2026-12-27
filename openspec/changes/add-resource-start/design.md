@@ -32,7 +32,7 @@ resource uses runs before it. One that `attach` has just created, finished or re
 
 *Alternative:* calling `create` again, which can be repeated. For `postgres` this would set the password and
 connect on every `attach`. It would also mix up two promises: `create` may start from nothing, and `start` may
-not hide that the data is gone.
+not hide that the data is gone. It fails then, and `detach` and `attach` start afresh.
 
 *Alternative:* asking the adapter first whether the resource runs. The adapter has to ask its tool in both
 cases, and the state can change between the two calls.
@@ -42,6 +42,14 @@ cases, and the state can change between the two calls.
 A resource that has stopped is still ready: it is there, with its data and its values. When `start` fails,
 its record stays as it is. Marking it as unfinished would make the next `attach` call `create`.
 
+`start` says whether it changed anything. If it did, `attach` looks whether the record is still there. If another
+command has removed the environment meanwhile, `start` can have brought back a part of the resource, so `attach`
+removes it, as after `create`. It only reads the record: calling the resource ready once more would hide that `rotate`
+has called it unfinished since.
+
+If `start` changed nothing, `attach` does not look. The record can also be missing because another `attach` is creating
+the resource anew. The new one has the same name, so removing the old one would delete it.
+
 ### 3. The folder
 
 `check`, `plan`, `create`, `renew` and `start` get the folder of the namespace in the worktree, as an absolute
@@ -50,6 +58,10 @@ Both `attach` and `rotate` have these. `remove`, `outputs` and `describe` do not
 prevents an adapter from needing it there.
 
 The path is not in the record. A worktree can be moved, and the server never relies on a path.
+
+`rotate` also renews resources that the config no longer has. When their namespace is gone too, there is no folder.
+`rotate` then stops before it replaces anything, and names `attach`, which removes such a resource. This goes for every
+kind, also for `postgres`, which does not use the folder: the core never asks which adapter it has.
 
 *Alternative:* running each tool in that folder without a word. Then an adapter would depend on something that its
 interface does not show.
@@ -66,5 +78,7 @@ folder, for the tests about a worktree that was moved or deleted.
 ## Risks / Trade-offs
 
 - [`attach` takes longer, because it asks the tool each time] → Only for kinds that can stop.
+- [Two runs of `attach` with different settings: one starts a stopped resource while the other creates it anew, and the
+  first removes the new one] → Accepted, as for `create`. It needs a config that is changed between the two.
 - [A new resource that uses a stopped one is checked before that one is started] → It can fail only when it
   connects in its check, as `postgres` does. Databases on a server of wtctl come with `add-nested-resources`.

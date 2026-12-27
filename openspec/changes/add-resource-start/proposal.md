@@ -15,6 +15,8 @@ This change belongs to phase 3. It prepares `add-compose`, and is tested with th
 - When that fails, `attach` fails, and the resource stays ready. The next `attach` tries again.
 - Adapters get the folder of the namespace in the worktree for everything but the removal, which has to
   work without a worktree.
+- `wtctl rotate` replaces nothing and names `wtctl attach` when it would have to renew a resource whose
+  namespace is no longer in the config, because nobody can tell its folder.
 
 ### Out of scope
 
@@ -41,7 +43,8 @@ None.
 
 ### Modified Capabilities
 
-- `resources`: what `attach` does with a resource that is ready, and what an adapter gets of the worktree.
+- `resources`: what `attach` does with a resource that is ready, what an adapter gets of the worktree, and what
+  `rotate` needs for it.
 
 ## Impact
 

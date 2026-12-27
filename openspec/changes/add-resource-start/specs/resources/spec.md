@@ -43,3 +43,13 @@ which the command is run. Removing it SHALL NOT need the worktree.
 - **WHEN** the folder of a worktree with such a resource is deleted, and `wtctl cleanup --yes` is run with the
   ID of its environment
 - **THEN** the resource is removed
+
+### Requirement: A resource whose namespace is gone
+When `rotate` would have to renew a resource whose namespace the config no longer has, it SHALL replace nothing,
+fail with the error code `resource_failed` and name `wtctl attach`.
+
+#### Scenario: Rotate before attach
+- **WHEN** the namespace of a resource is taken out of the config, and `wtctl rotate --all` is run before
+  `wtctl attach`
+- **THEN** the command fails with the error code `resource_failed`, and names `wtctl attach`
+- **AND** every generated value is the same as before

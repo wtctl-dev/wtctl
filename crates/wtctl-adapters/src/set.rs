@@ -5,6 +5,7 @@ use std::pin::Pin;
 use serde_json::Value;
 use wtctl_model::{OutputName, Outputs, Setting, SettingPath, SettingProblem};
 
+use crate::compose::Compose;
 use crate::postgres::Postgres;
 use crate::{Adapter, Effect, Failure, LeftBehind, Plan, Values};
 
@@ -20,7 +21,7 @@ impl Adapters {
     /// All that wtctl has. A new one is added here, and nowhere else.
     #[must_use]
     pub fn built_in() -> Self {
-        Self::default().with(Postgres)
+        Self::default().with(Compose).with(Postgres)
     }
 
     #[must_use]

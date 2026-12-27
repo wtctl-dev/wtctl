@@ -1,6 +1,6 @@
 //! The rules for the names that a config gives.
 
-use wtctl_model::WORKTREE_FOLDER;
+use wtctl_model::{WORKTREE_FOLDER, is_resource_name};
 
 /// Everybody would take a namespace of this name for the one of the root.
 const ROOT: &str = "root";
@@ -23,19 +23,9 @@ pub(crate) const KEPT: [&str; 10] = [
 /// The folders whose files keep the worktree working.
 const WORKING_FOLDERS: [&str; 2] = [".git", WORKTREE_FOLDER];
 
-// Namespaces become part of the names of databases and containers. Some of
-// those ignore case, and Postgres cuts a name at 63 bytes.
+/// Namespaces become part of the same names as resources.
 pub(crate) fn is_namespace_name(name: &str) -> bool {
-    name.len() <= 32
-        && name.starts_with(|c: char| c.is_ascii_lowercase())
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-}
-
-/// Resources become part of the same names.
-pub(crate) fn is_resource_name(name: &str) -> bool {
-    is_namespace_name(name)
+    is_resource_name(name)
 }
 
 /// A reference names a variant like a namespace.

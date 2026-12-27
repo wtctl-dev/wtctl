@@ -5,9 +5,11 @@
 //! nor where a value comes from. No adapter calls another.
 
 mod adapter;
+mod compose;
 mod postgres;
 mod set;
 mod values;
+mod written;
 
 pub use adapter::{Adapter, Effect, Failure, LeftBehind, Plan};
 pub use set::Adapters;

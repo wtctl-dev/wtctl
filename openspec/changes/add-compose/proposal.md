@@ -35,7 +35,7 @@ variables:
   DATABASE_URL: postgresql://postgres:postgres@localhost:${resource.stack.ports.db}/app
 ```
 
-wtctl calls `docker compose`, which has to be installed, in version 2.24.4 or newer.
+wtctl calls `docker compose`, which has to be installed, in version 2.26.0 or newer.
 
 ### Out of scope
 

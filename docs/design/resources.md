@@ -82,7 +82,6 @@ it as opaque.
     |
     v
  orchestrator ----> adapter interface <---- postgres
-                                      <---- container
                                       <---- compose
 ```
 
@@ -141,8 +140,8 @@ server, wherever that server runs. There are two cases:
 
 - **The server already runs**, natively or in a container that the developer
   started. This is phase 1.
-- **wtctl runs the server**, as another resource of the kind `container`. This
-  is phase 3.
+- **wtctl runs the server**, as a service of another resource of the kind
+  `compose`. This is phase 3.
 
 ```yaml
 namespace: root
@@ -151,12 +150,10 @@ variables:
   DATABASE_URL: ${resource.dev.URL}
 resources:
   pg:
-    kind: container
-    image: postgres:17
-    environment: { POSTGRES_PASSWORD: "${PG_PASSWORD}" }
-    ports: { db: 5432 }
-    volumes: { data: /var/lib/postgresql/data }
-    healthcheck: pg_isready -h 127.0.0.1 -U postgres
+    kind: compose
+    file: compose.yaml
+    ports: { db: { service: postgres, port: 5432 } }
+    environment: { PG_PASSWORD: "${PG_PASSWORD}" }
   dev:
     kind: postgres
     server:
@@ -206,34 +203,30 @@ variables:
 
 ### Containers
 
-This is the direction for phase 3. The details are settled there.
-
-- The kind `container` has a few fields only: those wtctl has to understand to
-  keep environments apart. They are `image`, `command`, `environment`, `ports`,
-  `volumes` and `healthcheck`. `validate` refuses any other, and names
-  `compose`.
-- For `ports`, the config gives the port inside the container and a name. The
-  server picks the port on the host.
-- For `volumes`, the config gives a name. wtctl makes one for each environment.
-- Bringing a container down removes its volumes too, with everything in them.
+- The kind `compose` names a Compose file of the project. Each environment gets
+  a Compose project of its own from it, and the file stays as it is. There is no
+  kind for a single container, because a short Compose file does the same.
+- wtctl understands only what makes two environments clash. It replaces that with
+  a second file, which it gives to Compose on standard input.
+- For `ports`, the config gives a name, the service and the port inside the
+  container. The server picks the port on the host. Every other port is left
+  unpublished.
+- Bringing the project down removes its volumes too, with everything in them.
   This goes for `detach` and `cleanup`, and for an `attach` that creates it again
-  because its settings changed. Only `rotate` keeps them.
-- Everything else is written in a Compose file, which the kind `compose` points
-  at.
+  because its settings changed. `rotate` keeps them, and so does an `attach` that
+  applies a change in the Compose file.
 - A container belongs to one worktree. Worktrees are temporary, so there is
   little need to share one between them, and it is not planned. A server that the
   developer starts can be shared already.
 
-These are known, and are looked at when containers are built:
+The Postgres image reads `POSTGRES_PASSWORD` only while its volume is empty. After
+`rotate`, the server still has the old password. wtctl cannot know which values are
+of that sort, so the documentation says it. A new value of the vault gets to the
+containers with the next `attach`.
 
-- The Postgres image reads `POSTGRES_PASSWORD` only while its volume is empty.
-  After `rotate`, the server still has the old password.
-- `attach` does not notice a new value in the vault, so a container keeps the old
-  one.
-
-This one is settled: a container can be stopped, such as after the machine was
-restarted, while the registry says that it is ready. `attach` calls `start` for
-every ready resource, which starts it again. See [The interface](#the-interface).
+A container can be stopped, such as after the machine was restarted, while the
+registry says that it is ready. `attach` calls `start` for every ready resource,
+which starts it again. See [The interface](#the-interface).
 
 ### Attaching again
 
@@ -333,9 +326,9 @@ would lose its data.
 - Without a terminal, nothing is asked. The command fails and names `--yes`.
 - The rule is the same in every worktree. The main checkout is no exception.
 - `attach` does not ask, although it can bring a resource down. This is rare,
-  and `attach` says which resources it rebuilt or removed, and why. It is to be
-  looked at again for containers, where a new version of an image is a changed
-  setting.
+  and `attach` says which resources it rebuilt or removed, and why. A new version
+  of an image is no such case: it is a change in the Compose file, not in a
+  setting, and keeps the data.
 
 ### When a removal fails
 

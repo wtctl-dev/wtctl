@@ -7,7 +7,7 @@ in parallel without colliding.
 > **Status: early development.** There is no release yet, and anything may
 > still change. The commands that this README shows work today in a wtctl that
 > you [build from source](#building-from-source). The list of what wtctl will
-> do also holds what is planned, such as hooks and containers.
+> do also holds what is planned, such as hooks and golden copies.
 
 Website: [wtctl.dev](https://wtctl.dev)
 
@@ -34,7 +34,7 @@ stack.
   shell. The environment of a deleted worktree stays listed until you remove it,
   because the server cannot tell a deleted worktree from one that was moved.
 - **Built-in adapters.** Each kind of resource has an adapter that can create,
-  clone and remove it. Postgres comes first.
+  clone and remove it. There is one for Postgres and one for Docker Compose.
 - **One project config.** A committed `wtctl.toml` or `wtctl.yaml` declares
   resources, variables and hooks. In a monorepo, each app is a namespace with
   its own resources and variables, and can keep them in a config in its own
@@ -104,6 +104,70 @@ to take the address from its variables. Besides `URL`, a database has `HOST`,
 `PORT`, `NAME`, `USER` and `PASSWORD`. If a framework names its test database
 itself, point it at the one that wtctl made. wtctl never deletes a database that
 your app created. It then leaves the role there too, and says so.
+
+## Services from your Compose file
+
+If a Compose file describes your databases, caches and brokers, wtctl gives each
+worktree its own copy of them. The file stays as it is. Two worktrees do not clash,
+because wtctl replaces its host ports and the names that it fixes for containers,
+networks and volumes. It calls `docker compose`, which has to be installed, in
+version 2.26.0 or newer.
+
+```yaml
+project: w8n3r6ty
+namespace: root
+resources:
+  stack:
+    kind: compose
+    file: compose.yaml
+    ports:
+      db: { service: postgres, port: 5432 }
+variables:
+  COMPOSE_PROJECT_NAME: ${resource.stack.PROJECT}
+  DATABASE_URL: postgresql://postgres:postgres@localhost:${resource.stack.ports.db}/app
+```
+
+`ports` gives a name to each port that your app needs, and wtctl picks the port of
+the machine. Only this machine reaches it. **A port that `ports` does not name is not
+published**, whatever the Compose file says.
+
+```sh
+wtctl attach                                  # starts the services, and waits until they are healthy
+wtctl exec docker compose logs postgres       # the logs of this worktree
+wtctl detach                                  # removes them with their volumes
+```
+
+Give your services health checks, so that `attach` waits until they can be used. Of a
+service without one, wtctl only checks that it still runs after two seconds.
+
+When the services have stopped, such as after a restart of the machine, or when the
+Compose file has changed, run `wtctl attach` again. The volumes keep their data.
+
+- **Leave the app itself out.** `services: [postgres, redis]` starts only these, with what
+  they depend on. Also leave out a service that does its work and ends, unless another one
+  waits for it with `service_completed_successfully`.
+- **Give values to the Compose file** with `environment`, as in
+  `environment: { API_KEY: "${vault.API_KEY}" }`. They count more than those of your shell
+  and of the `.env` beside the file. wtctl keeps them all in the vault, and does not show
+  them in messages. When only a value changes, `wtctl attach` keeps the volumes.
+- **Several files:** wtctl reads the one that you name, and no `compose.override.yaml`. Name
+  a file that includes both:
+  `include: [{ path: [compose.yaml, compose.override.yaml] }]`.
+- **Use `docker compose` only to look**, as with `logs`, `ps` and `exec`. `up` would use the
+  ports of the file, and `down --volumes` can delete a volume of yours to which the file
+  gives a name.
+- **A changed setting of the resource starts afresh.** When you change `ports`,
+  `services` or the names in `environment`, `wtctl attach` creates the services again, without
+  their data. The same goes for a value that gets another reference, such as `${vault.KEY}` in
+  place of `${shell.KEY}`.
+- **A password can be read only once.** The Postgres image takes `POSTGRES_PASSWORD` only
+  while its volume is empty, so after `wtctl rotate` the server still has the old one. A
+  fixed password is good enough here, because the server belongs to one worktree and only
+  this machine reaches it. With a generated one, run `wtctl detach` and `wtctl attach`
+  after `wtctl rotate`.
+
+Two worktrees still clash over what wtctl does not replace: a fixed subnet, a service with
+`network_mode: host`, and a folder that is mounted by an absolute path.
 
 ## Env files
 
@@ -310,6 +374,7 @@ cd wtctl
 cargo build
 cargo test
 scripts/test-postgres.sh    # needs Docker and psql
+cargo test --features test-compose --test compose    # needs Docker with Docker Compose
 ```
 
 ## Website

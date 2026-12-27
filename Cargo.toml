@@ -37,7 +37,12 @@ tempfile.workspace = true
 
 [features]
 # Each turns on the tests that need a service. See docs/constitution/rust.md.
+test-compose = []
 test-postgres = []
+
+[[test]]
+name = "compose"
+required-features = ["test-compose"]
 
 [[test]]
 name = "postgres"

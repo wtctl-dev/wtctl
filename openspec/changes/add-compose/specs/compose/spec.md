@@ -95,7 +95,7 @@ it lists SHALL run, and those that they depend on.
 ### Requirement: Values for the Compose file
 The variables in the Compose file SHALL have the values that the shell has, and those of the `.env` that Compose
 reads where the shell has none. `environment` MAY hold further ones, which SHALL count more than both. They MAY
-hold references.
+hold references. Each value of `environment` SHALL be treated as a secret.
 
 #### Scenario: The shell
 - **WHEN** the file holds `${PG_VERSION}`, and `PG_VERSION=16 wtctl attach` is run
@@ -115,8 +115,8 @@ hold references.
 - **THEN** `attach` fails with the error code `resource_failed`, and the message names `PG_VERSION`
 
 ### Requirement: Running in the background
-`attach` SHALL succeed only when every service runs, and is healthy where it has a health check. The services SHALL
-run on after the command.
+`attach` SHALL succeed only when every service runs, and is healthy where it has a health check. A service without one
+SHALL still run two seconds later, without having been started again. The services SHALL run on after the command.
 
 #### Scenario: A health check
 - **WHEN** a database takes a while to start, its service has a health check, and
@@ -133,6 +133,10 @@ containers SHALL stay, and the next `attach` SHALL try again.
 - **THEN** the message names the service and a `docker compose` command with `logs`
 - **AND** that command shows why it ended
 
+#### Scenario: A service that is started again and again
+- **WHEN** the same service has `restart: always` and no health check, and `wtctl attach` is run
+- **THEN** the command fails in the same way
+
 ### Requirement: Attaching again
 In an environment that has the resource, `attach` SHALL start the services that have stopped, and SHALL apply what
 has changed in the Compose file and in the values for it. The volumes SHALL keep their data. A service that is no
@@ -146,6 +150,11 @@ longer in the file SHALL be removed.
 - **WHEN** the file names another version of the image of one service, and `wtctl attach` is run
 - **THEN** that service runs with the new image, and its volume has the same data
 - **AND** the containers of the other services are the same as before
+
+#### Scenario: Another value
+- **WHEN** `environment` holds `API_KEY: ${shell.API_KEY}`, and `wtctl attach` is run in a shell with another
+  `API_KEY` than before
+- **THEN** the service has the new value, and its volume has the same data
 
 #### Scenario: Nothing has changed
 - **WHEN** `wtctl attach` is run twice
@@ -172,7 +181,7 @@ when their volume is empty.
 
 ### Requirement: What is checked first
 `attach` SHALL fail with the error code `resource_failed` before it creates a resource when Docker Compose is not
-installed, is older than 2.24.4 or is another program, or when the engine cannot be reached. The message SHALL say
+installed, is older than 2.26.0 or is another program, or when the engine cannot be reached. The message SHALL say
 which it is.
 
 #### Scenario: Docker does not run

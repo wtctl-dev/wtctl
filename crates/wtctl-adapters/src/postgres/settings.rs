@@ -1,8 +1,7 @@
-use std::collections::BTreeMap;
-
-use wtctl_model::{Setting, SettingContent, SettingPath, SettingProblem, SettingText};
+use wtctl_model::{Setting, SettingPath, SettingProblem};
 
 use super::psql::Login;
+use crate::written::{NO_PORT, Written, entries, port, problem};
 use crate::{Failure, Values};
 
 /// What the config says of the server. Whatever is left out is up to `psql`.
@@ -12,14 +11,6 @@ pub(crate) struct Settings {
     port: Option<Written>,
     user: Option<Written>,
     pub(super) has_password: bool,
-}
-
-/// A text of the settings.
-#[derive(Debug)]
-enum Written {
-    Here(String),
-    /// The values have it, once it is filled in.
-    InValues(SettingPath),
 }
 
 impl Settings {
@@ -56,23 +47,15 @@ impl Settings {
         if !["host", "port", "user", "password"].contains(&key) {
             return Err(problem(path, setting, "there is no such setting"));
         }
-        let written = match &setting.content {
+        let written = Written::read(setting, &path)?;
+        if written.here().is_some_and(str::is_empty) {
             // It is there without a value.
-            SettingContent::Text(SettingText::Plain(text)) if text.is_empty() => return Ok(()),
-            SettingContent::Text(SettingText::Plain(text)) => Written::Here(text.clone()),
-            SettingContent::Text(SettingText::Named | SettingText::Open) => {
-                Written::InValues(path.clone())
-            }
-            SettingContent::List(_) | SettingContent::Map(_) => {
-                return Err(problem(path, setting, "it must be a text"));
-            }
-        };
+            return Ok(());
+        }
         match key {
             "host" => self.host = Some(written),
             "port" => {
-                if let Written::Here(text) = &written
-                    && port(text).is_none()
-                {
+                if written.here().is_some_and(|text| port(text).is_none()) {
                     return Err(problem(path, setting, NO_PORT));
                 }
                 self.port = Some(written);
@@ -105,15 +88,6 @@ impl Settings {
     }
 }
 
-impl Written {
-    fn text<'a>(&'a self, values: &'a Values) -> Result<&'a str, Failure> {
-        match self {
-            Self::Here(text) => Ok(text),
-            Self::InValues(path) => values.setting(path),
-        }
-    }
-}
-
 /// Where the password for the server is.
 pub(super) fn password_path() -> SettingPath {
     SettingPath::default().key("server").key("password")
@@ -128,64 +102,12 @@ pub(super) fn password_of_server(is_set: bool, values: &Values) -> Result<Option
     }
 }
 
-const NO_PORT: &str = "it must be a number from 1 to 65535";
-
-fn port(text: &str) -> Option<u16> {
-    // Rust would accept a plus sign too.
-    let is_number = text.bytes().all(|b| b.is_ascii_digit());
-    text.parse().ok().filter(|port| is_number && *port != 0)
-}
-
-/// The settings that are in `setting`. There are none when it is there without a value.
-fn entries<'a>(
-    setting: &'a Setting,
-    path: &SettingPath,
-    problems: &mut Vec<SettingProblem>,
-) -> impl Iterator<Item = (&'a String, &'a Setting)> + use<'a> {
-    let map: Option<&BTreeMap<_, _>> = match &setting.content {
-        SettingContent::Map(settings) => Some(settings),
-        SettingContent::Text(SettingText::Plain(text)) if text.is_empty() => None,
-        SettingContent::Text(_) | SettingContent::List(_) => {
-            problems.push(problem(
-                path.clone(),
-                setting,
-                "it must hold settings by name",
-            ));
-            None
-        }
-    };
-    map.into_iter().flatten()
-}
-
-fn problem(path: SettingPath, setting: &Setting, message: &str) -> SettingProblem {
-    SettingProblem {
-        path,
-        line: setting.line,
-        message: message.to_owned(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-
-    /// The settings as the config crate hands them over before anything is filled in.
-    fn setting(written: &Value) -> Setting {
-        let content = match written {
-            Value::Object(map) => {
-                let map = map.iter().filter(|(key, _)| *key != "kind");
-                SettingContent::Map(map.map(|(k, v)| (k.clone(), setting(v))).collect())
-            }
-            Value::Array(items) => SettingContent::List(items.iter().map(setting).collect()),
-            Value::String(text) if text.contains("${") => SettingContent::Text(SettingText::Open),
-            Value::String(text) => SettingContent::Text(SettingText::Plain(text.clone())),
-            Value::Null => SettingContent::Text(SettingText::Plain(String::new())),
-            other => SettingContent::Text(SettingText::Plain(other.to_string())),
-        };
-        Setting { line: 1, content }
-    }
+    use crate::written::testing::setting;
 
     fn schema() -> Value {
         serde_json::from_str(include_str!("schema.json")).unwrap()

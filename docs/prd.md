@@ -493,8 +493,8 @@ Postgres is the first adapter, because it exercises create, clone and remove.
   the vault say otherwise.
 - **PG-4** (phase 2). A Postgres database can start as a clone of a golden
   copy.
-- **PG-5** (phase 3). An environment can have a Postgres server of its own in
-  a container.
+- **PG-5** (phase 3). An environment can have a Postgres server of its own,
+  which Docker Compose runs.
 
 ### Golden copies
 
@@ -507,15 +507,11 @@ Postgres is the first adapter, because it exercises create, clone and remove.
 
 ### Docker and Compose
 
-The design of this area is open (see section 13). These requirements fix what
-it must achieve.
-
 - **DKR-1** (phase 3). For a service in Docker Compose, each environment gets
   its own copy of the Compose project, with its own project name, host ports
-  and volumes.
+  and volumes. Only the ports that the config names are published.
 - **DKR-2** (phase 3). wtctl does this without editing the developer's
   Compose file.
-- **DKR-3** (phase 3). The same holds for a single container outside Compose.
 - **DKR-5** (phase 3). Containers are started by the CLI. The server may stop
   them when it suspends an environment, and never starts them.
 
@@ -776,6 +772,8 @@ turn comes.
 - Values read from external secret managers.
 - Resources that cannot be isolated, such as a third-party sandbox account,
   handed out to one environment at a time.
+- A single container outside Compose (DKR-3). A short Compose file does the
+  same.
 - Containers that run once and are shared by every environment.
 - Native Windows.
 - A setup command that inspects the repository and proposes a config.
@@ -817,7 +815,6 @@ Each is settled in the OpenSpec change named, not before.
 | --- | --- |
 | How are release binaries built and published? | Phase 1 |
 | How does a namespace isolate a service that cannot be cloned, such as a cache or a broker: its own instance, or a name prefix on a shared one? | The adapter's own change |
-| How are Docker and Compose configured, and how is a Compose project copied without editing the file? | Phase 3 |
 | How does the server decide that a session holding a lease is dead? | Phase 4 |
 | Where does a destroy hook run in an unattended removal, when its worktree no longer exists? | Phase 4 |
 | How does the server tell whether a worktree is in use, when the path it records may be out of date? | Phase 4 |

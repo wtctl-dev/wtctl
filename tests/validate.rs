@@ -123,10 +123,33 @@ resources:
             .code(1)
             .stdout_eq(str![""])
             .stderr_eq(str![[r#"
-error[config_invalid]: [..]wtctl.yaml:5: resources.dev.kind: there is no kind `postgress`; the kinds are: `postgres`
+error[config_invalid]: [..]wtctl.yaml:5: resources.dev.kind: there is no kind `postgress`; the kinds are: `compose`, `postgres`
 
 "#]]);
     }
+}
+
+#[test]
+fn a_reference_can_name_a_port_of_a_compose_file() {
+    let sandbox = Sandbox::new();
+    let project = sandbox.repository("app", "main");
+    let validate = |variable: &str| {
+        let config = format!(
+            "project: w8n3r6ty
+namespace: api
+resources:
+  stack: {{kind: compose, file: compose.yaml, ports: {{db: {{service: pg, port: 5432}}}}}}
+variables: {{DB: '{variable}'}}
+"
+        );
+        fs::write(project.join("wtctl.yaml"), config).unwrap();
+        sandbox.wtctl_in(&project, &["validate"])
+    };
+    validate("${resource.stack.PROJECT}:${api.resource.stack.ports.db}").code(0);
+    validate("${resource.stack.ports.bd}").code(1).stderr_eq(str![[r#"
+error[config_invalid]: [..]wtctl.yaml:5: variables.DB: it refers to `api.resource.stack.ports.bd`, but `stack` has no such output; its outputs are: `PROJECT`, `ports.db`; for the text `${`, write `$${`
+
+"#]]);
 }
 
 #[test]

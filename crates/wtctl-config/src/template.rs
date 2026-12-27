@@ -3,9 +3,11 @@
 use std::mem;
 use std::str::FromStr;
 
-use wtctl_model::{OutputName, ResourceName, SetName, VariableName, VaultName, is_variable_name};
+use wtctl_model::{
+    OutputName, ResourceName, SetName, VariableName, VaultName, is_resource_name, is_variable_name,
+};
 
-use crate::name::{is_kept, is_namespace_name, is_resource_name};
+use crate::name::{is_kept, is_namespace_name};
 
 /// A text in which the values of references are still to be put.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -226,10 +228,15 @@ fn can_name_set(name: &str) -> bool {
 }
 
 impl RelativeOutput {
-    /// Parses a text such as `dev.URL`.
+    /// Parses a text such as `dev.URL` or `stack.ports.db`.
     fn parse(namespace: Option<&str>, text: &str) -> Option<Self> {
         let (resource, output) = text.split_once('.')?;
-        (is_resource_name(resource) && is_variable_name(output)).then(|| Self {
+        let is_output = match output.split_once('.') {
+            None => is_variable_name(output),
+            // The config gives the second part, as it does the name of a resource.
+            Some((group, name)) => is_variable_name(group) && is_resource_name(name),
+        };
+        (is_resource_name(resource) && is_output).then(|| Self {
             namespace: namespace.map(ToOwned::to_owned),
             resource: resource.to_owned(),
             output: output.into(),
@@ -333,6 +340,13 @@ mod tests {
                 "${resource.resource.URL}",
                 vec![output(None, "resource", "URL")],
             ),
+            (
+                "${resource.dev.ports.db}${api.resource.dev.ports.db-2}",
+                vec![
+                    output(None, "dev", "ports.db"),
+                    output(Some("api"), "dev", "ports.db-2"),
+                ],
+            ),
             ("pa$$word$", vec![text("pa$$word$")]),
             ("$A {B} $", vec![text("$A {B} $")]),
             ("$${PORT}", vec![text("${PORT}")]),
@@ -368,7 +382,10 @@ mod tests {
             "resource.dev.",
             "resource..URL",
             "resource.Dev.URL",
-            "resource.dev.ports.db",
+            "resource.dev.ports.",
+            "resource.dev..db",
+            "resource.dev.ports.Db",
+            "resource.dev.ports.db.x",
             "api.resource.dev",
             "api.resource.dev.1ST",
             "api.Dev.URL",

@@ -46,6 +46,17 @@ impl fmt::Display for ResourceName {
     }
 }
 
+/// Whether a resource can have this name. It becomes part of the names of databases and
+/// containers. Some of those ignore case, and Postgres cuts a name at 63 bytes.
+#[must_use]
+pub fn is_resource_name(name: &str) -> bool {
+    name.len() <= 32
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
 /// How far a resource has come.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

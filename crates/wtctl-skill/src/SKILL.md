@@ -1,6 +1,6 @@
 ---
 name: wtctl
-description: Runs the app, its tests and its migrations in the environment that wtctl gives this git worktree, with its own databases, ports and variables. Use it only in a project that has a `wtctl.yaml` or `wtctl.yml`, before you run, test, migrate or seed the app there, when a port or a database is taken, and to change that config. Not for projects without such a file.
+description: Runs the app, its tests and its migrations in the environment that wtctl gives this git worktree, with its own databases, containers, ports and variables. Use it only in a project that has a `wtctl.yaml` or `wtctl.yml`, before you run, test, migrate or seed the app there, when a port or a database is taken, and to change that config. Not for projects without such a file.
 metadata:
   generated-by: wtctl
 ---
@@ -10,7 +10,7 @@ version of your own, remove the line `generated-by`. -->
 
 # wtctl
 
-wtctl gives every git worktree an environment of its own: databases, ports and variables. Other
+wtctl gives every git worktree an environment of its own: databases, containers, ports and variables. Other
 worktrees have theirs, so you can work beside other agents without a clash.
 
 ## Start
@@ -37,6 +37,18 @@ asking. Tell the user only if that fails.
 - When a value of the vault is missing, ask the user to run `wtctl vault set NAME`. Never ask for the
   value itself.
 
+## Containers
+
+When the config has a resource of the kind `compose`, wtctl runs the services of that Compose file for
+this worktree.
+
+- Start them with `wtctl attach`, never with `docker compose up`, which would take the ports and names
+  of another worktree. Run it again when a service does not answer, because its container may have
+  stopped, and after a change to the Compose file. The data stays.
+- Do not remove them with `docker compose down`. That can delete volumes of the user.
+- When a service fails and the config sets `COMPOSE_PROJECT_NAME`, read its logs with
+  `wtctl exec docker compose logs SERVICE`. Otherwise use the command that `wtctl attach` names.
+
 ## Work on something else beside this
 
 - Stay in the worktree that you were started in, and use `wtctl attach` there.
@@ -59,7 +71,7 @@ A resource whose settings changed is created from scratch, without its data.
 ## Finish
 
 - Run `wtctl detach --yes` only when the user says that the task is finished. It deletes the databases
-  of this worktree. Commit your work first: a leased worktree goes back to be used again, and cannot
+  and containers of this worktree, with their data. Commit your work first: a leased worktree goes back to be used again, and cannot
   be while it has uncommitted changes.
 - Run `wtctl cleanup ID` only when the user asks for it.
 

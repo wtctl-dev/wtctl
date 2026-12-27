@@ -51,9 +51,9 @@ impl Declared {
         filled.collect::<Result<_, _>>().map(FilledIn)
     }
 
-    /// The secrets to store for the resource when it is kept, in the `state` it is in. With
-    /// one that is ready, nothing is done, so when they cannot be told, it goes on with
-    /// those it has.
+    /// The secrets to store for the resource when it is kept, in the `state` it is in. One
+    /// that is ready has its values already, so when they cannot be told, it goes on with
+    /// those that are stored.
     pub(super) fn secrets_when_kept(
         &self,
         state: ResourceState,

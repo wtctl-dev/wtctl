@@ -1059,19 +1059,26 @@ fn a_worktree_is_not_attached_when_the_program_of_a_resource_is_missing() {
     let sandbox = Sandbox::new();
     let _server = sandbox.serve(&[]);
     let project = sandbox.repository("app", "main");
-    let config = "project: w8n3r6ty\nnamespace: api\nresources: {dev: {kind: postgres}}\n";
-    fs::write(project.join("wtctl.yaml"), config).unwrap();
-
-    sandbox
-        .wtctl_in(&project, &["attach"])
-        .code(1)
-        .stdout_eq(str![""])
-        .stderr_eq(str![[r#"
-error[resource_failed]: the resource api.dev cannot be created: there is no `psql` on the `PATH`; install the client programs of Postgres
-
-"#]]);
-    assert_eq!(sandbox.state(&project), ("not_attached".to_owned(), None));
-    assert_eq!(sandbox.unmatched(&project), json!([]));
+    for (settings, message) in [
+        (
+            "kind: postgres",
+            "there is no `psql` on the `PATH`; install the client programs of Postgres",
+        ),
+        (
+            "kind: compose, file: compose.yaml",
+            "there is no `docker` on the `PATH`; install Docker with Docker Compose",
+        ),
+    ] {
+        let config =
+            format!("project: w8n3r6ty\nnamespace: api\nresources: {{dev: {{{settings}}}}}\n");
+        fs::write(project.join("wtctl.yaml"), config).unwrap();
+        let expected =
+            format!("error[resource_failed]: the resource api.dev cannot be created: {message}\n");
+        let attach = sandbox.wtctl_in(&project, &["attach"]).code(1);
+        attach.stdout_eq(str![""]).stderr_eq(expected);
+        assert_eq!(sandbox.state(&project), ("not_attached".to_owned(), None));
+        assert_eq!(sandbox.unmatched(&project), json!([]));
+    }
 }
 
 #[test]

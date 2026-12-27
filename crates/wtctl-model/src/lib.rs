@@ -25,6 +25,7 @@ pub use output::{Output, OutputName, Outputs};
 pub use resource::{
     ListedResource, ResourceName, ResourceRecord, ResourceSecret, ResourceState, ResourceText,
     SettingsHash, StoredResource, StoredResourceValue, Uses, WantedResourceValue, affected_by,
+    is_resource_name,
 };
 pub use setting::{Setting, SettingContent, SettingPath, SettingProblem, SettingText, TextSetting};
 pub use value_owner::ValueOwner;

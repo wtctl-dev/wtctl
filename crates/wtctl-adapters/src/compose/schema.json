@@ -1,0 +1,64 @@
+{
+  "description": "Services of its own that a Compose file of the project describes, such as a database or a cache. They run in the background, and `wtctl attach` starts them again when they have stopped. The Compose file stays as it is: wtctl replaces its host ports and its fixed names for each environment.",
+  "type": "object",
+  "properties": {
+    "kind": true,
+    "file": {
+      "description": "The path of the Compose file, relative to the folder of the app. wtctl reads this one only: to add another, such as `compose.override.yaml`, name a file here that includes both.",
+      "type": ["string", "number", "boolean"],
+      "minLength": 1,
+      "not": { "type": "string", "pattern": "^/" },
+      "examples": ["compose.yaml"]
+    },
+    "ports": {
+      "description": "The ports that a program on this machine needs, by a name of your choice. A name holds lower-case letters, digits and hyphens, at most 32, the first of which is a letter. wtctl picks the port of the machine, and `${resource.name.ports.db}` is the one that is called `db` here. Every other port that the Compose file publishes is left unpublished.",
+      "type": ["object", "null"],
+      "propertyNames": { "pattern": "^[a-z][a-z0-9-]{0,31}$" },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "description": "The name of the service in the Compose file.",
+            "type": ["string", "number", "boolean"],
+            "minLength": 1,
+            "examples": ["postgres"]
+          },
+          "port": {
+            "description": "The port that the service listens on inside its container.",
+            "type": ["integer", "string"],
+            "minimum": 1,
+            "maximum": 65535,
+            "pattern": "^([0-9]+|.*\\$\\{.*)$",
+            "examples": [5432]
+          }
+        },
+        "required": ["service", "port"],
+        "additionalProperties": false
+      },
+      "examples": [{ "db": { "service": "postgres", "port": 5432 } }]
+    },
+    "services": {
+      "description": "The services to start, with those that they depend on. Without it, all start that `docker compose up` would start. Leave out the app itself, and a service that does its work and ends.",
+      "type": ["array", "null"],
+      "minItems": 1,
+      "items": { "type": ["string", "number", "boolean"], "minLength": 1 },
+      "examples": [["postgres", "redis"]]
+    },
+    "environment": {
+      "description": "Values for the variables that the Compose file uses, such as `${API_KEY}`. They count more than those of the shell and of the `.env` beside the file, which are there too.",
+      "type": ["object", "null"],
+      "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+      "additionalProperties": { "type": ["string", "number", "boolean", "null"] },
+      "examples": [{ "API_KEY": "${vault.API_KEY}" }]
+    }
+  },
+  "required": ["file"],
+  "additionalProperties": false,
+  "examples": [
+    {
+      "kind": "compose",
+      "file": "compose.yaml",
+      "ports": { "db": { "service": "postgres", "port": 5432 } }
+    }
+  ]
+}

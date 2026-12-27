@@ -454,9 +454,11 @@ and may change until 1.0.
   Supporting a new kind of resource means adding an adapter, not changing the
   core.
 - **RES-2** (phase 1). Every adapter offers the same operations: check whether
-  a resource can be created, create it, and remove it. Creating and removing
-  can be repeated, and finish what was cut short. From phase 2, an adapter can
-  also clone a resource from a golden copy.
+  a resource can be created, create it, give it new values, and remove it. All
+  of these can be repeated, and finish what was cut short. From phase 2, an
+  adapter can also clone a resource from a golden copy. From phase 3, it can
+  also start a resource that has stopped, which keeps the data. `wtctl attach`
+  does this for every resource that is ready.
 - **RES-3** (phase 1). wtctl, and not the adapter, records what an environment
   owns and decides what happens to it. When the settings of a resource change,
   it is removed and created. From phase 2, a resource whose adapter cannot
@@ -491,8 +493,8 @@ Postgres is the first adapter, because it exercises create, clone and remove.
   the vault say otherwise.
 - **PG-4** (phase 2). A Postgres database can start as a clone of a golden
   copy.
-- **PG-5** (phase 3). An environment can have a Postgres server of its own in
-  a container.
+- **PG-5** (phase 3). An environment can have a Postgres server of its own,
+  which Docker Compose runs.
 
 ### Golden copies
 
@@ -505,15 +507,11 @@ Postgres is the first adapter, because it exercises create, clone and remove.
 
 ### Docker and Compose
 
-The design of this area is open (see section 13). These requirements fix what
-it must achieve.
-
 - **DKR-1** (phase 3). For a service in Docker Compose, each environment gets
   its own copy of the Compose project, with its own project name, host ports
-  and volumes.
+  and volumes. Only the ports that the config names are published.
 - **DKR-2** (phase 3). wtctl does this without editing the developer's
   Compose file.
-- **DKR-3** (phase 3). The same holds for a single container outside Compose.
 - **DKR-5** (phase 3). Containers are started by the CLI. The server may stop
   them when it suspends an environment, and never starts them.
 
@@ -719,17 +717,29 @@ wtctl's handling of secrets is for local development only.
 
 ## 10. Roadmap
 
-The order is planned and may change.
+The order is planned and may change. The numbers name the phases and are not the
+order of the work, which is under
+[The order of the work](#the-order-of-the-work).
 
 | Phase | What it delivers |
 | --- | --- |
 | 1. Core | The server with its registry and encrypted vault, starting the server at login, attaching environments to worktrees, the main checkout's environment, the project config with namespaces, variables and their delivery, ports and names, cache and file copying, the CLI, the agent skill, and the Postgres adapter on an existing server. |
 | 2. Leasing, hooks, golden copies and namespace subsets | Pooled worktrees with `wtctl lease`. Hooks. Saving a golden copy and cloning from it, for Postgres. Attaching only some namespaces. `wtctl check`. |
-| 3. Docker and Compose | Containers and Compose projects per environment, and a Postgres server per environment. |
+| 3. Docker Compose | A Compose project per environment, and a Postgres server per environment. |
 | 4. Unattended work | Reclaiming leases, suspending and releasing idle environments, and harness worktree hooks. |
 
 More adapters are added after phase 1 as demand shows, not as a phase of
 their own.
+
+### The order of the work
+
+1. Phase 3, Docker Compose.
+2. Hooks, from phase 2.
+3. What is left of phase 1: the example apps with the test of two agents, the
+   snippet for setup hooks, macOS, and the first release.
+4. The rest of phase 2: golden copies, then `wtctl check`, then attaching only
+   some namespaces.
+5. Phase 4.
 
 ### Phase 1 in detail
 
@@ -746,8 +756,8 @@ their own.
 
 ### Phase 2 in detail
 
-- Leasing is built first, then hooks, and then golden copies and namespace
-  subsets.
+- Leasing is built. Hooks come after Docker Compose, and the rest after the
+  first release.
 - Until there are hooks, a leased worktree's databases are migrated and seeded
   with `wtctl exec`, as after `attach`.
 - A lease ends only with `wtctl detach`. The server reclaims the leases of dead
@@ -762,6 +772,8 @@ turn comes.
 - Values read from external secret managers.
 - Resources that cannot be isolated, such as a third-party sandbox account,
   handed out to one environment at a time.
+- A single container outside Compose (DKR-3). A short Compose file does the
+  same.
 - Containers that run once and are shared by every environment.
 - Native Windows.
 - A setup command that inspects the repository and proposes a config.
@@ -803,7 +815,6 @@ Each is settled in the OpenSpec change named, not before.
 | --- | --- |
 | How are release binaries built and published? | Phase 1 |
 | How does a namespace isolate a service that cannot be cloned, such as a cache or a broker: its own instance, or a name prefix on a shared one? | The adapter's own change |
-| How are Docker and Compose configured, and how is a Compose project copied without editing the file? | Phase 3 |
 | How does the server decide that a session holding a lease is dead? | Phase 4 |
 | Where does a destroy hook run in an unattended removal, when its worktree no longer exists? | Phase 4 |
 | How does the server tell whether a worktree is in use, when the path it records may be out of date? | Phase 4 |

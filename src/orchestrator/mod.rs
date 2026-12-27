@@ -17,12 +17,12 @@ mod vault;
 mod way;
 mod workshop;
 
-pub(crate) use copying::{Copied, Finished, copy};
+pub(crate) use copying::{Copied, Finished, copy, remove_copies};
 pub(crate) use env_files::{EnvFileContent, EnvFileWritten, NotWritten, write_env_files};
 pub(crate) use kinds::AdapterKinds;
 pub(crate) use resources::{
-    Action, Leftover, NotSetUp, Outcome, Prepared, Reason, Records, Removed, Report, Resources,
-    Unremovable,
+    Action, Folders, Leftover, NotSetUp, Outcome, Prepared, Reason, Records, Removed, Report,
+    Resources, Unremovable,
 };
 pub(crate) use rotate::{NotRotated, ValueRecords};
 pub(crate) use settings::{SettingsError, declared, missing_for_resources};

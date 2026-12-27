@@ -5,6 +5,8 @@ mod server;
 mod settings;
 mod statements;
 
+use std::path::Path;
+
 use serde::{Deserialize, Serialize};
 use wtctl_model::{
     Generator, Output, OutputName, Outputs, Setting, SettingPath, SettingProblem, TextLength,
@@ -108,7 +110,7 @@ impl Adapter for Postgres {
         format!("the database and the role `{name}` on the server {server}")
     }
 
-    async fn check(&self, settings: &Settings, values: &Values) -> Result<(), Failure> {
+    async fn check(&self, settings: &Settings, values: &Values, _: &Path) -> Result<(), Failure> {
         if values.later.is_empty() {
             Server::reach(settings.login(values)?).await.map(drop)
         } else {
@@ -121,6 +123,7 @@ impl Adapter for Postgres {
         settings: &Settings,
         values: &Values,
         name: &str,
+        _: &Path,
     ) -> Result<Plan<Record>, Failure> {
         Ok(Plan {
             record: Record {
@@ -138,14 +141,14 @@ impl Adapter for Postgres {
         })
     }
 
-    async fn create(&self, record: &Record, values: &Values) -> Result<(), Failure> {
+    async fn create(&self, record: &Record, values: &Values, _: &Path) -> Result<(), Failure> {
         record.set_role(values).await?;
         let script = statements::create_database(&record.name);
         record.login(values)?.run(MAINTENANCE, &script).await?;
         record.try_as_app(values).await
     }
 
-    async fn renew(&self, record: &Record, values: &Values) -> Result<(), Failure> {
+    async fn renew(&self, record: &Record, values: &Values, _: &Path) -> Result<(), Failure> {
         record.set_role(values).await?;
         record.try_as_app(values).await
     }

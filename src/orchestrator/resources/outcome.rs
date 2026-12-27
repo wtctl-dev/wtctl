@@ -118,6 +118,11 @@ pub(crate) enum NotSetUp<E> {
         resource: ResourceName,
         reason: Failure,
     },
+    /// It stays ready, although its data can be gone.
+    NotStarted {
+        resource: ResourceName,
+        reason: Failure,
+    },
     /// It is there, and may still have its old values.
     NotRenewed {
         resource: ResourceName,

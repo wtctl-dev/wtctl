@@ -47,7 +47,7 @@ pub(super) async fn rotate(args: args::Rotate) -> Result<Rotate, Error> {
     check(&scope, &generated, &in_force)?;
 
     let InForce { config, .. } = in_force;
-    let rotation = resources::rotate(config.clone(), &environment, &scope).await?;
+    let rotation = resources::rotate(&root, config.clone(), &environment, &scope).await?;
     // A file can hold a value of any namespace.
     let written = env_files::write(&root, &config, &environment).await;
     let EnvFiles { files, left_out } =

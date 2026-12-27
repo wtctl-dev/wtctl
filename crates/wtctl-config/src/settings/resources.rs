@@ -4,12 +4,11 @@ use std::fmt;
 use serde::Deserialize;
 use serde::de::{DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_saphyr::Spanned;
-use wtctl_model::{Setting, SettingContent, SettingProblem, TextSetting};
+use wtctl_model::{Setting, SettingContent, SettingProblem, TextSetting, is_resource_name};
 
 use super::report::{Place, Report};
 use super::section::{Section, section, section_of, text};
 use super::shape::Shape;
-use crate::name::is_resource_name;
 use crate::{Problem, Resource, Template};
 
 /// A resource as a config declares it.

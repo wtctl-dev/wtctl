@@ -46,6 +46,21 @@ struct Resource {
     action: Action,
 }
 
+/// Why `set_up` failed, and what it had copied into the worktree by then.
+pub(super) struct Failed {
+    pub(super) error: Error,
+    pub(super) copies: Vec<Copy>,
+}
+
+impl From<Error> for Failed {
+    fn from(error: Error) -> Self {
+        Self {
+            error,
+            copies: Vec::new(),
+        }
+    }
+}
+
 /// `file` is a config to use from now on, and `go_back` ends the use of one.
 pub(super) async fn attach(
     even_a_copy: bool,
@@ -68,7 +83,9 @@ pub(super) async fn attach(
         None => before,
     };
     let in_force = config::in_force(&root, config).await?;
-    set_up(&root, &state, config, &in_force).await
+    let attached = set_up(&root, &state, config, &in_force).await;
+    // The next run keeps the copies.
+    attached.map_err(|failed| failed.error)
 }
 
 /// Gives a worktree an environment, or brings the one it has in line with the config. `config`
@@ -78,7 +95,7 @@ pub(super) async fn set_up(
     state: &State,
     config: Option<&Path>,
     in_force: &InForce,
-) -> Result<Attach, Error> {
+) -> Result<Attach, Failed> {
     let before = state.config();
     // This comes before anything is made, so that nothing is left behind when it
     // fails.
@@ -97,20 +114,23 @@ pub(super) async fn set_up(
         let (environment, prepared) = worktree.create().await?;
         (environment, true, prepared)
     };
+    // A resource can need a copied file, such as `.env`, when it is created.
+    let Copies {
+        made: copies,
+        warnings: not_copied,
+    } = copies::copy(root, in_force).await;
     let report = match resources::set_up(&in_force.config.project, &environment, prepared).await {
         Ok(report) => report,
         Err(error) => {
             if created {
                 go_back_if_unused(root, environment, before).await;
             }
-            return Err(error);
+            return Err(Failed {
+                error: error.after(not_copied),
+                copies,
+            });
         }
     };
-
-    let Copies {
-        made: copies,
-        warnings: not_copied,
-    } = copies::copy(root, in_force).await;
 
     let mut warnings: Vec<_> = missing.iter().map(Warning::from).collect();
     warnings.extend(report.leftovers.iter().map(Warning::from));
@@ -124,7 +144,10 @@ pub(super) async fn set_up(
         Err(error) => {
             // A failure has no result that could say what is gone.
             let removed = report.removed.iter().map(Warning::from);
-            return Err(error.after(removed.chain(warnings).collect()));
+            return Err(Failed {
+                error: error.after(removed.chain(warnings).collect()),
+                copies,
+            });
         }
     };
     warnings.sort_by(|a, b| a.name.cmp(&b.name));
@@ -208,7 +231,7 @@ impl Worktree<'_> {
         if let Some(draft) = draft {
             draft.finish(environment, self.config)?;
         }
-        resources::prepare(self.in_force, environment, made).await
+        resources::prepare(self.root, self.in_force, environment, made).await
     }
 
     /// Gives the worktree a new environment, and returns its ID with what there is to do for
@@ -229,7 +252,7 @@ impl Worktree<'_> {
         };
         let prepared = async {
             let made = self.make_values(&environment).await?;
-            resources::prepare(self.in_force, &environment, made).await
+            resources::prepare(self.root, self.in_force, &environment, made).await
         };
         let finished = match prepared.await {
             Ok(prepared) => draft.finish(&environment, self.config).map(|()| prepared),

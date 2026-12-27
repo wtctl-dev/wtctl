@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use wtctl_adapters::{Failure, Plan};
+use wtctl_adapters::{Effect, Failure, Plan};
 use wtctl_model::{
     Id, ResourceName, ResourceRecord, ResourceSecret, ResourceState, SettingsHash, StoredResource,
     StoredResourceValue, Uses,
@@ -9,13 +9,15 @@ use wtctl_model::{
 use super::given::Given;
 use super::order::{Linked, sorted};
 use super::{
-    Action, Declared, Details, Leftover, NotSetUp, Reason, Records, Removed, Report, Resources,
+    Action, Declared, Details, Folders, Leftover, NotSetUp, Reason, Records, Removed, Report,
+    Resources,
 };
 
 /// What there is to do, after a look at what there is. Nothing is changed yet.
 pub(crate) struct Prepared {
     steps: Vec<Step>,
     stale: Vec<Stale>,
+    folders: Folders,
 }
 
 /// What there is to do for a resource that the config asks for.
@@ -52,23 +54,24 @@ impl<R: Records> Resources<R> {
     pub(crate) async fn prepare(
         &self,
         declared: Vec<Declared>,
+        folders: Folders,
     ) -> Result<Prepared, NotSetUp<R::Error>> {
         let recorded = self.records.read().await.map_err(NotSetUp::Records)?;
-        let prepared = compare(declared, recorded);
+        let (steps, stale) = compare(declared, recorded);
 
         // Each step comes after those whose outputs it can use, and sees them as `set_up`
         // will leave them.
         let mut given = Given::new(&self.adapters);
-        for step in &prepared.steps {
+        for step in &steps {
             match step {
                 // One that is recorded is not checked. Its server was chosen when it was
                 // begun, and the settings could lead to another one by now.
                 Step::Create { declared, .. } => {
                     let not_created = not_created(&declared.name);
                     let values = declared.fill(&given).map_err(&not_created)?.values();
-                    let checked = self
-                        .adapters
-                        .check(&declared.kind, &declared.settings, &values);
+                    let folder = folders.of(&declared.name).map_err(&not_created)?;
+                    let (kind, settings) = (&declared.kind, &declared.settings);
+                    let checked = self.adapters.check(kind, settings, &values, folder);
                     checked.await.map_err(&not_created)?;
                 }
                 Step::Keep {
@@ -87,7 +90,11 @@ impl<R: Records> Resources<R> {
                 }
             }
         }
-        Ok(prepared)
+        Ok(Prepared {
+            steps,
+            stale,
+            folders,
+        })
     }
 
     /// Brings the resources of the environment in line with those that the config asks
@@ -97,7 +104,11 @@ impl<R: Records> Resources<R> {
         &self,
         project: &Id,
         environment: &Id,
-        Prepared { steps, stale }: Prepared,
+        Prepared {
+            steps,
+            stale,
+            folders,
+        }: Prepared,
         report: &mut Report,
     ) -> Result<(), NotSetUp<R::Error>> {
         for Stale { stored, reason } in stale {
@@ -126,7 +137,8 @@ impl<R: Records> Resources<R> {
                 Step::Create { declared, action } => {
                     is_any_new = true;
                     let name = declared.name.outside(project, environment);
-                    (self.record(declared, &name, &given).await?, action)
+                    let recorded = self.record(declared, &name, &given, &folders);
+                    (recorded.await?, action)
                 }
                 Step::Keep {
                     mut stored,
@@ -148,9 +160,8 @@ impl<R: Records> Resources<R> {
                     (*stored, action)
                 }
             };
-            if action != Action::Kept {
-                self.finish(&stored, &mut report.leftovers).await?;
-            }
+            let leftovers = &mut report.leftovers;
+            self.finish(&stored, &folders, leftovers).await?;
             let ResourceRecord { name, kind, .. } = &stored.record;
             report.add(name.clone(), kind.clone(), action);
             given.add(stored);
@@ -172,11 +183,14 @@ impl<R: Records> Resources<R> {
         declared: Declared,
         name: &str,
         given: &Given<'_>,
+        folders: &Folders,
     ) -> Result<StoredResource, NotSetUp<R::Error>> {
         let not_created = not_created(&declared.name);
         let filled = declared.fill(given).map_err(&not_created)?;
         let (kind, values) = (&declared.kind, filled.values());
-        let planned = self.adapters.plan(kind, &declared.settings, &values, name);
+        let folder = folders.of(&declared.name).map_err(&not_created)?;
+        let settings = &declared.settings;
+        let planned = self.adapters.plan(kind, settings, &values, name, folder);
         let Plan { record, wanted } = planned.await.map_err(&not_created)?;
         let details = Details::new(record, &declared).to_json();
         let details = details.map_err(&not_created)?;
@@ -220,33 +234,44 @@ impl<R: Records> Resources<R> {
     }
 
     /// Carries out the operation that was begun with the resource, from what is stored of it
-    /// alone. With one that is ready, there is nothing to do.
+    /// and the files of the worktree. One that is ready is started, in case it has stopped.
     pub(super) async fn finish(
         &self,
         stored: &StoredResource,
+        folders: &Folders,
         leftovers: &mut Vec<Leftover>,
     ) -> Result<(), NotSetUp<R::Error>> {
         let ResourceRecord { name, kind, .. } = &stored.record;
         let done = async {
             let details = Details::read(&stored.record)?;
             let (record, values) = (&details.record, details.values(stored));
+            let (adapters, folder) = (&self.adapters, folders.of(name)?);
             match stored.state {
-                ResourceState::Ready => Ok(()),
-                ResourceState::Creating => self.adapters.create(kind, record, &values).await,
-                ResourceState::Renewing => self.adapters.renew(kind, record, &values).await,
-            }
+                ResourceState::Ready => return adapters.start(kind, record, &values, folder).await,
+                ResourceState::Creating => adapters.create(kind, record, &values, folder).await,
+                ResourceState::Renewing => adapters.renew(kind, record, &values, folder).await,
+            }?;
+            Ok(Effect::Changed)
         };
         match done.await {
-            Ok(()) => {
-                let finished = self.records.finish(name).await;
-                if finished.map_err(NotSetUp::Records)? {
+            // Nothing of it can have come back. Without a record, another `attach` may be
+            // creating it anew under the same name, and that one has to stay.
+            Ok(Effect::Nothing) => return Ok(()),
+            Ok(Effect::Changed) => {
+                let is_recorded = match stored.state {
+                    // `rotate` can have called it unfinished meanwhile, and that has to stay.
+                    ResourceState::Ready => self.is_recorded(name).await,
+                    ResourceState::Creating | ResourceState::Renewing => {
+                        self.records.finish(name).await
+                    }
+                };
+                if is_recorded.map_err(NotSetUp::Records)? {
                     return Ok(());
                 }
             }
             Err(reason) => {
                 // When the server does not answer, the reason is still worth more.
-                let recorded = self.records.read().await;
-                if recorded.map_or(true, |all| all.iter().any(|r| r.record.name == *name)) {
+                if self.is_recorded(name).await.unwrap_or(true) {
                     return Err(not_finished(stored)(reason));
                 }
             }
@@ -258,6 +283,11 @@ impl<R: Records> Resources<R> {
             Err(whole) => leftovers.push(Leftover::Whole(whole)),
         }
         Err(NotSetUp::EnvironmentGone)
+    }
+
+    async fn is_recorded(&self, name: &ResourceName) -> Result<bool, R::Error> {
+        let recorded = self.records.read().await?;
+        Ok(recorded.iter().any(|stored| stored.record.name == *name))
     }
 }
 
@@ -285,9 +315,8 @@ pub(super) fn not_finished<E>(stored: &StoredResource) -> impl Fn(Failure) -> No
     move |reason| {
         let resource = resource.clone();
         match state {
-            ResourceState::Ready | ResourceState::Creating => {
-                NotSetUp::NotCreated { resource, reason }
-            }
+            ResourceState::Ready => NotSetUp::NotStarted { resource, reason },
+            ResourceState::Creating => NotSetUp::NotCreated { resource, reason },
             ResourceState::Renewing => NotSetUp::NotRenewed { resource, reason },
         }
     }
@@ -295,7 +324,7 @@ pub(super) fn not_finished<E>(stored: &StoredResource) -> impl Fn(Failure) -> No
 
 /// Finds out what there is to do, and before that, what there is to remove. Each is in its
 /// order.
-fn compare(declared: Vec<Declared>, recorded: Vec<StoredResource>) -> Prepared {
+fn compare(declared: Vec<Declared>, recorded: Vec<StoredResource>) -> (Vec<Step>, Vec<Stale>) {
     let recorded = recorded.into_iter();
     let mut recorded: BTreeMap<_, _> = recorded
         .map(|stored| (stored.record.name.clone(), stored))
@@ -328,7 +357,7 @@ fn compare(declared: Vec<Declared>, recorded: Vec<StoredResource>) -> Prepared {
     }));
     let mut stale = sorted(stale);
     stale.reverse();
-    Prepared { steps, stale }
+    (steps, stale)
 }
 
 #[cfg(test)]
@@ -445,6 +474,83 @@ mod tests {
             assert_eq!(world.recorded().await, ready);
             assert_eq!(world.files().len(), 3, "{:?}", world.files());
         }
+    }
+
+    #[tokio::test]
+    async fn resources_that_have_stopped_are_started_in_order_and_keep_their_data() {
+        let two = || three().split_off(1);
+        let files = ["local/api_dev", "local/api_pg"];
+        let world = World::new().await;
+        world.set_up(two()).await.unwrap();
+        for file in files {
+            world.add_data(file, "of the app");
+        }
+        let running = files.map(|file| world.content(file));
+        for file in files {
+            world.stop(file);
+        }
+        let stopped = files.map(|file| world.content(file));
+        world.take_log();
+
+        // `api.dev` uses the one that cannot be started.
+        world.fail(FakeStep::Start, "api_pg");
+        let (report, error) = *world.set_up(two()).await.unwrap_err();
+        assert!(
+            matches!(&error, NotSetUp::NotStarted { resource, reason }
+                if *resource == name("api.pg") && reason.to_string() == "no Start"),
+            "{error:?}"
+        );
+        assert_eq!(report, Report::default());
+        assert_eq!(world.recorded().await, ["api.dev ready", "api.pg ready"]);
+        assert_eq!(files.map(|file| world.content(file)), stopped);
+
+        // `web.dev` is new, and uses both.
+        let report = world.set_up(three()).await.unwrap();
+        let expected = ["api.dev kept", "api.pg kept", "web.dev created"];
+        assert_eq!(actions(&report), expected);
+        let log = [
+            "start api_pg",
+            "start api_dev",
+            "plan web_dev",
+            "create web_dev",
+        ];
+        assert_eq!(world.take_log(), log);
+        assert_eq!(files.map(|file| world.content(file)), running);
+    }
+
+    #[tokio::test]
+    async fn a_running_resource_that_another_attach_makes_anew_is_left_alone() {
+        let world = World::new().await;
+        world.set_up(dev("1")).await.unwrap();
+        let [stored] = world.stored().await.try_into().unwrap();
+        // The other one has removed the old one, and has not recorded the new one yet.
+        let records = &world.resources.records;
+        records.forget(&name("api.dev")).await.unwrap();
+
+        let mut leftovers = Vec::new();
+        let folders = world.folders();
+        let finished = world.resources.finish(&stored, &folders, &mut leftovers);
+        finished.await.unwrap();
+        assert_eq!(world.files(), ["local/api_dev"]);
+    }
+
+    #[tokio::test]
+    async fn a_resource_uses_the_files_of_the_worktree_and_is_removed_without_it() {
+        let world = World::new().await;
+        let dev = || vec![declared("api.dev", json!({"file": "seed"}), &[])];
+        world.write("apps/api/seed", "first");
+        world.set_up(dev()).await.unwrap();
+        assert!(world.content("local/api_dev").ends_with("\nfile first"));
+
+        world.move_worktree();
+        world.write("apps/api/seed", "second");
+        let report = world.set_up(dev()).await.unwrap();
+        assert_eq!(actions(&report), ["api.dev kept"]);
+        assert!(world.content("local/api_dev").ends_with("\nfile second"));
+
+        world.delete_worktree();
+        assert_eq!(world.take_down().await.unwrap(), []);
+        assert_eq!(world.files(), NOTHING);
     }
 
     #[tokio::test]
@@ -672,8 +778,20 @@ mod tests {
         world.fail(FakeStep::CreateHalf, "api_dev");
         world.meanwhile("read", Event::RemoveEnvironment);
         let mut leftovers = Vec::new();
-        let finished = world.resources.finish(&stored, &mut leftovers).await;
-        assert!(matches!(finished, Err(NotSetUp::EnvironmentGone)));
+        let folders = world.folders();
+        let finished = world.resources.finish(&stored, &folders, &mut leftovers);
+        assert!(matches!(finished.await, Err(NotSetUp::EnvironmentGone)));
+        assert_eq!(world.files(), NOTHING);
+        assert_eq!(leftovers, []);
+
+        // Starting a resource can bring back what the other command has removed.
+        let world = World::new().await;
+        world.set_up(dev("1")).await.unwrap();
+        world.stop("local/api_dev");
+        let [stored] = world.stored().await.try_into().unwrap();
+        world.meanwhile("read", Event::RemoveEnvironment);
+        let finished = world.resources.finish(&stored, &folders, &mut leftovers);
+        assert!(matches!(finished.await, Err(NotSetUp::EnvironmentGone)));
         assert_eq!(world.files(), NOTHING);
         assert_eq!(leftovers, []);
     }

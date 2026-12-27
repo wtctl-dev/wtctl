@@ -176,10 +176,10 @@ its place. This section says where tests go and how they run.
   | Feature | Needs | Run with |
   | --- | --- | --- |
   | `test-postgres` | A Postgres server and `psql` | `scripts/test-postgres.sh`, which starts a server in Docker, or `cargo test --features test-postgres` |
-  | `test-docker` | Docker | `cargo test --features test-docker` |
+  | `test-compose` | Docker with Docker Compose | `cargo test --features test-compose` |
   | `test-apps` | The example apps' toolchains | `cargo test --features test-apps` |
 
-  Features combine, so Postgres tests can run without Docker tests and the
+  Features combine, so Postgres tests can run without Compose tests and the
   other way round.
 - **A tagged test never skips.** If its feature is on and its service cannot
   be reached, it fails.

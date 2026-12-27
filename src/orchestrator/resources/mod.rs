@@ -5,6 +5,7 @@
 
 mod declared;
 mod details;
+mod folders;
 mod given;
 mod hash;
 mod order;
@@ -23,6 +24,7 @@ use wtctl_model::{Outputs, ResourceName, StoredResource};
 
 pub(crate) use declared::{Declared, Fragment, Named};
 use details::Details;
+pub(crate) use folders::Folders;
 pub(crate) use outcome::{
     Action, Leftover, NotSetUp, Outcome, Reason, Removed, Report, Unremovable,
 };

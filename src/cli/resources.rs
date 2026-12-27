@@ -1,6 +1,7 @@
 //! What the commands do with the resources of an environment.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use wtctl_adapters::{Adapters, Failure};
 use wtctl_config::Config;
@@ -10,7 +11,7 @@ use super::client::{self, EnvironmentRecords, Removal};
 use super::error::Error;
 use super::output::Warning;
 use crate::orchestrator::{
-    self, Leftover, NoVaultValue, NotRotated, NotSetUp, Prepared, Reason, Removed, Report,
+    self, Folders, Leftover, NoVaultValue, NotRotated, NotSetUp, Prepared, Reason, Removed, Report,
     Resources, SettingsError, Sources, Unremovable,
 };
 
@@ -28,6 +29,7 @@ pub(super) fn require_values(config: &Config, gaps: &[NoVaultValue]) -> Result<(
 /// Fills in the resources of the config, and finds out what there is to do for them.
 /// `generated` are the values of the variables.
 pub(super) async fn prepare(
+    root: &Path,
     config: &Config,
     environment: &str,
     generated: Vec<GeneratedValue>,
@@ -51,7 +53,8 @@ pub(super) async fn prepare(
         shell: |name: &str| std::env::var_os(name),
     };
     let declared = orchestrator::declared(config, &resources.adapters, &sources)?;
-    Ok(resources.prepare(declared).await?)
+    let folders = Folders::new(root, config);
+    Ok(resources.prepare(declared, folders).await?)
 }
 
 /// Brings the resources of the environment in line with those that the config asks for.
@@ -77,6 +80,7 @@ pub(super) async fn set_up(
 /// Replaces the generated values in the scope, and gives them to the resources that need
 /// them.
 pub(super) async fn rotate(
+    root: &Path,
     config: Config,
     environment: &str,
     scope: &Scope,
@@ -84,7 +88,7 @@ pub(super) async fn rotate(
     let mut leftovers = Vec::new();
     let resources = of(environment);
     let shell = |name: &str| std::env::var_os(name);
-    let rotated = resources.rotate(config, scope, environment, shell, &mut leftovers);
+    let rotated = resources.rotate(config, scope, environment, root, shell, &mut leftovers);
     let rotated = rotated.await;
     rotated.map_err(|error| Error::from(error).after(leftovers.iter().map(Warning::from).collect()))
 }
@@ -124,6 +128,11 @@ impl From<NotSetUp<Self>> for Error {
             NotSetUp::NotCreated { resource, reason } => Self::ResourceFailed(format!(
                 "the resource {resource} cannot be created: {reason}"
             )),
+            NotSetUp::NotStarted { resource, reason } => Self::ResourceFailed(format!(
+                "the resource {resource} cannot be started: {reason}; run `wtctl attach` to \
+                 try again, or `wtctl detach` before it to start afresh, without any data of this \
+                 environment"
+            )),
             NotSetUp::NotRenewed { resource, reason } => Self::ResourceFailed(format!(
                 "the resource {resource} may not have its new values yet: {reason}; run \
                  `wtctl attach` to finish it"
@@ -147,7 +156,8 @@ impl From<NotRotated<Self>> for Error {
             NotRotated::AttachFirst { resource, reason } => Self::ResourceFailed(format!(
                 "nothing was replaced, because the resource {resource} cannot be given a new \
                  value: {reason}; run `wtctl attach` first, which creates a resource from \
-                 scratch when its settings have changed"
+                 scratch when its settings have changed, and removes it with its data when the \
+                 config no longer has it"
             )),
             NotRotated::Settings(error) => error.into(),
             NotRotated::Resources(error) => error.into(),

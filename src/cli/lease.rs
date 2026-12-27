@@ -4,9 +4,10 @@ use std::path::Path;
 use serde::Serialize;
 
 use super::args;
-use super::attach::{self, Attach};
+use super::attach::{self, Attach, Failed};
 use super::client;
 use super::config::{self, Committed};
+use super::copies;
 use super::error::Error;
 use super::folder::{self, Claim};
 use super::git::{self, Branch, Checkout, Listed, MainCheckout};
@@ -69,7 +70,7 @@ pub(super) async fn lease(branch: &str, from: Option<&str>) -> Result<Lease, Err
 
     let attach = match set_up(&free, branch, committed).await {
         Ok(attach) => attach,
-        Err(error) => return Err(go_back(&free.worktree, branch, &source, error).await),
+        Err(failed) => return Err(go_back(&free.worktree, branch, &source, failed).await),
     };
     Ok(Lease {
         attach,
@@ -187,7 +188,7 @@ async fn check_out(free: &Free, branch: &str, source: &Source) -> Result<(), Err
 }
 
 /// Attaches the worktree. This looks at the files in it, so the branch has to be there.
-async fn set_up(free: &Free, branch: &str, committed: Committed) -> Result<Attach, Error> {
+async fn set_up(free: &Free, branch: &str, committed: Committed) -> Result<Attach, Failed> {
     let root = &free.worktree.root;
     config::require_base_branch(root, branch, &committed.branch).await?;
     // What one branch ignores, another one may not.
@@ -209,13 +210,17 @@ async fn set_up(free: &Free, branch: &str, committed: Committed) -> Result<Attac
             attach.warn(warning);
             Ok(attach)
         }
-        Err(error) => Err(error.after(warning.into_iter().collect())),
+        Err(Failed { error, copies }) => Err(Failed {
+            error: error.after(warning.into_iter().collect()),
+            copies,
+        }),
     }
 }
 
 /// Makes the worktree free again after a failure, and deletes the branch if it is new. From the
 /// environment on, everything stays, and the error says how to go on.
-async fn go_back(worktree: &Pooled, branch: &str, source: &Source, error: Error) -> Error {
+async fn go_back(worktree: &Pooled, branch: &str, source: &Source, failed: Failed) -> Error {
+    let Failed { error, copies } = failed;
     let root = &worktree.root;
     if !matches!(folder::read(root), Ok(Claim::NoEnvironment)) {
         return Error::LeasedOnly {
@@ -224,6 +229,9 @@ async fn go_back(worktree: &Pooled, branch: &str, source: &Source, error: Error)
             source: Box::new(error),
         };
     }
+    // The branch may not ignore them. They would count as unfinished work then, and nobody would
+    // get the worktree again.
+    copies::remove(root, copies).await;
     undo(worktree, branch, source).await;
     error
 }

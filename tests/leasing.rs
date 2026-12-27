@@ -525,6 +525,49 @@ fn a_lease_that_fails_late_can_be_gone_on_with() {
     assert_eq!(status["branch"], "login-page");
 }
 
+/// The database passes its check, and then nothing of it can be recorded.
+#[test]
+fn a_lease_that_gives_the_worktree_back_removes_only_what_it_has_copied() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let main = sandbox.project("copy: [.env, node_modules/]\nresources: {dev: {kind: postgres}}\n");
+    // The branches do not have this yet, so git does not ignore `.env` there.
+    fs::write(main.join(".gitignore"), "node_modules/\n.env\n").unwrap();
+    fs::write(main.join(".env"), "A=1").unwrap();
+    fs::create_dir(main.join("node_modules")).unwrap();
+    fs::write(main.join("node_modules/new"), "").unwrap();
+    // It works once in each command.
+    let used = sandbox.path.join("used");
+    let psql = sandbox.bin().join("psql");
+    let script = format!(
+        "#!/bin/sh\nif [ -e '{used}' ]; then echo 'no more' >&2; exit 1; fi\n: > '{used}'\n\
+         printf '%s\\n' localhost 5432 postgres 170000 on\n",
+        used = used.display()
+    );
+    fs::write(&psql, script).unwrap();
+    fs::set_permissions(&psql, Permissions::from_mode(0o755)).unwrap();
+    let worktree = main.join(".wtctl/worktrees/shop-1");
+    let fail = |branch: &str| {
+        let (code, message) = sandbox.error(&main, &["lease", branch]);
+        assert_eq!(code, "resource_failed");
+        assert!(message.ends_with("no more"), "{message}");
+        fs::remove_file(&used).unwrap();
+        let pool = json!({"shop": null, "shop-1": "free"});
+        assert_eq!(sandbox.pool(&main), pool);
+        assert!(!worktree.join(".env").exists());
+    };
+
+    fail("a");
+    assert!(!worktree.join("node_modules").exists());
+
+    fs::create_dir(worktree.join("node_modules")).unwrap();
+    fs::write(worktree.join("node_modules/old"), "mine").unwrap();
+    fail("b");
+    let old = fs::read_to_string(worktree.join("node_modules/old")).unwrap();
+    assert_eq!(old, "mine");
+    assert!(!worktree.join("node_modules/new").exists());
+}
+
 #[test]
 fn what_was_cut_short_is_gone_on_with() {
     let sandbox = Sandbox::new();

@@ -205,13 +205,27 @@ SHALL warn about that. In both cases it SHALL succeed.
 - **AND** a warning names `target` and the reason
 - **AND** the space that was taken for `target` is free again
 
-### Requirement: Copying comes last
-`attach` SHALL copy after every resource is ready. When it fails before that, it SHALL copy
-nothing.
+### Requirement: Copying comes before the resources
+`attach` SHALL copy after it has checked the resources, and before it creates, renews or removes one.
+When a check fails, it SHALL copy nothing. When it fails after that, what was copied SHALL stay, unless
+`lease` gives the worktree back to the pool, and the warnings about copying SHALL be shown.
+
+#### Scenario: A check fails
+- **WHEN** a resource needs a program that is missing, `copy` selects `.env`, and `wtctl attach` is run
+- **THEN** the command fails, and the worktree has no `.env`
 
 #### Scenario: A resource cannot be created
-- **WHEN** a resource cannot be created, `copy` selects `.env`, and `wtctl attach` is run
-- **THEN** the command fails, and the worktree has no `.env`
+- **WHEN** the check of a resource succeeds, the resource cannot be created, `copy` selects `.env`, and
+  `wtctl attach` is run
+- **THEN** the command fails, and the worktree has the `.env`
+
+#### Scenario: A resource reads a copied file
+- **WHEN** creating a resource needs `.env`, `copy` selects it, and `wtctl attach` is run in a new worktree
+- **THEN** the command succeeds
+
+#### Scenario: Something was not copied
+- **WHEN** a file that `copy` selects cannot be copied, and then a resource cannot be created
+- **THEN** the command fails for the resource, and a line on standard error names the file
 
 ### Requirement: Copies in the JSON of attach
 In JSON, `data` of `wtctl attach` SHALL also hold `copies`, a list of objects with the strings

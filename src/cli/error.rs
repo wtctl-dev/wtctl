@@ -259,14 +259,21 @@ pub(super) enum Advice {
 
 impl Error {
     /// The same failure, with what a person has to know of what came before it.
-    pub(super) fn after(self, warnings: Vec<Warning>) -> Self {
+    pub(super) fn after(self, mut warnings: Vec<Warning>) -> Self {
         if warnings.is_empty() {
             return self;
         }
-        Self::AfterWarnings {
-            warnings,
-            source: Box::new(self),
-        }
+        let source = if let Self::AfterWarnings {
+            warnings: later,
+            source,
+        } = self
+        {
+            warnings.extend(later);
+            source
+        } else {
+            Box::new(self)
+        };
+        Self::AfterWarnings { warnings, source }
     }
 
     pub(super) fn warnings(&self) -> &[Warning] {
@@ -486,6 +493,18 @@ mod tests {
              the vault has no value PG_ADMIN; store it with \
              `wtctl vault set PG_ADMIN`"
         );
+    }
+
+    #[test]
+    fn a_failure_keeps_the_warnings_of_each_step() {
+        let warning = |name: &str| Warning {
+            name: name.to_owned(),
+            message: String::new(),
+        };
+        let error = Error::NoFreePort.after(vec![warning("second")]);
+        let error = error.after(vec![warning("first")]);
+        let names: Vec<_> = error.warnings().iter().map(|w| w.name.as_str()).collect();
+        assert_eq!(names, ["first", "second"]);
     }
 
     /// A script must learn what was removed, whatever ended the command.

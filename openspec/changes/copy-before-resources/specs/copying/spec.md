@@ -9,8 +9,8 @@
 
 ### Requirement: Copying comes before the resources
 `attach` SHALL copy after it has checked the resources, and before it creates, renews or removes one.
-When a check fails, it SHALL copy nothing. When it fails after that, what was copied SHALL stay, and the
-warnings about copying SHALL be shown.
+When a check fails, it SHALL copy nothing. When it fails after that, what was copied SHALL stay, unless
+`lease` gives the worktree back to the pool, and the warnings about copying SHALL be shown.
 
 #### Scenario: A check fails
 - **WHEN** a resource needs a program that is missing, `copy` selects `.env`, and `wtctl attach` is run

@@ -20,6 +20,9 @@ use crate::orchestrator::{self, Copied, Finished, Workshop};
 pub(super) struct Copy {
     /// It starts at the root of the worktree.
     path: String,
+    /// The same path, also when it is not text.
+    #[serde(skip)]
+    item: PathBuf,
     action: Action,
     /// What lists it: a namespace, or `.worktreeinclude`.
     from: String,
@@ -76,6 +79,13 @@ pub(super) async fn copy(root: &Path, in_force: &InForce) -> Copies {
             }],
         },
     }
+}
+
+/// Removes what was copied. What the worktree had before stays.
+pub(super) async fn remove(root: &Path, copies: Vec<Copy>) {
+    let new = copies.into_iter().filter(|copy| !copy.is_kept());
+    let items = new.map(|copy| copy.item).collect();
+    orchestrator::remove_copies(root.to_owned(), items).await;
 }
 
 async fn copy_selected(root: &Path, in_force: &InForce) -> Result<Copies, CannotCopy> {
@@ -144,6 +154,7 @@ async fn copy_selected(root: &Path, in_force: &InForce) -> Result<Copies, Cannot
                 path,
                 action: outcome.into(),
                 from: sources[&item].to_owned(),
+                item,
             }),
             Err(reason) => copies.warnings.push(Warning {
                 message: format!("{path} was not copied: {reason}"),
@@ -242,7 +253,12 @@ impl Copy {
 
 impl fmt::Display for Copy {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self { path, action, from } = self;
+        let Self {
+            path,
+            item: _,
+            action,
+            from,
+        } = self;
         let path = output::in_one_line(path);
         match action {
             Action::Cloned => write!(f, "cloned {path}, which {from} lists"),

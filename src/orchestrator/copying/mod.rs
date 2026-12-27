@@ -104,6 +104,19 @@ pub(crate) async fn copy(
     copying.await
 }
 
+/// Removes items that were copied into the worktree. One that cannot be removed does not stop
+/// the others.
+pub(crate) async fn remove_copies(worktree: PathBuf, items: Vec<PathBuf>) {
+    let removing = spawn_blocking(move || {
+        for item in items {
+            if way::check(&worktree, &item).is_ok() {
+                let _ = remove_all(&worktree.join(item));
+            }
+        }
+    });
+    let _ = removing.await;
+}
+
 fn copy_item(
     main_checkout: &Path,
     draft: &Path,

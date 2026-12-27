@@ -15,6 +15,8 @@ This change belongs to phase 3. It prepares `add-compose`.
 - When a resource fails after that, the copies stay. The next `attach` keeps them, as it keeps
   everything that the worktree has.
 - The warnings about copying are shown also when a resource fails.
+- When `wtctl lease` fails and gives the worktree back to the pool, it removes what it has copied, and
+  nothing that the worktree had before.
 
 ### Out of scope
 
@@ -38,10 +40,11 @@ None.
 ### Modified Capabilities
 
 - `copying`: copying comes before the resources and no longer after them.
+- `leasing`: a lease that fails without an environment removes its copies.
 
 ## Impact
 
-- **Code:** the order of the steps in `cli::attach`.
+- **Code:** the order of the steps in `cli::attach`, and what `cli::lease` takes back.
 - **Public interface:** a failed `attach` can leave copies in the worktree, and can print warnings about
   them.
 - **Dependencies:** none are new.

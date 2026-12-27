@@ -14,7 +14,7 @@ worktree. No resource needed a file of the worktree then.
 
 **Non-Goals:**
 
-- Undoing copies when `attach` fails.
+- Undoing copies when `attach` fails. Only `lease` does, when it gives the worktree back.
 
 ## Decisions
 
@@ -37,6 +37,13 @@ since.
 
 This also goes for a worktree that is not attached in the end, because a resource failed before it was
 recorded.
+
+`lease` is the exception. When it gives such a worktree back to the pool, it removes what it has copied. The
+branch may not ignore a file that the main checkout ignores. The copy would count as unfinished work then, the
+worktree would not be handed out again, and each attempt would leave one more behind. Nobody has worked in the
+worktree since, so no change of a developer is lost. What the worktree had before was never overwritten, and
+stays as it is. When a copy cannot be removed, the failure of `lease` stays the one that is reported, and
+`status` shows the worktree as unfinished if git does not ignore the copy.
 
 ### 3. Warnings of a failed command
 

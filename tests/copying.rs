@@ -9,8 +9,8 @@
 #[expect(dead_code, reason = "each test file uses only a part of it")]
 mod sandbox;
 
-use std::fs;
-use std::os::unix::fs::symlink;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -351,6 +351,42 @@ fn something_that_cannot_be_copied_is_a_warning() {
     let message = warnings[0]["message"].as_str().unwrap();
     assert!(message.ends_with("it is a symbolic link"), "{message}");
     assert_eq!(fs::read_dir(outside).unwrap().count(), 0);
+}
+
+#[test]
+fn copying_comes_after_the_check_of_a_resource_and_before_its_creation() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let config = "project: w8n3r6ty\nnamespace: root\ncopy: [config/, .env]\n\
+                  resources: {dev: {kind: postgres}}\n";
+    let main = sandbox.main_checkout(config, &[".env", "config/secret.json"]);
+    let linked = sandbox.linked_worktree(&main, "linked");
+    // `config/secret.json` cannot be copied to a place behind a file.
+    fs::remove_dir_all(linked.join("config")).unwrap();
+    write(&linked, "config");
+
+    // The sandbox has no `psql`, which the check finds out.
+    let output = sandbox.wtctl_in(&linked, &["attach"]).code(1);
+    output.stderr_eq(str![[r#"
+error[resource_failed]: the resource root.dev cannot be created: there is no `psql` on the `PATH`; [..]
+
+"#]]);
+    assert!(!linked.join(".env").exists());
+
+    // This one passes the check. It then fails with what the copied file holds.
+    let psql = sandbox.bin().join("psql");
+    let script = "#!/bin/sh\nwhile read -r line; do case $line in\n\
+        *is_superuser*) printf '%s\\n' localhost 5432 postgres 170000 on; exit;;\n\
+        *ROLE*) read -r found < .env; echo \"found $found\" >&2; exit 1;;\nesac; done\n";
+    fs::write(&psql, script).unwrap();
+    fs::set_permissions(&psql, Permissions::from_mode(0o755)).unwrap();
+    let output = sandbox.wtctl_in(&linked, &["attach"]).code(1);
+    output.stderr_eq(str![[r#"
+error[resource_failed]: the resource root.dev cannot be created: `psql` failed: found .env
+warning: config/secret.json was not copied: [..]
+
+"#]]);
+    assert!(linked.join(".env").exists());
 }
 
 #[test]

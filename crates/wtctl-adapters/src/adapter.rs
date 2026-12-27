@@ -39,6 +39,8 @@ pub trait Adapter: Send + Sync + 'static {
     /// Whether the resource can be created, as far as that shows without changing
     /// anything. The program that it needs has to be there. When a value of the settings
     /// is not known yet, as `Values::later` says, that is all that can be checked.
+    /// Files that are copied into the worktree can still be missing. They are there for
+    /// `plan` and `create`.
     fn check(
         &self,
         settings: &Self::Settings,

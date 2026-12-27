@@ -5,7 +5,7 @@ use wtctl_model::ResourceName;
 use super::given::Given;
 use super::order::sorted;
 use super::set_up::not_finished;
-use super::{Declared, Leftover, NotSetUp, Records, Resources};
+use super::{Declared, Folders, Leftover, NotSetUp, Records, Resources};
 
 impl<R: Records> Resources<R> {
     /// Gives the `marked` resources the values that were made for them, each after those it
@@ -17,6 +17,7 @@ impl<R: Records> Resources<R> {
         &self,
         declared: Vec<Declared>,
         marked: &[ResourceName],
+        folders: &Folders,
         leftovers: &mut Vec<Leftover>,
     ) -> Result<(), NotSetUp<R::Error>> {
         let declared = declared.into_iter();
@@ -31,7 +32,7 @@ impl<R: Records> Resources<R> {
                     let settings = declared.settings_hash();
                     self.update(&mut stored, settings, secrets).await?;
                 }
-                self.finish(&stored, leftovers).await?;
+                self.finish(&stored, folders, leftovers).await?;
             }
             given.add(stored);
         }

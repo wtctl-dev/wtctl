@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
+use std::path::Path;
 
 use wtctl_config::{Config, Node, Value};
 use wtctl_model::{
@@ -9,7 +10,7 @@ use wtctl_model::{
     StoredResource, StoredVaultValue, ValueOwner, VaultName, WantedValue, affected_by,
 };
 
-use super::resources::{Declared, Leftover, NotSetUp, Records, Resources};
+use super::resources::{Declared, Folders, Leftover, NotSetUp, Records, Resources};
 use super::settings::{SettingsError, declared, missing_for_resources};
 use super::variables::{Missing, Sources, wanted_values};
 use super::vault::needed_from_vault_by_resources;
@@ -67,17 +68,19 @@ impl<E> From<NotSetUp<E>> for NotRotated<E> {
 
 impl<R: ValueRecords> Resources<R> {
     /// Replaces the generated values in the scope, and renews each resource that needs a new
-    /// one. `environment` is the ID of the environment. What stays of a resource whose
-    /// environment is gone is added to `leftovers`.
+    /// one. `environment` is the ID of the environment, and `worktree` the folder that it is
+    /// for. What stays of a resource whose environment is gone is added to `leftovers`.
     pub(crate) async fn rotate(
         &self,
         mut config: Config,
         scope: &Scope,
         environment: &str,
+        worktree: &Path,
         shell: impl Fn(&str) -> Option<OsString>,
         leftovers: &mut Vec<Leftover>,
     ) -> Result<Rotation, NotRotated<R::Error>> {
         let wanted = wanted_values(&config);
+        let folders = Folders::new(worktree, &config);
         let recorded = self.records.read().await.map_err(NotSetUp::Records)?;
         let replaced = replaced(&recorded, &wanted, scope);
         let affected = affected(&recorded, &replaced);
@@ -102,7 +105,8 @@ impl<R: ValueRecords> Resources<R> {
         }
         let current = declared(&config, &self.adapters, &sources).map_err(NotRotated::Settings)?;
         let refilled = with_the_same_settings(&recorded, &current);
-        if let Some((resource, reason)) = unfit(&recorded, &affected, &refilled, &replaced) {
+        let unfit = unfit(&recorded, &affected, &refilled, &replaced, &folders);
+        if let Some((resource, reason)) = unfit {
             return Err(NotRotated::AttachFirst { resource, reason });
         }
         let unreadable = unreadable(&recorded, &affected, &refilled, &replaced);
@@ -118,7 +122,8 @@ impl<R: ValueRecords> Resources<R> {
             sources.generated = self.values_of(&used).await?;
             let declared = declared(&config, &self.adapters, &sources);
             let declared = declared.map_err(NotRotated::Settings)?;
-            self.renew(declared, &rotation.renewed, leftovers).await?;
+            let renewed = self.renew(declared, &rotation.renewed, &folders, leftovers);
+            renewed.await?;
         }
         Ok(rotation)
     }
@@ -196,6 +201,7 @@ fn unfit(
     affected: &BTreeSet<ResourceName>,
     refilled: &BTreeSet<ResourceName>,
     replaced: &BTreeSet<ValueOwner>,
+    folders: &Folders,
 ) -> Option<(ResourceName, Unfit)> {
     // Nobody can tell what these will give.
     let unfinished: BTreeSet<_> = recorded
@@ -217,7 +223,8 @@ fn unfit(
         let has_right_secrets = stored.state == ResourceState::Ready
             && !variables.any(|owner| replaced.contains(&owner))
             && !uses.resources.iter().any(|r| affected.contains(r));
-        let is_fit = refilled.contains(name) || has_right_secrets;
+        // When its namespace is gone too, nobody can tell where its files are.
+        let is_fit = refilled.contains(name) || (has_right_secrets && folders.of(name).is_ok());
         (!is_fit).then(|| (name.clone(), Unfit::ConfigChanged))
     })
 }
@@ -504,6 +511,27 @@ resources:
             &Unfit::ConfigChanged,
         )
         .await;
+    }
+
+    #[tokio::test]
+    async fn a_resource_is_renewed_with_the_files_of_the_worktree() {
+        let world = World::new().await;
+        world.set_vault_value("ADMIN", Some("first")).await;
+        world.write("seed", "first");
+        let config = CONFIG.replace("job: {kind: fake,", "job: {kind: fake, file: seed,");
+        world.attach(&config).await.unwrap();
+        world.write("seed", "second");
+        world.rotate(&config, key()).await.unwrap();
+        assert!(world.content("local/app_job").ends_with("\nfile second"));
+    }
+
+    /// Without its namespace, nobody can tell where the files of a resource are.
+    #[tokio::test]
+    async fn a_resource_whose_namespace_is_gone_stops_it_before_anything_is_replaced() {
+        let world = attached().await;
+        let other = "project: w8n3r6ty\nnamespace: other\n";
+        assert_attach_first(&world, other, "app.dev", &Unfit::ConfigChanged).await;
+        assert_eq!(world.take_log(), [""; 0]);
     }
 
     /// Asserts that rotating everything names this resource, and changes nothing.

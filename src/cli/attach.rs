@@ -231,7 +231,7 @@ impl Worktree<'_> {
         if let Some(draft) = draft {
             draft.finish(environment, self.config)?;
         }
-        resources::prepare(self.in_force, environment, made).await
+        resources::prepare(self.root, self.in_force, environment, made).await
     }
 
     /// Gives the worktree a new environment, and returns its ID with what there is to do for
@@ -252,7 +252,7 @@ impl Worktree<'_> {
         };
         let prepared = async {
             let made = self.make_values(&environment).await?;
-            resources::prepare(self.in_force, &environment, made).await
+            resources::prepare(self.root, self.in_force, &environment, made).await
         };
         let finished = match prepared.await {
             Ok(prepared) => draft.finish(&environment, self.config).map(|()| prepared),

@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use wtctl_model::{OutputName, Outputs, Setting, SettingPath, SettingProblem, WantedResourceValue};
@@ -8,6 +10,10 @@ use crate::Values;
 ///
 /// Each operation can be repeated, from any point at which it was cut short, and touches
 /// nothing that wtctl did not create.
+///
+/// `folder` is that of the namespace in the worktree, as an absolute path. A record does not
+/// hold it, because a worktree can be moved. What has to work without a worktree does not get
+/// it.
 pub trait Adapter: Send + Sync + 'static {
     /// How the config names the kind.
     const KIND: &'static str;
@@ -45,6 +51,7 @@ pub trait Adapter: Send + Sync + 'static {
         &self,
         settings: &Self::Settings,
         values: &Values,
+        folder: &Path,
     ) -> impl Future<Output = Result<(), Failure>> + Send;
 
     /// Decides what is created and where, and changes nothing. `name` differs from that
@@ -54,6 +61,7 @@ pub trait Adapter: Send + Sync + 'static {
         settings: &Self::Settings,
         values: &Values,
         name: &str,
+        folder: &Path,
     ) -> impl Future<Output = Result<Plan<Self::Record>, Failure>> + Send;
 
     /// Creates what is missing of the resource.
@@ -61,7 +69,20 @@ pub trait Adapter: Send + Sync + 'static {
         &self,
         record: &Self::Record,
         values: &Values,
+        folder: &Path,
     ) -> impl Future<Output = Result<(), Failure>> + Send;
+
+    /// Makes sure that a resource that was created runs, and keeps its data. It fails when the
+    /// data is gone, and never makes an empty resource in its place, which nobody would
+    /// notice. A kind that wtctl cannot start has nothing to do here.
+    fn start(
+        &self,
+        _record: &Self::Record,
+        _values: &Values,
+        _folder: &Path,
+    ) -> impl Future<Output = Result<Effect, Failure>> + Send {
+        std::future::ready(Ok(Effect::Nothing))
+    }
 
     /// Puts the values in place of those that the resource has, and keeps its data. Nobody
     /// may still have the old ones, and it may have some of the new ones already.
@@ -69,6 +90,7 @@ pub trait Adapter: Send + Sync + 'static {
         &self,
         record: &Self::Record,
         values: &Values,
+        folder: &Path,
     ) -> impl Future<Output = Result<(), Failure>> + Send;
 
     /// Removes what is there of the resource, and succeeds when that is nothing. It
@@ -86,6 +108,14 @@ pub struct Plan<R> {
     pub record: R,
     /// The values that have to be made for it, such as a password.
     pub wanted: Vec<WantedResourceValue>,
+}
+
+/// What an operation did to a resource that was there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effect {
+    Nothing,
+    /// Any part of it can be new.
+    Changed,
 }
 
 /// Why an adapter could not do something, in words for a person. It holds no secret.

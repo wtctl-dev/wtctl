@@ -4,14 +4,14 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use wtctl_adapters::{Adapter, Adapters, Failure, LeftBehind, Plan, Values};
+use wtctl_adapters::{Adapter, Adapters, Effect, Failure, LeftBehind, Plan, Values};
 use wtctl_model::{
     GeneratedValue, Generator, Id, InUse, Output, OutputName, Outputs, ResourceName,
     ResourceRecord, ResourceSecret, ResourceState, Rotation, Scope, Setting, SettingContent,
@@ -25,9 +25,17 @@ use super::super::settings;
 use super::super::testing::read;
 use super::super::variables::{Sources, wanted_values};
 use super::super::vault::needed_from_vault_by_resources;
-use super::{Action, Declared, Fragment, Leftover, Named, NotSetUp, Records, Report, Resources};
+use super::{
+    Action, Declared, Folders, Fragment, Leftover, Named, NotSetUp, Records, Report, Resources,
+};
 
 const PROJECT: &str = "w8n3r6ty";
+
+/// Where the namespaces are of resources that no config declares.
+const NAMESPACES: &str = "\
+project: w8n3r6ty
+namespaces: {api: {path: apps/api}, app: {path: .}, web: {path: apps/web}}
+";
 
 /// A resource whose password is the address of `api.dev`, `times` over.
 pub(super) fn using_dev(resource: &str, times: usize) -> Declared {
@@ -112,6 +120,7 @@ pub(in crate::orchestrator) enum FakeStep {
     Create,
     /// When a part is there.
     CreateHalf,
+    Start,
     Renew,
     Remove,
 }
@@ -129,7 +138,9 @@ pub(in crate::orchestrator) enum Event {
 pub(in crate::orchestrator) struct World {
     state: Arc<State>,
     pub(in crate::orchestrator) resources: Resources<TestRecords>,
-    _dir: TempDir,
+    dir: TempDir,
+    /// The name of its folder. It is there once a file was written into it.
+    worktree: Mutex<&'static str>,
 }
 
 /// A set with the fake adapter alone, for whoever creates nothing.
@@ -196,7 +207,8 @@ impl World {
                 },
             },
             state,
-            _dir: dir,
+            dir,
+            worktree: Mutex::new("worktree"),
         }
     }
 
@@ -205,11 +217,19 @@ impl World {
         &self,
         declared: Vec<Declared>,
     ) -> Result<Report, Box<(Report, NotSetUp<String>)>> {
+        self.set_up_in(self.folders(), declared).await
+    }
+
+    async fn set_up_in(
+        &self,
+        folders: Folders,
+        declared: Vec<Declared>,
+    ) -> Result<Report, Box<(Report, NotSetUp<String>)>> {
         let ids = [PROJECT, &self.resources.records.environment];
         let [project, environment] = ids.map(|id| Id::parse(id).unwrap());
         let mut report = Report::default();
         let set_up = async {
-            let prepared = self.resources.prepare(declared).await?;
+            let prepared = self.resources.prepare(declared, folders).await?;
             let resources = &self.resources;
             let set_up = resources.set_up(&project, &environment, prepared, &mut report);
             set_up.await
@@ -244,7 +264,8 @@ impl World {
             shell: no_shell,
         };
         let declared = settings::declared(&config, &self.resources.adapters, &sources);
-        self.set_up(declared.unwrap()).await
+        let folders = Folders::new(&self.worktree(), &config);
+        self.set_up_in(folders, declared.unwrap()).await
     }
 
     pub(in crate::orchestrator) async fn rotate(
@@ -255,10 +276,41 @@ impl World {
         let environment = &self.resources.records.environment;
         let mut leftovers = Vec::new();
         let config = read(config.to_owned());
-        let rotated = self
-            .resources
-            .rotate(config, &scope, environment, no_shell, &mut leftovers);
+        let (resources, worktree) = (&self.resources, self.worktree());
+        let rotated = resources.rotate(
+            config,
+            &scope,
+            environment,
+            &worktree,
+            no_shell,
+            &mut leftovers,
+        );
         rotated.await
+    }
+
+    fn worktree(&self) -> PathBuf {
+        self.dir.path().join(*self.worktree.lock().unwrap())
+    }
+
+    pub(super) fn folders(&self) -> Folders {
+        Folders::new(&self.worktree(), &read(NAMESPACES.to_owned()))
+    }
+
+    /// Writes a file of the worktree, such as `apps/api/seed`.
+    pub(in crate::orchestrator) fn write(&self, file: &str, content: &str) {
+        let path = self.worktree().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+
+    pub(super) fn move_worktree(&self) {
+        let before = self.worktree();
+        *self.worktree.lock().unwrap() = "moved";
+        fs::rename(before, self.worktree()).unwrap();
+    }
+
+    pub(super) fn delete_worktree(&self) {
+        fs::remove_dir_all(self.worktree()).unwrap();
     }
 
     /// Stores a value in the vault, or removes it.
@@ -338,6 +390,12 @@ impl World {
         fs::write(self.path(file), content).unwrap();
     }
 
+    /// Stops the resource, as when the machine is restarted.
+    pub(super) fn stop(&self, file: &str) {
+        let content = format!("{}\n{STOPPED}", self.content(file));
+        fs::write(self.path(file), content).unwrap();
+    }
+
     /// Makes a file because of which a part of the resource has to stay.
     pub(in crate::orchestrator) fn use_by_the_app(&self, file: &str) {
         let mut path = self.path(file).into_os_string();
@@ -391,6 +449,7 @@ impl World {
             name: name_outside.to_owned(),
             size: String::new(),
             password: None,
+            file: None,
         };
         ResourceRecord {
             name: name(resource),
@@ -568,13 +627,18 @@ impl ValueRecords for TestRecords {
     }
 }
 
-/// A resource is a file with its size, its password and a token that is made for it. The app
-/// can add lines to it.
+/// The line of a resource that does not run.
+const STOPPED: &str = "stopped";
+
+/// A resource is a file with its size, its password and a token that is made for it. It can
+/// also hold what a file of the worktree says. The app can add lines to it.
 struct Fake(Arc<State>);
 
 struct Settings {
     size: String,
     password: Option<SettingPath>,
+    /// Its path starts at the folder of the namespace.
+    file: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -583,6 +647,8 @@ struct Record {
     name: String,
     size: String,
     password: Option<SettingPath>,
+    /// Its path starts at the folder of the namespace.
+    file: Option<String>,
 }
 
 impl Fake {
@@ -604,13 +670,27 @@ impl Fake {
     }
 
     /// What the file holds of the values.
-    fn lines(record: &Record, values: &Values) -> Result<String, Failure> {
+    fn lines(record: &Record, values: &Values, folder: &Path) -> Result<String, Failure> {
         let password = match &record.password {
             Some(path) => format!("\npassword {}", values.setting(path)?),
             None => String::new(),
         };
         let token = values.made("token")?;
-        Ok(format!("size {}\ntoken {token}{password}", record.size))
+        let mut lines = format!("size {}\ntoken {token}{password}", record.size);
+        if let Some(line) = Self::line_of_file(record, folder)? {
+            lines.push('\n');
+            lines.push_str(&line);
+        }
+        Ok(lines)
+    }
+
+    fn line_of_file(record: &Record, folder: &Path) -> Result<Option<String>, Failure> {
+        let Some(file) = &record.file else {
+            return Ok(None);
+        };
+        let content = fs::read_to_string(folder.join(file));
+        let content = content.map_err(|error| Failure::new(format!("no file {file}: {error}")))?;
+        Ok(Some(format!("file {content}")))
     }
 
     fn path(&self, record: &Record) -> PathBuf {
@@ -635,15 +715,16 @@ impl Adapter for Fake {
             SettingContent::Text(_) | SettingContent::List(_) => BTreeMap::new(),
         };
         let settings = map(written);
-        let size = settings.get("size").map(|size| &size.content);
+        let plain = |name: &str| match settings.get(name).map(|setting| &setting.content) {
+            Some(SettingContent::Text(SettingText::Plain(text))) => Some(text.clone()),
+            _ => None,
+        };
         let server = settings.get("server").map_or_default(map);
         let path = SettingPath::default().key("server").key("password");
         Ok(Settings {
-            size: match size {
-                Some(SettingContent::Text(SettingText::Plain(size))) => size.clone(),
-                _ => String::new(),
-            },
+            size: plain("size").unwrap_or_default(),
             password: server.contains_key("password").then_some(path),
+            file: plain("file"),
         })
     }
 
@@ -668,7 +749,7 @@ impl Adapter for Fake {
         format!("the file {} on {}", record.name, record.server)
     }
 
-    async fn check(&self, settings: &Settings, values: &Values) -> Result<(), Failure> {
+    async fn check(&self, settings: &Settings, values: &Values, _: &Path) -> Result<(), Failure> {
         let mut checked = settings.size.clone();
         if let Some(password) = &settings.password
             && !values.later.contains(password)
@@ -684,6 +765,7 @@ impl Adapter for Fake {
         settings: &Settings,
         _: &Values,
         name: &str,
+        _: &Path,
     ) -> Result<Plan<Record>, Failure> {
         self.log("plan", name);
         self.take(FakeStep::Plan, name)?;
@@ -693,6 +775,7 @@ impl Adapter for Fake {
                 name: name.to_owned(),
                 size: settings.size.clone(),
                 password: settings.password.clone(),
+                file: settings.file.clone(),
             },
             wanted: vec![WantedResourceValue {
                 name: "token".to_owned(),
@@ -704,21 +787,41 @@ impl Adapter for Fake {
         })
     }
 
-    async fn create(&self, record: &Record, values: &Values) -> Result<(), Failure> {
+    async fn create(&self, record: &Record, values: &Values, folder: &Path) -> Result<(), Failure> {
         self.log("create", &record.name);
         self.take(FakeStep::Create, &record.name)?;
         let path = self.path(record);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, "").unwrap();
         self.take(FakeStep::CreateHalf, &record.name)?;
-        fs::write(&path, Self::lines(record, values)?).unwrap();
+        fs::write(&path, Self::lines(record, values, folder)?).unwrap();
         Ok(())
     }
 
-    async fn renew(&self, record: &Record, values: &Values) -> Result<(), Failure> {
+    /// It logs only what changes something.
+    async fn start(&self, record: &Record, _: &Values, folder: &Path) -> Result<Effect, Failure> {
+        self.take(FakeStep::Start, &record.name)?;
+        let path = self.path(record);
+        let before = fs::read_to_string(&path).unwrap();
+        let of_file = Self::line_of_file(record, folder)?;
+        let lines = before.lines().filter(|line| *line != STOPPED);
+        let lines = lines.map(|line| match &of_file {
+            Some(of_file) if line.starts_with("file ") => of_file,
+            _ => line,
+        });
+        let after = lines.collect::<Vec<_>>().join("\n");
+        if after == before {
+            return Ok(Effect::Nothing);
+        }
+        self.log("start", &record.name);
+        fs::write(path, after).unwrap();
+        Ok(Effect::Changed)
+    }
+
+    async fn renew(&self, record: &Record, values: &Values, folder: &Path) -> Result<(), Failure> {
         self.log("renew", &record.name);
         self.take(FakeStep::Renew, &record.name)?;
-        let mut content = Self::lines(record, values)?;
+        let mut content = Self::lines(record, values, folder)?;
         let path = self.path(record);
         for data in fs::read_to_string(&path).unwrap().lines() {
             if data.starts_with("data ") {

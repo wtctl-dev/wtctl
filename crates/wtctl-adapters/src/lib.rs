@@ -9,6 +9,6 @@ mod postgres;
 mod set;
 mod values;
 
-pub use adapter::{Adapter, Failure, LeftBehind, Plan};
+pub use adapter::{Adapter, Effect, Failure, LeftBehind, Plan};
 pub use set::Adapters;
 pub use values::Values;

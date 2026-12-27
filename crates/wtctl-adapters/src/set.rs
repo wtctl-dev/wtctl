@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::pin::Pin;
 
 use serde_json::Value;
 use wtctl_model::{OutputName, Outputs, Setting, SettingPath, SettingProblem};
 
 use crate::postgres::Postgres;
-use crate::{Adapter, Failure, LeftBehind, Plan, Values};
+use crate::{Adapter, Effect, Failure, LeftBehind, Plan, Values};
 
 /// The adapters that there are, by their kind.
 ///
@@ -73,8 +74,9 @@ impl Adapters {
         kind: &str,
         settings: &Setting,
         values: &Values,
+        folder: &Path,
     ) -> Result<(), Failure> {
-        self.of(kind)?.check(settings, values).await
+        self.of(kind)?.check(settings, values, folder).await
     }
 
     pub async fn plan(
@@ -83,16 +85,39 @@ impl Adapters {
         settings: &Setting,
         values: &Values,
         name: &str,
+        folder: &Path,
     ) -> Result<Plan<Value>, Failure> {
-        self.of(kind)?.plan(settings, values, name).await
+        self.of(kind)?.plan(settings, values, name, folder).await
     }
 
-    pub async fn create(&self, kind: &str, record: &Value, values: &Values) -> Result<(), Failure> {
-        self.of(kind)?.create(record, values).await
+    pub async fn create(
+        &self,
+        kind: &str,
+        record: &Value,
+        values: &Values,
+        folder: &Path,
+    ) -> Result<(), Failure> {
+        self.of(kind)?.create(record, values, folder).await
     }
 
-    pub async fn renew(&self, kind: &str, record: &Value, values: &Values) -> Result<(), Failure> {
-        self.of(kind)?.renew(record, values).await
+    pub async fn start(
+        &self,
+        kind: &str,
+        record: &Value,
+        values: &Values,
+        folder: &Path,
+    ) -> Result<Effect, Failure> {
+        self.of(kind)?.start(record, values, folder).await
+    }
+
+    pub async fn renew(
+        &self,
+        kind: &str,
+        record: &Value,
+        values: &Values,
+        folder: &Path,
+    ) -> Result<(), Failure> {
+        self.of(kind)?.renew(record, values, folder).await
     }
 
     pub async fn remove(
@@ -119,15 +144,37 @@ trait AnyAdapter: Send + Sync {
     fn is_secret(&self, setting: &SettingPath) -> bool;
     fn outputs(&self, record: &Value, values: &Values) -> Result<Outputs, Failure>;
     fn describe(&self, record: &Value) -> Result<String, Failure>;
-    fn check<'a>(&'a self, settings: &'a Setting, values: &'a Values) -> Answer<'a, ()>;
+    fn check<'a>(
+        &'a self,
+        settings: &'a Setting,
+        values: &'a Values,
+        folder: &'a Path,
+    ) -> Answer<'a, ()>;
     fn plan<'a>(
         &'a self,
         settings: &'a Setting,
         values: &'a Values,
         name: &'a str,
+        folder: &'a Path,
     ) -> Answer<'a, Plan<Value>>;
-    fn create<'a>(&'a self, record: &'a Value, values: &'a Values) -> Answer<'a, ()>;
-    fn renew<'a>(&'a self, record: &'a Value, values: &'a Values) -> Answer<'a, ()>;
+    fn create<'a>(
+        &'a self,
+        record: &'a Value,
+        values: &'a Values,
+        folder: &'a Path,
+    ) -> Answer<'a, ()>;
+    fn start<'a>(
+        &'a self,
+        record: &'a Value,
+        values: &'a Values,
+        folder: &'a Path,
+    ) -> Answer<'a, Effect>;
+    fn renew<'a>(
+        &'a self,
+        record: &'a Value,
+        values: &'a Values,
+        folder: &'a Path,
+    ) -> Answer<'a, ()>;
     fn remove<'a>(&'a self, record: &'a Value, values: &'a Values) -> Answer<'a, Vec<LeftBehind>>;
 }
 
@@ -152,10 +199,15 @@ impl<A: Adapter> AnyAdapter for A {
         Ok(Adapter::describe(self, &read::<A>(record)?))
     }
 
-    fn check<'a>(&'a self, settings: &'a Setting, values: &'a Values) -> Answer<'a, ()> {
+    fn check<'a>(
+        &'a self,
+        settings: &'a Setting,
+        values: &'a Values,
+        folder: &'a Path,
+    ) -> Answer<'a, ()> {
         Box::pin(async move {
             let settings = understand(self, settings)?;
-            Adapter::check(self, &settings, values).await
+            Adapter::check(self, &settings, values, folder).await
         })
     }
 
@@ -164,22 +216,43 @@ impl<A: Adapter> AnyAdapter for A {
         settings: &'a Setting,
         values: &'a Values,
         name: &'a str,
+        folder: &'a Path,
     ) -> Answer<'a, Plan<Value>> {
         Box::pin(async move {
             let settings = understand(self, settings)?;
-            let Plan { record, wanted } = Adapter::plan(self, &settings, values, name).await?;
+            let Plan { record, wanted } =
+                Adapter::plan(self, &settings, values, name, folder).await?;
             let record = serde_json::to_value(record)
                 .map_err(|e| Failure::new(format!("its record cannot be written: {e}")))?;
             Ok(Plan { record, wanted })
         })
     }
 
-    fn create<'a>(&'a self, record: &'a Value, values: &'a Values) -> Answer<'a, ()> {
-        Box::pin(async move { Adapter::create(self, &read::<A>(record)?, values).await })
+    fn create<'a>(
+        &'a self,
+        record: &'a Value,
+        values: &'a Values,
+        folder: &'a Path,
+    ) -> Answer<'a, ()> {
+        Box::pin(async move { Adapter::create(self, &read::<A>(record)?, values, folder).await })
     }
 
-    fn renew<'a>(&'a self, record: &'a Value, values: &'a Values) -> Answer<'a, ()> {
-        Box::pin(async move { Adapter::renew(self, &read::<A>(record)?, values).await })
+    fn start<'a>(
+        &'a self,
+        record: &'a Value,
+        values: &'a Values,
+        folder: &'a Path,
+    ) -> Answer<'a, Effect> {
+        Box::pin(async move { Adapter::start(self, &read::<A>(record)?, values, folder).await })
+    }
+
+    fn renew<'a>(
+        &'a self,
+        record: &'a Value,
+        values: &'a Values,
+        folder: &'a Path,
+    ) -> Answer<'a, ()> {
+        Box::pin(async move { Adapter::renew(self, &read::<A>(record)?, values, folder).await })
     }
 
     fn remove<'a>(&'a self, record: &'a Value, values: &'a Values) -> Answer<'a, Vec<LeftBehind>> {
@@ -235,20 +308,20 @@ mod tests {
             format!("a fake of size {record}")
         }
 
-        async fn check(&self, (): &(), _: &Values) -> Result<(), Failure> {
+        async fn check(&self, (): &(), _: &Values, _: &Path) -> Result<(), Failure> {
             Ok(())
         }
 
-        async fn plan(&self, (): &(), _: &Values, _: &str) -> Result<Plan<u32>, Failure> {
+        async fn plan(&self, (): &(), _: &Values, _: &str, _: &Path) -> Result<Plan<u32>, Failure> {
             let wanted = Vec::new();
             Ok(Plan { record: 3, wanted })
         }
 
-        async fn create(&self, _: &u32, _: &Values) -> Result<(), Failure> {
+        async fn create(&self, _: &u32, _: &Values, _: &Path) -> Result<(), Failure> {
             Ok(())
         }
 
-        async fn renew(&self, _: &u32, _: &Values) -> Result<(), Failure> {
+        async fn renew(&self, _: &u32, _: &Values, _: &Path) -> Result<(), Failure> {
             Ok(())
         }
 

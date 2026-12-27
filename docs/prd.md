@@ -454,9 +454,11 @@ and may change until 1.0.
   Supporting a new kind of resource means adding an adapter, not changing the
   core.
 - **RES-2** (phase 1). Every adapter offers the same operations: check whether
-  a resource can be created, create it, and remove it. Creating and removing
-  can be repeated, and finish what was cut short. From phase 2, an adapter can
-  also clone a resource from a golden copy.
+  a resource can be created, create it, give it new values, and remove it. All
+  of these can be repeated, and finish what was cut short. From phase 2, an
+  adapter can also clone a resource from a golden copy. From phase 3, it can
+  also start a resource that has stopped, which keeps the data. `wtctl attach`
+  does this for every resource that is ready.
 - **RES-3** (phase 1). wtctl, and not the adapter, records what an environment
   owns and decides what happens to it. When the settings of a resource change,
   it is removed and created. From phase 2, a resource whose adapter cannot

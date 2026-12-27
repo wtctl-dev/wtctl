@@ -230,8 +230,10 @@ These are known, and are looked at when containers are built:
   After `rotate`, the server still has the old password.
 - `attach` does not notice a new value in the vault, so a container keeps the old
   one.
-- A container can be stopped, such as after the machine was restarted, while the
-  registry says that it is ready. Something has to start it again.
+
+This one is settled: a container can be stopped, such as after the machine was
+restarted, while the registry says that it is ready. `attach` calls `start` for
+every ready resource, which starts it again. See [The interface](#the-interface).
 
 ### Attaching again
 
@@ -245,7 +247,7 @@ this:
 
 | The resource | What `attach` does |
 | --- | --- |
-| Has the same settings and is ready | Leaves it alone |
+| Has the same settings and is ready | Makes sure that it runs, and keeps its data |
 | Has the same settings and is unfinished | Finishes the operation that was cut short |
 | Has other settings | Brings it down, and creates it from scratch |
 | Is no longer in the config | Brings it down |
@@ -296,8 +298,9 @@ waits for another.
 - Two runs of `attach` do no harm, because creating a resource can be repeated.
   If both are the first in their worktree, one environment can be left without
   a worktree. `wtctl status --all` shows it, and `cleanup` removes it.
-- When `attach` has created a resource and its record is gone, because `detach`
-  ran in between, `attach` removes the resource again.
+- When `attach` has created or started a resource and its record is gone, because
+  `detach` ran in between, `attach` removes the resource again. One that ran already
+  is left alone.
 
 ### What `exec` does
 
@@ -404,7 +407,8 @@ the same when a value from another file or from the shell changes.
     record  ---> the server stores it as "unfinished"
        |
        +--> create    then the server marks it "ready"
-       +--> renew     the same, for a new value
+       +--> start     when it is ready, and stays so
+       +--> renew     the same as create, for a new value
        +--> remove    then the server forgets it
        +--> outputs   (URL, HOST, PORT ...)
 ```
@@ -438,11 +442,12 @@ trait Adapter {
     fn output_names(settings) -> Names;
     fn outputs(record, values) -> Outputs; // says which are secret
 
-    async fn check(settings, values);
-    async fn plan(settings, values, name) -> Plan;
-    async fn create(record, values);
+    async fn check(settings, values, folder);
+    async fn plan(settings, values, name, folder) -> Plan;
+    async fn create(record, values, folder);
+    async fn start(record, values, folder) -> Effect; // does nothing by default
+    async fn renew(record, values, folder);
     async fn remove(record, values) -> LeftBehind;
-    async fn renew(record, values);
 }
 ```
 
@@ -456,7 +461,13 @@ trait Adapter {
   something up, but changes nothing.
 - `values` holds what the server made for the resource, and the secrets that the
   record names, such as an admin password. The core looks them up.
+- `folder` is that of the namespace in the worktree. It is not in the record, because
+  a worktree can be moved. `remove` does not get it, because it has to work without a
+  worktree.
 - `create` can be run twice, and finishes what is there.
+- `start` makes sure that a resource which was created runs, and keeps its data. It
+  fails when the data is gone, and says whether it changed anything. When it fails, the
+  resource stays ready, and the next `attach` tries again.
 - `remove` succeeds when the resource is already gone. It returns what it had to
   leave behind because the application created it.
 - `renew` keeps the data.
@@ -532,7 +543,7 @@ These are made in the change that delivers each requirement, once agreed.
 
 | Requirement | Correction | Follows from |
 | --- | --- | --- |
-| RES-2, RES-3 | A new operation, `renew`. No operation that resets a resource or lists what an adapter owns, because nothing calls them. Cloning comes in phase 2 | [The interface](#the-interface) |
+| RES-2, RES-3 | Two new operations, `renew` and `start`. No operation that resets a resource or lists what an adapter owns, because nothing calls them. Cloning comes in phase 2 | [The interface](#the-interface) |
 | RES-7 | The config chooses how environments are kept apart only where an adapter offers a choice. Postgres offers none | [The role and the names of a database](#the-role-and-the-names-of-a-database) |
 | RES-8 | Moves to phase 2, because until then a resource can only start empty | [The interface](#the-interface) |
 | ENV-8 | The main checkout needs no flag of its own. That the server never releases or removes its environment on its own stays | [Asking before something is destroyed](#asking-before-something-is-destroyed) |

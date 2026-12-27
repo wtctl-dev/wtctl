@@ -307,3 +307,16 @@ the folder that the command names, to stay in the worktree it was started in oth
 #### Scenario: A worktree of the harness
 - **WHEN** the harness has started the agent in a worktree of its own
 - **THEN** the skill has told it to run `wtctl attach` there, and not to lease another one
+
+### Requirement: What the skill says about containers
+The skill SHALL tell the agent to start the containers of the worktree with `wtctl attach`, and never with
+`docker compose up`, and not to remove them with `docker compose down`. It SHALL name `wtctl exec docker compose
+logs` for their logs, where the config sets `COMPOSE_PROJECT_NAME`.
+
+#### Scenario: A container has stopped
+- **WHEN** the database of the worktree does not answer because its container has stopped
+- **THEN** the skill has told the agent to run `wtctl attach`
+
+#### Scenario: Looking for a cause
+- **WHEN** a service fails, and the config sets `COMPOSE_PROJECT_NAME`
+- **THEN** the skill has told the agent how to read its logs

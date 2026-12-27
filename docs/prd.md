@@ -719,17 +719,29 @@ wtctl's handling of secrets is for local development only.
 
 ## 10. Roadmap
 
-The order is planned and may change.
+The order is planned and may change. The numbers name the phases and are not the
+order of the work, which is under
+[The order of the work](#the-order-of-the-work).
 
 | Phase | What it delivers |
 | --- | --- |
 | 1. Core | The server with its registry and encrypted vault, starting the server at login, attaching environments to worktrees, the main checkout's environment, the project config with namespaces, variables and their delivery, ports and names, cache and file copying, the CLI, the agent skill, and the Postgres adapter on an existing server. |
 | 2. Leasing, hooks, golden copies and namespace subsets | Pooled worktrees with `wtctl lease`. Hooks. Saving a golden copy and cloning from it, for Postgres. Attaching only some namespaces. `wtctl check`. |
-| 3. Docker and Compose | Containers and Compose projects per environment, and a Postgres server per environment. |
+| 3. Docker Compose | A Compose project per environment, and a Postgres server per environment. |
 | 4. Unattended work | Reclaiming leases, suspending and releasing idle environments, and harness worktree hooks. |
 
 More adapters are added after phase 1 as demand shows, not as a phase of
 their own.
+
+### The order of the work
+
+1. Phase 3, Docker Compose.
+2. Hooks, from phase 2.
+3. What is left of phase 1: the example apps with the test of two agents, the
+   snippet for setup hooks, macOS, and the first release.
+4. The rest of phase 2: golden copies, then `wtctl check`, then attaching only
+   some namespaces.
+5. Phase 4.
 
 ### Phase 1 in detail
 
@@ -746,8 +758,8 @@ their own.
 
 ### Phase 2 in detail
 
-- Leasing is built first, then hooks, and then golden copies and namespace
-  subsets.
+- Leasing is built. Hooks come after Docker Compose, and the rest after the
+  first release.
 - Until there are hooks, a leased worktree's databases are migrated and seeded
   with `wtctl exec`, as after `attach`.
 - A lease ends only with `wtctl detach`. The server reclaims the leases of dead

@@ -100,6 +100,12 @@ volume is empty. wtctl cannot know which values are of that sort. The example us
 enough: the server belongs to one environment, and only this machine reaches it. Whoever wants a generated one runs
 `detach` and `attach` after `rotate`. `README.md` says so.
 
+`start` may not hide that the data is gone, and `up` would make empty volumes without a word. So before `up`, `start`
+looks for containers and volumes with the label of the project, and fails when there are none. A volume cannot be deleted
+while a container uses it, also a stopped one, so this finds what `down --volumes` leaves. After `docker compose down`,
+the volumes are there, and `start` goes on. `start` compares the containers before and after `up` to say whether it
+changed anything.
+
 ### 7. remove
 
 ```
@@ -141,6 +147,8 @@ machine, as for any Compose file. On Windows, the address is that of a named pip
 
 ## Risks / Trade-offs
 
+- [Somebody deletes one of several volumes by hand after `docker compose down`, and the next `attach` makes an empty
+  one] → Accepted. A volume that the file got since looks the same.
 - [Changing a setting of the resource, such as adding a port, creates it from scratch, and its volumes are gone] → The
   rule is the same for every kind, and `attach` says so. A change in the Compose file keeps them.
 - [`wtctl exec docker compose up` uses the ports of the file, and `down --volumes` deletes a volume with a fixed name] →

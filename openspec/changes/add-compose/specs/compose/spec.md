@@ -151,6 +151,16 @@ longer in the file SHALL be removed.
 - **WHEN** `wtctl attach` is run twice
 - **THEN** the containers after the second are those of the first
 
+### Requirement: Services that are gone
+When the engine has no container and no volume of a ready resource any more, `attach` SHALL fail with the error code
+`resource_failed` and create nothing for it. The message SHALL name `wtctl detach` and `wtctl attach`, which start
+afresh.
+
+#### Scenario: Deleted by hand
+- **WHEN** the containers and volumes of the environment were deleted with `docker compose down --volumes`, and
+  `wtctl attach` is run
+- **THEN** the command fails, and the engine has no new volume
+
 ### Requirement: New values
 When a generated value that the resource uses is replaced, the services that use it SHALL be created again with the
 new one, and the volumes SHALL keep their data. The documentation SHALL say that some images read a password only

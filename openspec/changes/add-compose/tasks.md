@@ -15,7 +15,7 @@
 - [ ] 3.2 Write the second file from what `config` says. Verify with a table of Compose files: ports, fixed names, external volumes, `include`, profiles and built images.
 - [ ] 3.3 Create the services with the values of the shell, of `.env` and of `environment`. Verify with tagged tests for two worktrees and for the order of the values.
 - [ ] 3.4 Name the service that does not start, and the command for its logs. Verify with tagged tests for one that ends and one that is not healthy, and that no secret is in the message.
-- [ ] 3.5 Start and renew the services. Verify with tagged tests that stopped ones run again, that another image keeps the data, that nothing else is replaced, and that `rotate` hands over the new value.
+- [ ] 3.5 Start and renew the services. Verify with tagged tests that stopped ones run again, that it fails when all of them are gone, that another image keeps the data, that nothing else is replaced, and that `rotate` hands over the new value.
 - [ ] 3.6 Remove everything, and say what had to stay. Verify with tagged tests for a deleted worktree, another shell, a volume in use, and the developer's own project of the same file.
 
 ## 4. Documents

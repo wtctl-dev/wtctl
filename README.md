@@ -261,7 +261,7 @@ wtctl never deletes your work. A worktree with uncommitted changes, or with
 commits that are on no branch, is not handed out until you have dealt with them.
 To delete a free worktree, use `git worktree remove`.
 
-The worktrees are in `.wtctl/worktrees` in the main checkout. This has two
+The worktrees are in `.wtctl/local/worktrees` in the main checkout. This has two
 consequences:
 
 - **`git clean -ffdx` in the main checkout deletes all of them, with their

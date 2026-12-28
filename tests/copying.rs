@@ -158,7 +158,7 @@ fn the_patterns_of_each_namespace_select_what_git_ignores() {
         assert_eq!(copy.as_deref(), expected, "{file}");
     }
     assert!(!linked.join(".claude/worktrees/a").exists());
-    assert!(!linked.join(".wtctl/copies").exists());
+    assert!(!linked.join(".wtctl/local/copies").exists());
     // `cache` has its own rules, and is copied without the file that git does not ignore.
     assert_eq!(sandbox.git(&linked, &["status", "--porcelain"]), "");
 }

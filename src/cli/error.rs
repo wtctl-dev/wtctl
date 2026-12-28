@@ -121,8 +121,8 @@ pub(super) enum Error {
     EnvironmentGone,
 
     #[error(
-        "{} counts as a copy: its `.wtctl` folder was copied from another worktree, or was \
-         recreated, as by `git stash --all`; run `wtctl attach --override` to give it an \
+        "{} counts as a copy: its `.wtctl/local` folder was copied from another worktree, or \
+         was recreated, as by `git stash --all`; run `wtctl attach --override` to give it an \
          environment of its own",
         worktree.display()
     )]

@@ -551,8 +551,8 @@ fn a_value_for_the_environment_needs_one_and_a_name() {
     fails(&project, "not_attached");
     sandbox.attach(&project);
     // The number of the file tells a copy from the original.
-    fs::create_dir(linked.join(".wtctl")).unwrap();
-    let file = ".wtctl/environment.json";
+    fs::create_dir_all(linked.join(".wtctl/local")).unwrap();
+    let file = ".wtctl/local/environment.json";
     fs::copy(project.join(file), linked.join(file)).unwrap();
     fails(&linked, "worktree_copied");
 

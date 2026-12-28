@@ -293,7 +293,7 @@ impl fmt::Display for Worktree {
                 f.write_str("is not attached\nrun `wtctl attach` to give it an environment")
             }
             Ok(State::Copied) => f.write_str(
-                "counts as a copy: its `.wtctl` folder was copied or recreated\n\
+                "counts as a copy: its `.wtctl/local` folder was copied or recreated\n\
                  run `wtctl attach --override` to give it an environment of its own",
             ),
             Ok(State::Unknown { .. }) => f.write_str(

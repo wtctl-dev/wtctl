@@ -3,7 +3,6 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use wtctl_model::WORKTREE_FOLDER as FOLDER;
 
 use super::super::error::Error;
 use super::super::folder::{self, POOL_MARK, failed, read_numbered, refuse_link};
@@ -26,9 +25,7 @@ struct Content {
 impl Mark {
     /// The mark of the worktree with this root, if it has one of its own.
     pub(super) fn read(root: &Path) -> Result<Option<Self>, Error> {
-        let folder = root.join(FOLDER);
-        let path = folder.join(POOL_MARK);
-        refuse_link(&folder)?;
+        let path = folder::locate(root)?.join(POOL_MARK);
         refuse_link(&path)?;
         let (text, number) = match read_numbered(&path) {
             Ok(read) => read,
@@ -90,7 +87,7 @@ mod tests {
         }
 
         let folder = folder::open(copy.path()).unwrap();
-        let original = root.path().join(FOLDER).join(POOL_MARK);
+        let original = folder::locate(root.path()).unwrap().join(POOL_MARK);
         fs::copy(original, folder.join(POOL_MARK)).unwrap();
         assert!(Mark::read(copy.path()).unwrap().is_none());
     }

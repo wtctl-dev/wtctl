@@ -13,5 +13,9 @@ pub struct EnvironmentRecord {
     pub last_used: Option<i64>,
 }
 
-/// What wtctl keeps in a worktree is in this folder at its root.
+/// The folder at the root of a worktree that is there for wtctl. Apart from `LOCAL_FOLDER`,
+/// what is in it belongs to the project.
 pub const WORKTREE_FOLDER: &str = ".wtctl";
+
+/// What wtctl itself keeps in a worktree is in this folder, and nowhere else.
+pub const LOCAL_FOLDER: &str = ".wtctl/local";

@@ -247,7 +247,7 @@ fn a_config_that_cannot_be_recorded_replaces_nothing() {
     sandbox.wtctl_in(&project, &["attach"]).code(0);
     let before = sandbox.data(&project, &["status"]);
 
-    let folder = project.join(".wtctl");
+    let folder = project.join(".wtctl/local");
     fs::set_permissions(&folder, Permissions::from_mode(0o555)).unwrap();
     let failed = sandbox.wtctl_in(&project, &["attach", "--config", "other.yaml"]);
     // Otherwise the folder could not be removed.

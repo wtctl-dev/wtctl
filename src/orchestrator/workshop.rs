@@ -1,7 +1,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use wtctl_model::WORKTREE_FOLDER;
+use wtctl_model::LOCAL_FOLDER;
 use wtctl_platform::{create_private_folder, remove_all};
 
 /// A folder for what is not complete yet, on the file system of the worktree. Git ignores
@@ -25,7 +25,7 @@ impl Workshop {
 
     /// Where it is, whether or not it is there.
     pub(super) fn folder(worktree: &Path) -> PathBuf {
-        worktree.join(WORKTREE_FOLDER).join("copies")
+        worktree.join(LOCAL_FOLDER).join("copies")
     }
 
     /// Where something with this name can be made.

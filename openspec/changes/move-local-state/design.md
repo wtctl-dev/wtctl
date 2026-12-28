@@ -39,8 +39,10 @@ of every project.
 
 ### 3. Creating and removing
 
-`create` makes `.wtctl` and then `local`, and refuses a link at either. When an `attach` takes back what it did, it removes
-only the folders that it has made itself.
+`create` makes `.wtctl` and then `local`, and refuses a link at either. When an `attach` fails before the worktree names its
+environment, as when the check of a resource fails, it removes only the folders that it has made itself. When it fails after
+that and no resource was created, the worktree is detached again with `remove`. That also removes a `.wtctl/local` or an empty
+`.wtctl` that was there before, and never a file of the project.
 
 `remove` works on `local` as it does on `.wtctl` today, with the same exceptions for the pool. After that it removes `.wtctl` with
 a call that fails for a folder that is not empty, and ignores that failure. It never lists what is in `.wtctl`, so there is no moment

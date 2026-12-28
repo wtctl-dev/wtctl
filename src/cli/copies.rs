@@ -50,7 +50,7 @@ pub(super) struct Copies {
 enum CannotCopy {
     #[error("the repository has no main checkout to copy from")]
     NoMainCheckout,
-    #[error("cannot use the folder `.wtctl` of the worktree: {0}")]
+    #[error("cannot use the folder `.wtctl/local` of the worktree: {0}")]
     Folder(#[from] io::Error),
     #[error(transparent)]
     Git(#[from] Error),

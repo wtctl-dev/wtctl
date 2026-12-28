@@ -22,10 +22,11 @@ use sandbox::Sandbox;
 use terminal::{STDERR, STDOUT, Terminal};
 
 impl Sandbox {
-    /// Creates a repository with a committed config.
+    /// Creates a repository with a committed config, and without a folder `.wtctl`.
     fn project(&self, name: &str) -> PathBuf {
         let repository = self.repository(name, "main");
         self.wtctl_in(&repository, &["init"]).code(0);
+        fs::remove_dir_all(repository.join(".wtctl")).unwrap();
         self.commit(&repository);
         repository
     }

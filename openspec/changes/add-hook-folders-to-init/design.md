@@ -39,8 +39,9 @@ The text is short, so that it does not go out of date. For `after-create`:
 `wtctl attach` and `wtctl lease` run the steps in this folder when a new environment is ready, and again when a resource was created or
 rebuilt. This is the place to migrate and seed a database.
 
-A step is an executable file whose name starts with two digits and a hyphen, such as `10-migrate.sh`. The steps run in the order of their
-names, with the variables that `wtctl exec` gives a program. wtctl ignores every other file, such as this one.
+A step is a file whose name starts with two digits and a hyphen, such as `10-migrate.sh`, and it has to be executable. The steps run in the
+order of their names, with the variables that `wtctl exec` gives a program. A name that starts with a digit in any other way is a mistake.
+wtctl ignores other files, such as this one.
 
 Each step has to be safe to run twice. When one fails, the next `wtctl attach` starts again from the first.
 

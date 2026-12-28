@@ -55,7 +55,8 @@ pub(super) enum Command {
     /// Print the version of wtctl
     Version,
 
-    /// Create the project config, `wtctl.yaml`, at the root of the worktree
+    /// Create the project config, `wtctl.yaml`, and the folders of the hooks, at
+    /// the root of the worktree
     Init {
         /// The branch that new work starts from. Without it, this is the
         /// default branch of `origin`, or `main` when git knows none

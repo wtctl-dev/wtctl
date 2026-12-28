@@ -91,10 +91,11 @@ Out of scope, in addition to the list in
 ### Setting up a project
 
 1. The developer runs `wtctl init`. It writes a starter project config, with
-   the ID of the project.
+   the ID of the project. From phase 2, it also creates a folder for each hook
+   in `.wtctl/hooks`.
 2. The developer edits the config: which resources the project needs, and which
-   variables the app reads. From phase 2, they also add the scripts that fill a
-   new environment, as hooks in `.wtctl/hooks`.
+   variables the app reads. From phase 2, they also put the scripts that fill a
+   new environment into the folders of the hooks.
 3. The developer changes the app's own configuration to read those variables
    and nothing else. No port, database name or password stays hard-coded.
 4. The developer stores any values only they have, such as a third-party API
@@ -351,7 +352,8 @@ and may change until 1.0.
   folder that does not exist or references in a circle, stays with
   `wtctl validate`. The two never disagree about the structure.
 - **CFG-9** (phase 1). `wtctl init` writes a commented starter config, with a
-  new project ID and the base branch.
+  new project ID and the base branch. From phase 2, it also creates a folder for
+  each hook, with a file that explains it.
 - **CFG-10** (phase 4). Settings that belong to the machine, such as the
   pool's maximum size and the idle periods, come from the user's own settings
   and never from a branch.

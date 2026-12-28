@@ -1,7 +1,10 @@
-//! Finds the hooks that a worktree has, and decides which of them are due.
+//! Finds the hooks that a worktree has, and decides which of them are due. In a new project, it
+//! creates their folders.
 //!
 //! It runs none. A folder is listed and its names are compared, because opened by its name,
 //! `After-Create` would be a hook only where the file system ignores case.
+
+mod create;
 
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
@@ -12,6 +15,8 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use wtctl_config::Config;
 use wtctl_model::{ResourceName, WORKTREE_FOLDER};
+
+pub(crate) use create::{NotCreated, create_hook_folders};
 
 /// The folder that holds those of the hooks, in `WORKTREE_FOLDER`.
 const HOOKS_FOLDER: &str = "hooks";

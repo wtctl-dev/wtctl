@@ -39,7 +39,7 @@ it is the config in force for this worktree
 
 "#]]);
     let changes = sandbox.git(&project, &["status", "--porcelain"]);
-    assert_eq!(changes, "?? wtctl.yaml\n");
+    assert_eq!(changes, "?? .wtctl/\n?? wtctl.yaml\n");
 }
 
 /// Rules that are broken, settings that wtctl does not know and folders that

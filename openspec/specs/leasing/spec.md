@@ -176,14 +176,14 @@ worktree prune`.
 - **THEN** the command succeeds
 
 ### Requirement: Where the worktrees are
-`lease` SHALL create worktrees in the folder `.wtctl/worktrees` of the main checkout, or in the one that `worktree_folder`
+`lease` SHALL create worktrees in the folder `.wtctl/local/worktrees` of the main checkout, or in the one that `worktree_folder`
 names, and SHALL create that folder when it is missing. The name of a worktree SHALL be that of the folder of the main
 checkout, a hyphen and the lowest number from 1 that is not taken. A worktree of the pool SHALL stay in the pool when it is in
 another folder.
 
 #### Scenario: Without the setting
 - **WHEN** the main checkout is `/home/me/shop`, and `wtctl lease login-page` is run for the first time
-- **THEN** the worktree is `/home/me/shop/.wtctl/worktrees/shop-1`
+- **THEN** the worktree is `/home/me/shop/.wtctl/local/worktrees/shop-1`
 - **AND** `git status` in the main checkout reports no changes
 
 #### Scenario: From another worktree

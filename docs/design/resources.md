@@ -257,8 +257,8 @@ this:
 - An unfinished resource is finished from its record, and is not planned again.
 - The secrets of a resource that stays are stored again when they have changed. So a
   password that was wrong can be corrected, and `cleanup` has the current one.
-- A database that was rebuilt is empty, and `attach` says so. How it is filled
-  again is settled with the hooks.
+- A database that was rebuilt is empty, and `attach` says so. The hook
+  `after-create` of its namespace runs again and fills it.
 - Bringing a resource down uses its record, so a database is removed from the
   server it was created on.
 - There is no flag for this. See [Starting afresh](#starting-afresh).
@@ -469,8 +469,8 @@ trait Adapter {
 Each adapter has its own types for settings and records. The set of adapters hides
 them, so that the core sees opaque data.
 
-Cloning is a small trait of its own, added in phase 2, together with the choice of
-a start state.
+There is no operation that clones a resource or fills it with data. A resource
+starts empty, and the project's hooks do the rest.
 
 ### Names
 
@@ -536,9 +536,9 @@ These are made in the change that delivers each requirement, once agreed.
 
 | Requirement | Correction | Follows from |
 | --- | --- | --- |
-| RES-2, RES-3 | Two new operations, `renew` and `start`. No operation that resets a resource or lists what an adapter owns, because nothing calls them. Cloning comes in phase 2 | [The interface](#the-interface) |
+| RES-2, RES-3 | Two new operations, `renew` and `start`. No operation that resets a resource or lists what an adapter owns, because nothing calls them | [The interface](#the-interface) |
 | RES-7 | The config chooses how environments are kept apart only where an adapter offers a choice. Postgres offers none | [The role and the names of a database](#the-role-and-the-names-of-a-database) |
-| RES-8 | Moves to phase 2, because until then a resource can only start empty | [The interface](#the-interface) |
+| RES-8, RES-9 | Dropped. A resource always starts empty, and the project's hooks fill it | [The interface](#the-interface) |
 | ENV-8 | The main checkout needs no flag of its own. That the server never releases or removes its environment on its own stays | [Asking before something is destroyed](#asking-before-something-is-destroyed) |
 | ENV-10 | `attach` removes what the config no longer lists, and rebuilds what changed, without a flag | [Attaching again](#attaching-again) |
 | ENV-11 | `detach` and `cleanup` ask before they delete anything, unless `--yes` is given. `rotate` does so when data would be lost | [Asking before something is destroyed](#asking-before-something-is-destroyed) |

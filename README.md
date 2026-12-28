@@ -7,7 +7,7 @@ in parallel without colliding.
 > **Status: early development.** There is no release yet, and anything may
 > still change. The commands that this README shows work today in a wtctl that
 > you [build from source](#building-from-source). The list of what wtctl will
-> do also holds what is planned, such as hooks and golden copies.
+> do also holds what is planned, such as hooks.
 
 Website: [wtctl.dev](https://wtctl.dev)
 
@@ -33,17 +33,19 @@ stack.
   CLI never starts it for you. The CLI does the work you ask for, in your own
   shell. The environment of a deleted worktree stays listed until you remove it,
   because the server cannot tell a deleted worktree from one that was moved.
-- **Built-in adapters.** Each kind of resource has an adapter that can create,
-  clone and remove it. There is one for Postgres and one for Docker Compose.
+- **Built-in adapters.** Each kind of resource has an adapter that can create
+  and remove it. There is one for Postgres and one for Docker Compose.
 - **One project config.** A committed `wtctl.toml` or `wtctl.yaml` declares
-  resources, variables and hooks. In a monorepo, each app is a namespace with
+  resources and variables. In a monorepo, each app is a namespace with
   its own resources and variables, and can keep them in a config in its own
   folder.
 - **Managed variables.** wtctl owns every environment variable the app reads,
   so nothing is hard-coded. `wtctl exec` and `wtctl shell` supply them, and
   wtctl writes them into a file such as `.env` for tools that read one.
 - **Hooks.** Your own scripts run before and after wtctl creates an environment,
-  and before and after it destroys one.
+  and before and after it destroys one. They migrate and seed a new database,
+  restore a saved copy of one, or do whatever else your project needs. They are
+  files in `.wtctl/hooks`, committed with your code.
 - **Leasing.** [`wtctl lease`](#worktrees-that-stay-warm) hands you a worktree
   from a pool, and creates one when none is free. Worktrees are reused, so
   dependencies and build caches stay warm.
@@ -315,7 +317,7 @@ The order is planned and may change. The
 | Phase | What it delivers |
 | --- | --- |
 | 1. Core | The server with its registry and encrypted vault, environments attached to worktrees, the project config with namespaces, managed variables, ports and names, cache copying, the CLI, the agent skill, and a Postgres adapter. |
-| 2. Leasing, hooks, golden copies and namespace subsets | Reusable worktrees with `wtctl lease`. Your own scripts when an environment is created and destroyed. Cloning a database from a saved copy, and attaching only some of a monorepo's namespaces. |
+| 2. Leasing, hooks and namespace subsets | Reusable worktrees with `wtctl lease`. Your own scripts when an environment is created and destroyed. Attaching only some of a monorepo's namespaces. |
 | 3. Docker and Compose | Per-environment containers and Docker Compose projects. |
 | 4. Unattended work | Taking back worktrees whose session ended, and suspending and releasing idle environments. |
 

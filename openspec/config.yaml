@@ -34,8 +34,7 @@ context: |
   one whose settings changed from scratch. It says so.
 
   Use the project vocabulary: project, environment, resource, adapter,
-  namespace, start state, golden copy, pool, lease, hook, project config,
-  server, registry, vault.
+  namespace, pool, lease, hook, step, project config, server, registry, vault.
 
   Keep changes small. When the work under discussion needs more than one
   change, agree the list of changes and what each depends on with the

@@ -155,6 +155,23 @@ pub(crate) enum Request {
     ReadResources {
         environment: String,
     },
+    /// The answer holds the namespaces whose create hooks have succeeded in the environment.
+    ReadHooks {
+        environment: String,
+    },
+    /// Records that the create hooks of the namespace are about to run, and so are due until
+    /// `FinishHooks`. Sent again, it changes nothing.
+    BeginHooks {
+        environment: String,
+        namespace: String,
+    },
+    /// Records that the create hooks of the namespace have succeeded, and that they knew of
+    /// these of its resources. Sent again, it changes nothing.
+    FinishHooks {
+        environment: String,
+        namespace: String,
+        resources: Vec<ResourceName>,
+    },
 }
 
 /// Who asks about an environment. The server records when each environment was
@@ -256,6 +273,9 @@ pub(crate) struct Found {
     /// resource.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub(crate) resource_recorded: bool,
+    /// Only the answer to `Request::ReadHooks` holds them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) finished_hooks: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -274,7 +294,7 @@ pub(crate) enum ErrorKind {
     DatabaseFailed,
     NoFreePort,
     /// The server does not know the environment whose value was to be stored, removed
-    /// or read, or whose resource was to be recorded.
+    /// or read, whose resource was to be recorded, or whose hooks the request is about.
     NoEnvironment,
     /// The environment that was to be removed has a resource that is not in the request.
     HasResources,

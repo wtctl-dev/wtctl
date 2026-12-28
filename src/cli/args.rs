@@ -78,6 +78,9 @@ pub(super) enum Command {
         /// Make this worktree use the config on the base branch again
         #[arg(long, conflicts_with = "config")]
         default_config: bool,
+
+        #[command(flatten)]
+        hooks: Hooks,
     },
 
     /// Get another worktree, on a branch and with an environment
@@ -97,6 +100,9 @@ pub(super) enum Command {
         /// it, that is the base branch
         #[arg(long, value_name = "BRANCH")]
         from: Option<String>,
+
+        #[command(flatten)]
+        hooks: Hooks,
     },
 
     /// Remove the environment of the current worktree
@@ -215,6 +221,15 @@ pub(super) struct Confirmation {
     /// Do not ask, and go on
     #[arg(short, long)]
     pub(super) yes: bool,
+}
+
+// Every command that runs hooks has it.
+#[derive(Clone, Copy, Args)]
+pub(super) struct Hooks {
+    /// Run no hooks this time. Those that are due stay so, and the next `wtctl attach` runs
+    /// them
+    #[arg(long)]
+    pub(super) no_hooks: bool,
 }
 
 // Whose variables a command gives to somebody.

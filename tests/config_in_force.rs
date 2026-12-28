@@ -292,7 +292,7 @@ fn one_worktree_can_use_another_config() {
     );
     assert_eq!(
         attached,
-        json!({"worktree": trial, "environment": id, "created": false, "config": file, "warnings": [], "resources": [], "copies": [], "env_files": []})
+        json!({"worktree": trial, "environment": id, "created": false, "config": file, "warnings": [], "resources": [], "copies": [], "env_files": [], "hooks": []})
     );
     sandbox.assert_env(&trial, "A=2");
     sandbox.assert_env(&project, "A=1");
@@ -523,7 +523,7 @@ commit the changes on the base branch to put them in force, or try them in this 
         .wtctl_in(&project, &["validate", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"config":"[DIR]/app/wtctl.yaml","namespaces":[{"name":"app","path":"."}],"in_force":"main:wtctl.yaml","in_force_error":{"code":"config_invalid","message":"main:wtctl.yaml: it has no namespace, and needs one for each app; for a single app, add `namespace: root`","problems":[{"file":"main:wtctl.yaml","line":null,"key":null,"message":"it has no namespace, and needs one for each app; for a single app, add `namespace: root`"}]}}}
+{"schema_version":1,"data":{"config":"[DIR]/app/wtctl.yaml","namespaces":[{"name":"app","path":"."}],"in_force":"main:wtctl.yaml","in_force_error":{"code":"config_invalid","message":"main:wtctl.yaml: it has no namespace, and needs one for each app; for a single app, add `namespace: root`","problems":[{"file":"main:wtctl.yaml","line":null,"key":null,"message":"it has no namespace, and needs one for each app; for a single app, add `namespace: root`"}]},"hooks":[]}}
 
 "#]]);
     validate().stdout_eq(str![[r#"
@@ -572,7 +572,7 @@ fn an_environment_of_another_project_is_not_unknown() {
     let all = sandbox.data(&project, &["status", "--all"]);
     let mut current = sandbox.data(&project, &["status"]);
     // Only the status of one worktree has them.
-    for field in ["ports", "leftovers", "resources"] {
+    for field in ["ports", "leftovers", "resources", "hooks_due"] {
         current.as_object_mut().unwrap().remove(field);
     }
     assert_eq!(all["worktrees"], json!([current]));

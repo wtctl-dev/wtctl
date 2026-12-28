@@ -18,7 +18,7 @@ use wtctl_model::{
 
 use crate::generated_value::{MadeValues, Values};
 use crate::vault::Vault;
-use crate::{ChangeError, Registry, environment};
+use crate::{ChangeError, Registry, environment, hooks};
 use store::{Store, place};
 
 /// What came of recording a resource.
@@ -45,6 +45,8 @@ impl Registry {
         let vault = Arc::clone(&self.vault);
         self.change(move |transaction| {
             if environment::record_use(transaction, &environment, None)? {
+                // They are due again, also when the resource is gone before they run.
+                hooks::forget(transaction, &environment, &record.name.namespace)?;
                 Resources::new(transaction, &vault, &environment).record(record, wanted, secrets)
             } else {
                 Err(ChangeError::NoEnvironment)
@@ -152,6 +154,14 @@ impl<'a> Resources<'a> {
         Ok(())
     }
 
+    /// Records that the create hooks have succeeded since these were created.
+    pub(crate) fn set_known(&self, resources: &[ResourceName]) -> Result<(), ChangeError> {
+        for resource in resources {
+            self.store.set_known(self.environment, resource)?;
+        }
+        Ok(())
+    }
+
     /// The variables whose values any of them uses.
     pub(crate) fn used_variables(&self) -> Result<BTreeSet<VariableName>, ChangeError> {
         let resources = self.store.read(self.environment)?.into_iter();
@@ -169,7 +179,7 @@ impl<'a> Resources<'a> {
         let resources = self.store.read(self.environment)?;
         let affected = affected_by(replaced, &resources.iter().map(|listed| &listed.record));
         let mut marked = Vec::new();
-        for ListedResource { record, state } in resources {
+        for ListedResource { record, state, .. } in resources {
             if !affected.contains(&record.name) {
                 continue;
             }
@@ -210,6 +220,7 @@ impl<'a> Resources<'a> {
             resource: StoredResource {
                 record,
                 state,
+                is_new: true,
                 values,
                 secrets: secrets.collect(),
             },
@@ -257,11 +268,19 @@ impl<'a> Resources<'a> {
         }
 
         let resources = self.store.read(self.environment)?.into_iter();
-        let resources = resources.map(|ListedResource { record, state }| StoredResource {
-            values: values.remove(&record.name).unwrap_or_default(),
-            secrets: secrets.remove(&record.name).unwrap_or_default(),
-            record,
-            state,
+        let resources = resources.map(|listed| {
+            let ListedResource {
+                record,
+                state,
+                is_new,
+            } = listed;
+            StoredResource {
+                values: values.remove(&record.name).unwrap_or_default(),
+                secrets: secrets.remove(&record.name).unwrap_or_default(),
+                record,
+                state,
+                is_new,
+            }
         });
         Ok(resources.collect())
     }
@@ -442,8 +461,12 @@ mod tests {
 
         for state in [ResourceState::Creating, ResourceState::Ready] {
             sandbox.reopen().await;
-            let record = dev.clone();
-            assert_eq!(sandbox.list().await, [ListedResource { record, state }]);
+            let listed = ListedResource {
+                record: dev.clone(),
+                state,
+                is_new: true,
+            };
+            assert_eq!(sandbox.list().await, [listed]);
             assert!(sandbox.finish("api.dev").await);
         }
 

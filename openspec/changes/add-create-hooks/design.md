@@ -42,7 +42,8 @@ The folders are listed and compared by name, and not opened by name. Otherwise `
 not on that of Linux.
 
 A step may be a symbolic link to an executable file. The script could do whatever such a link can, so refusing links would protect nobody.
-`.wtctl` itself stays refused when it is a link.
+`.wtctl` itself stays refused when it is a link, also in the folder of an app, where it is a mistake. A hook that is no folder is one too, such as a
+file or a link that leads nowhere. Otherwise its steps would silently not run.
 
 ### 3. The server keeps what has succeeded
 
@@ -51,10 +52,15 @@ A table holds one row for each environment and namespace whose create hooks have
 - Hooks are due when there is no row, or when a resource of the namespace is new. `attach` also counts those that it is about to create,
   because `before-create` comes first.
 - `RecordResource` sets the mark. The server does it in the step in which it records the resource, so no crash can lose it.
+- `RecordResource` also deletes the row of the namespace. The hooks so stay due when they fail and the new resource, whose mark goes with it,
+  is then dropped from the config.
+- A resource that was there before the mark counts as new, because no hook has ever run for it.
+- Before the first step of `before-create`, the request `BeginHooks` deletes the row of the namespace. The new resource is not recorded yet. If
+  the step fails and the config then goes back to the old settings, nothing else would keep the hooks due.
 - After the last step of `after-create`, the request `FinishHooks` writes the row and clears the marks of the resources that the steps were told about.
 - The request `ReadHooks` gives the namespaces with a row. The mark comes with the resources, which `attach` reads anyway.
 
-The CLI finds the steps first. Without any, it sends neither request, so the hooks stay due, and a first hook that comes later runs at the next
+The CLI finds the steps first. Without any, it sends none of these requests, so the hooks stay due, and a first hook that comes later runs at the next
 `attach`. Its steps have to be safe for a database with data in any case.
 
 *Alternative:* recording what is due, in place of what is done. The server would have to know the namespaces of the config when it creates an

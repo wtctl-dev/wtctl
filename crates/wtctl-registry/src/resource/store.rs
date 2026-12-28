@@ -31,7 +31,8 @@ impl<'a> Store<'a> {
     pub(super) fn read(&self, environment: &str) -> rusqlite::Result<Vec<ListedResource>> {
         self.transaction
             .prepare(
-                "SELECT namespace, name, kind, record, uses, settings_form, settings_hash, state
+                "SELECT namespace, name, kind, record, uses, settings_form, settings_hash, state,
+                        is_new
                  FROM resource WHERE environment = ?1 ORDER BY namespace, name",
             )?
             .query_map([environment], |row| {
@@ -50,12 +51,13 @@ impl<'a> Store<'a> {
                         },
                     },
                     state: state(row, 7)?,
+                    is_new: row.get(8)?,
                 })
             })?
             .collect()
     }
 
-    /// Takes the place of the resource with this name.
+    /// Takes the place of the resource with this name, and is new.
     pub(super) fn insert(
         &self,
         environment: &str,
@@ -66,15 +68,16 @@ impl<'a> Store<'a> {
         // the secrets belong to.
         self.transaction.execute(
             "INSERT INTO resource (environment, namespace, name, kind, record, uses,
-                                   settings_form, settings_hash, state)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                                   settings_form, settings_hash, state, is_new)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, TRUE)
              ON CONFLICT DO UPDATE SET
                  kind = excluded.kind,
                  record = excluded.record,
                  uses = excluded.uses,
                  settings_form = excluded.settings_form,
                  settings_hash = excluded.settings_hash,
-                 state = excluded.state",
+                 state = excluded.state,
+                 is_new = excluded.is_new",
             params![
                 environment,
                 record.name.namespace,
@@ -108,6 +111,20 @@ impl<'a> Store<'a> {
             ],
         )?;
         Ok(changed > 0)
+    }
+
+    /// It does nothing when there is no such resource.
+    pub(super) fn set_known(
+        &self,
+        environment: &str,
+        resource: &ResourceName,
+    ) -> rusqlite::Result<()> {
+        self.transaction.execute(
+            "UPDATE resource SET is_new = FALSE
+             WHERE environment = ?1 AND namespace = ?2 AND name = ?3",
+            [environment, &resource.namespace, &resource.name],
+        )?;
+        Ok(())
     }
 
     /// Returns whether there is such a resource.

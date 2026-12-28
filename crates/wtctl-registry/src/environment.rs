@@ -5,7 +5,7 @@ use wtctl_model::{EnvironmentRecord, Id, ResourceRecord};
 
 use crate::generated_value::Values;
 use crate::resource::Resources;
-use crate::{ChangeError, Registry, vault_value};
+use crate::{ChangeError, Registry, hooks, vault_value};
 
 /// The environments of every project.
 impl Registry {
@@ -98,6 +98,7 @@ impl Registry {
             Resources::new(transaction, &vault, &id).forget_all(&settled)?;
             Values::new(transaction, &vault, &id).destroy_all()?;
             vault_value::destroy_all_of(transaction, &id)?;
+            hooks::forget_all_of(transaction, &id)?;
             let removed = transaction
                 .query_row(
                     "DELETE FROM environment WHERE id = ?1

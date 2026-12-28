@@ -8,7 +8,7 @@
 //! open, how to ask on a terminal for what it must not show, how to leave one as it was after
 //! a list, and how to discard what was typed there before a question. And it copies files,
 //! sharing their data with the original where the file system can, and removes folders that
-//! are not writable.
+//! are not writable. It can also tell which files are programs.
 //!
 //! It knows nothing about what is said over the endpoint, and it does not
 //! print.
@@ -26,6 +26,7 @@ mod log_file;
 mod path;
 mod port;
 mod private_file;
+mod program;
 mod remove;
 mod replace;
 mod signals;
@@ -50,6 +51,7 @@ pub use port::is_port_in_use;
 pub use private_file::{
     create_private_file, put_private_file, read_private_file, write_private_file,
 };
+pub use program::{is_executable, is_unknown_program};
 pub use remove::remove_all;
 pub use replace::replace;
 pub use signals::StopSignals;

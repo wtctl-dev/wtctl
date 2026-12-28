@@ -24,6 +24,7 @@ pub(crate) const STEPS: &[M<'_>] = &[
     M::up(include_str!("../migrations/0006_create_vault_override.sql")),
     M::up(include_str!("../migrations/0007_create_resource.sql")),
     M::up(include_str!("../migrations/0008_add_variant.sql")),
+    M::up(include_str!("../migrations/0009_create_finished_hooks.sql")),
 ];
 
 /// Returns the version of the layout, unless `steps` do not reach that far.

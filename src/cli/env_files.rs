@@ -6,11 +6,11 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use wtctl_config::Config;
-use wtctl_model::{InUse, SetName, VariableName};
+use wtctl_model::{SetName, VariableName};
 
 use super::error::Error;
 use super::output::{self, Warning};
-use super::{client, env, git};
+use super::{env, git};
 use crate::orchestrator::{self, EnvFileContent, EnvFileWritten, Missing, NotWritten, Resolved};
 
 /// A file that holds the variables of a namespace or of a variant now.
@@ -65,13 +65,7 @@ pub(super) async fn write(
     if sets.is_empty() {
         return Ok(EnvFiles::default());
     }
-    let wanted = orchestrator::wanted_values(config);
-    let generated = client::make_values(environment.to_owned(), wanted, InUse::Keep, None);
-    let Some(generated) = generated.await? else {
-        return Err(Error::NotAttached {
-            worktree: root.to_owned(),
-        });
-    };
+    let generated = env::generated(root, config, environment).await?;
 
     let mut left_out = Vec::new();
     let mut names = Vec::new();

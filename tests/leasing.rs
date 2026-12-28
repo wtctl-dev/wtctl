@@ -106,7 +106,7 @@ fn a_worktree_is_created_with_a_branch_and_an_environment() {
         .wtctl_in(&main, &["lease", "login-page", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktree":"[DIR]/shop/.wtctl/local/worktrees/shop-1","environment":"[..]","created":true,"config":null,"warnings":[],"resources":[],"copies":[],"env_files":[],"branch":"login-page","new_branch":true,"from":"main","new_worktree":true}}
+{"schema_version":1,"data":{"worktree":"[DIR]/shop/.wtctl/local/worktrees/shop-1","environment":"[..]","created":true,"config":null,"warnings":[],"resources":[],"copies":[],"env_files":[],"hooks":[],"branch":"login-page","new_branch":true,"from":"main","new_worktree":true}}
 
 "#]]);
     let first = main.join(".wtctl/local/worktrees/shop-1");

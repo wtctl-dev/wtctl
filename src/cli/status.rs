@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -16,7 +16,7 @@ use super::pool::Standing;
 use super::state::State;
 use super::table::table;
 use super::time::Time;
-use super::{client, config, folder, git};
+use super::{client, config, folder, git, hooks};
 use crate::orchestrator;
 use crate::protocol::Asker;
 
@@ -43,6 +43,9 @@ pub(super) struct Current {
     leftovers: Option<Vec<Leftover>>,
     /// Those that the environment has, sorted by name.
     resources: Vec<Resource>,
+    /// The namespaces whose create hooks the next `attach` runs, sorted. Without a config and
+    /// hooks that can be used, nobody knows.
+    hooks_due: Option<Vec<String>>,
 }
 
 #[derive(Serialize)]
@@ -90,9 +93,18 @@ pub(super) async fn current() -> Result<Current, Error> {
         ),
         None => (Vec::new(), Vec::new()),
     };
-    let in_force = config::in_force(&path, state.config()).await;
+    let in_force = config::in_force(&path, state.config()).await.ok();
+    let hooks_due = match &in_force {
+        Some(in_force) => {
+            let new = resources.iter().filter(|listed| listed.is_new);
+            let new: BTreeSet<_> = new.map(|listed| listed.record.name.clone()).collect();
+            hooks::due(&path, &in_force.config, state.environment(), &new).await?
+        }
+        None => None,
+    };
     Ok(Current {
-        leftovers: in_force.ok().map(|it| leftovers(&it.config, &values)),
+        hooks_due,
+        leftovers: in_force.map(|it| leftovers(&it.config, &values)),
         ports: ports(values)?,
         resources: listed(resources),
         worktree: Worktree {
@@ -108,7 +120,7 @@ pub(super) async fn current() -> Result<Current, Error> {
 fn listed(mut resources: Vec<ListedResource>) -> Vec<Resource> {
     resources.sort_by(|a, b| a.record.name.cmp(&b.record.name));
     let resources = resources.into_iter();
-    let resources = resources.map(|ListedResource { record, state }| {
+    let resources = resources.map(|ListedResource { record, state, .. }| {
         let ResourceName { namespace, name } = record.name;
         Resource {
             namespace,
@@ -343,6 +355,12 @@ impl fmt::Display for Current {
                 Progress::Ready => "ready",
                 Progress::Unfinished => "unfinished; run `wtctl attach` to finish it",
             })?;
+        }
+        for namespace in self.hooks_due.iter().flatten() {
+            write!(
+                f,
+                "\nthe create hooks of {namespace} are due; run `wtctl attach` to run them"
+            )?;
         }
         for Leftover {
             variable,

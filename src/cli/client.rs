@@ -320,6 +320,41 @@ pub(super) async fn resources(environment: String) -> Result<Vec<ListedResource>
     Ok(send(&socket, request).await?.found.listed_resources)
 }
 
+/// Asks for the namespaces whose create hooks have succeeded in the environment.
+pub(super) async fn finished_hooks(environment: String) -> Result<Vec<String>, Error> {
+    let socket = Directories::from_env()?.socket();
+    let request = Request::ReadHooks { environment };
+    Ok(send(&socket, request).await?.found.finished_hooks)
+}
+
+/// Records that the create hooks of the namespace are about to run. They are due from then on.
+pub(super) async fn begin_hooks(environment: String, namespace: String) -> Result<(), Error> {
+    let socket = Directories::from_env()?.socket();
+    let request = Request::BeginHooks {
+        environment,
+        namespace,
+    };
+    send(&socket, request).await?;
+    Ok(())
+}
+
+/// Records that the create hooks of the namespace have succeeded. `resources` are those of its
+/// resources that they were told are new.
+pub(super) async fn finish_hooks(
+    environment: String,
+    namespace: String,
+    resources: Vec<ResourceName>,
+) -> Result<(), Error> {
+    let socket = Directories::from_env()?.socket();
+    let request = Request::FinishHooks {
+        environment,
+        namespace,
+        resources,
+    };
+    send(&socket, request).await?;
+    Ok(())
+}
+
 /// Stores a value in the vault, in the place of the one that the scope has.
 pub(super) async fn set_vault_value(
     scope: VaultScope,

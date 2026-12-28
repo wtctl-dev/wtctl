@@ -1,12 +1,15 @@
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fmt;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use wtctl_config::Config;
 use wtctl_model::{GeneratedValue, InUse, SetName, VariableName, VaultScope};
 
+use super::about::AboutWorktree;
 use super::args::Target;
-use super::config;
+use super::config::{self, InForce};
 use super::error::Error;
 use super::folder::{self, Claim};
 use super::output::Warning;
@@ -33,12 +36,44 @@ struct Variable {
 }
 
 impl Env {
-    /// Every variable that the config declares, also those without a value.
-    pub(super) fn variables(&self) -> impl Iterator<Item = (&str, Option<&str>)> {
+    /// The variables of the set in the environment. `generated` are the values that the server
+    /// made there.
+    pub(super) async fn of(
+        config: &Config,
+        environment: &str,
+        set: SetName<'_>,
+        generated: Vec<GeneratedValue>,
+    ) -> Result<Self, Error> {
+        let mut env = Self {
+            environment: environment.to_owned(),
+            namespace: set.namespace.to_owned(),
+            variant: set.variant.map(ToOwned::to_owned),
+            variables: Vec::new(),
+            not_set: Vec::new(),
+        };
+        for (name, resolved) in resolve(config, environment, set, generated).await? {
+            match resolved {
+                Resolved::Value(value) => env.variables.push(Variable { name, value }),
+                Resolved::Missing(reason) => {
+                    let message = not_set(&set.variable(&name), &reason);
+                    env.not_set.push(Warning { name, message });
+                }
+            }
+        }
+        Ok(env)
+    }
+
+    /// All that a program gets that is run in the worktree. Every variable that the config
+    /// declares is among them, also those without a value.
+    pub(super) fn for_program<'a>(
+        &'a self,
+        about: &'a AboutWorktree,
+    ) -> impl Iterator<Item = (&'a str, Option<&'a OsStr>)> {
         let set = self.variables.iter();
-        let set = set.map(|Variable { name, value }| (name.as_str(), Some(value.as_str())));
+        let set = set.map(|Variable { name, value }| (name.as_str(), Some(value.as_ref())));
         let not_set = self.not_set.iter();
-        set.chain(not_set.map(|variable| (variable.name.as_str(), None)))
+        let not_set = not_set.map(|variable| (variable.name.as_str(), None));
+        set.chain(not_set).chain(about.variables())
     }
 
     pub(super) fn warnings(&self) -> &[Warning] {
@@ -46,53 +81,75 @@ impl Env {
     }
 }
 
-/// The variables of a namespace or of a variant, for every command that gives them to somebody.
-pub(super) async fn env(target: Target) -> Result<Env, Error> {
-    let root = git::root().await?;
-    let (environment, chosen) = match folder::read(&root)? {
-        Claim::Environment { id, config } => (id, config),
-        Claim::Copied => return Err(Error::WorktreeCopied { worktree: root }),
-        Claim::NoEnvironment => return Err(Error::NotAttached { worktree: root }),
-    };
-    let in_force = match config::in_force(&root, chosen.as_deref()).await {
-        Ok(in_force) => in_force,
-        Err(error) => {
-            // Without an environment, the config does not matter.
-            let is_known = client::find_environment(environment, Asker::OwnWorktree).await?;
-            return Err(if is_known {
-                error
-            } else {
-                Error::NotAttached { worktree: root }
-            });
-        }
-    };
-    let config = &in_force.config;
-    // This also finds out whether the server knows the environment. Without one,
-    // it does not matter which namespace was meant, so this comes first.
-    let wanted = orchestrator::wanted_values(config);
-    let generated = client::make_values(environment.clone(), wanted, InUse::Keep, None);
-    let Some(generated) = generated.await? else {
-        return Err(Error::NotAttached { worktree: root });
-    };
-    let set = in_force.set(target.namespace.as_deref(), target.variant.as_deref())?;
-    let resolved = resolve(config, &environment, set, generated).await?;
-    let mut env = Env {
-        environment,
-        namespace: set.namespace.to_owned(),
-        variant: set.variant.map(ToOwned::to_owned),
-        variables: Vec::new(),
-        not_set: Vec::new(),
-    };
-    for (name, resolved) in resolved {
-        match resolved {
-            Resolved::Value(value) => env.variables.push(Variable { name, value }),
-            Resolved::Missing(reason) => {
-                let message = not_set(&set.variable(&name), &reason);
-                env.not_set.push(Warning { name, message });
+/// The current worktree with the environment that it names, which the server need not know.
+struct Attached {
+    root: PathBuf,
+    environment: String,
+    in_force: InForce,
+}
+
+impl Attached {
+    async fn find() -> Result<Self, Error> {
+        let root = git::root().await?;
+        let (environment, chosen) = match folder::read(&root)? {
+            Claim::Environment { id, config } => (id, config),
+            Claim::Copied => return Err(Error::WorktreeCopied { worktree: root }),
+            Claim::NoEnvironment => return Err(Error::NotAttached { worktree: root }),
+        };
+        match config::in_force(&root, chosen.as_deref()).await {
+            Ok(in_force) => Ok(Self {
+                root,
+                environment,
+                in_force,
+            }),
+            Err(error) => {
+                // Without an environment, the config does not matter.
+                let is_known = client::find_environment(environment, Asker::OwnWorktree).await?;
+                Err(if is_known {
+                    error
+                } else {
+                    Error::NotAttached { worktree: root }
+                })
             }
         }
     }
-    Ok(env)
+
+    async fn env(&self, target: &Target) -> Result<Env, Error> {
+        let config = &self.in_force.config;
+        // This also finds out whether the server knows the environment. Without one,
+        // it does not matter which namespace was meant, so this comes first.
+        let generated = generated(&self.root, config, &self.environment).await?;
+        let (namespace, variant) = (target.namespace.as_deref(), target.variant.as_deref());
+        let set = self.in_force.set(namespace, variant)?;
+        Env::of(config, &self.environment, set, generated).await
+    }
+}
+
+/// The variables of a namespace or of a variant.
+pub(super) async fn env(target: Target) -> Result<Env, Error> {
+    Attached::find().await?.env(&target).await
+}
+
+/// The same for a program that is about to run in the worktree, with what it is told about that.
+pub(super) async fn env_and_worktree(target: Target) -> Result<(Env, AboutWorktree), Error> {
+    let attached = Attached::find().await?;
+    let env = attached.env(&target).await?;
+    let about = AboutWorktree::of(&attached.root, &attached.environment).await?;
+    Ok((env, about))
+}
+
+/// The values that the server made in the environment of the worktree with this root. Those that
+/// are missing are made.
+pub(super) async fn generated(
+    root: &Path,
+    config: &Config,
+    environment: &str,
+) -> Result<Vec<GeneratedValue>, Error> {
+    let wanted = orchestrator::wanted_values(config);
+    let generated = client::make_values(environment.to_owned(), wanted, InUse::Keep, None);
+    generated.await?.ok_or_else(|| Error::NotAttached {
+        worktree: root.to_owned(),
+    })
 }
 
 /// Why a program does not get the variable.

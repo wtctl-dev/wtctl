@@ -154,7 +154,7 @@ attached [DIR]/app to new environment [..]
         .wtctl_in(&linked, &["attach", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktree":"[DIR]/linked","environment":"[..]","created":true,"config":null,"warnings":[],"resources":[],"copies":[],"env_files":[]}}
+{"schema_version":1,"data":{"worktree":"[DIR]/linked","environment":"[..]","created":true,"config":null,"warnings":[],"resources":[],"copies":[],"env_files":[],"hooks":[]}}
 
 "#]]);
     let (_, environment) = sandbox.state(&linked);
@@ -608,7 +608,7 @@ run `wtctl attach` to give it an environment
         .wtctl_in(&project, &["status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktree":"[DIR]/app","branch":null,"environment":"[..]","state":"attached","current":true,"config":null,"pool":null,"ports":[],"leftovers":[],"resources":[]}}
+{"schema_version":1,"data":{"worktree":"[DIR]/app","branch":null,"environment":"[..]","state":"attached","current":true,"config":null,"pool":null,"ports":[],"leftovers":[],"resources":[],"hooks_due":[]}}
 
 "#]]);
 }

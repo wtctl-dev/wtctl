@@ -11,10 +11,11 @@ use super::copies::{Copies, Copy};
 use super::env_files::{self, EnvFile, EnvFiles, LeftOut};
 use super::error::Error;
 use super::folder::{self, Draft};
+use super::hooks::{self, CreateHooks, ListedStep};
 use super::output::Warning;
 use super::state::State;
-use super::{client, config, copies, git, resources, vault};
-use crate::orchestrator::{self, Action, NoVaultValue, Outcome, Prepared};
+use super::{args, client, config, copies, git, resources, vault};
+use crate::orchestrator::{self, Action, NamespaceHooks, NoVaultValue, Outcome, Prepared};
 
 #[derive(Serialize)]
 pub(super) struct Attach {
@@ -36,6 +37,8 @@ pub(super) struct Attach {
     copies: Vec<Copy>,
     /// They are sorted by path.
     env_files: Vec<EnvFile>,
+    /// The steps that have run, in this order.
+    hooks: Vec<ListedStep>,
 }
 
 #[derive(Serialize)]
@@ -66,7 +69,9 @@ pub(super) async fn attach(
     even_a_copy: bool,
     file: Option<&Path>,
     go_back: bool,
+    hooks: args::Hooks,
 ) -> Result<Attach, Error> {
+    hooks::refuse_inside()?;
     let root = git::root().await?;
     let chosen = match file {
         Some(file) => Some(config::choose(&root, file)?),
@@ -83,7 +88,7 @@ pub(super) async fn attach(
         None => before,
     };
     let in_force = config::in_force(&root, config).await?;
-    let attached = set_up(&root, &state, config, &in_force).await;
+    let attached = set_up(&root, &state, config, &in_force, hooks).await;
     // The next run keeps the copies.
     attached.map_err(|failed| failed.error)
 }
@@ -95,10 +100,12 @@ pub(super) async fn set_up(
     state: &State,
     config: Option<&Path>,
     in_force: &InForce,
+    hooks: args::Hooks,
 ) -> Result<Attach, Failed> {
     let before = state.config();
-    // This comes before anything is made, so that nothing is left behind when it
+    // These come before anything is made, so that nothing is left behind when one
     // fails.
+    let hooks = hooks::find(root, &in_force.config, hooks)?;
     let missing = vault::missing(&in_force.config, state.environment()).await?;
     resources::require_values(&in_force.config, &missing)?;
 
@@ -107,19 +114,30 @@ pub(super) async fn set_up(
         config,
         in_force: &in_force.config,
     };
-    let (environment, created, prepared) = if let Some(environment) = state.environment() {
-        let prepared = worktree.renew(environment, config != before).await?;
-        (environment.to_owned(), false, prepared)
+    let (environment, created, plan) = if let Some(environment) = state.environment() {
+        let plan = worktree.renew(environment, config != before, hooks);
+        (environment.to_owned(), false, plan.await?)
     } else {
-        let (environment, prepared) = worktree.create().await?;
-        (environment, true, prepared)
+        let (environment, plan) = worktree.create(hooks).await?;
+        (environment, true, plan)
     };
+    let Plan { resources, hooks } = plan;
     // A resource can need a copied file, such as `.env`, when it is created.
     let Copies {
         made: copies,
         warnings: not_copied,
     } = copies::copy(root, in_force).await;
-    let report = match resources::set_up(&in_force.config.project, &environment, prepared).await {
+    if let Some(hooks) = &hooks
+        && let Err(error) = hooks.before_create().await
+    {
+        // The environment stays, because a step can have made something for it.
+        let warnings = missing.iter().map(Warning::from).chain(not_copied);
+        return Err(Failed {
+            error: error.after(warnings.collect()),
+            copies,
+        });
+    }
+    let report = match resources::set_up(&in_force.config.project, &environment, resources).await {
         Ok(report) => report,
         Err(error) => {
             if created {
@@ -136,11 +154,16 @@ pub(super) async fn set_up(
     warnings.extend(report.leftovers.iter().map(Warning::from));
     warnings.extend(not_copied);
     // A copy can be an env file of the main checkout, with the values from there.
-    let env_files = match env_files(root, &in_force.config, &environment).await {
-        Ok((env_files, not_written)) => {
-            warnings.extend(not_written);
-            env_files
+    let finished = async {
+        let (env_files, not_written) = env_files(root, &in_force.config, &environment).await?;
+        warnings.extend(not_written);
+        if let Some(hooks) = &hooks {
+            hooks.after_create().await?;
         }
+        Ok::<_, Error>(env_files)
+    };
+    let env_files = match finished.await {
+        Ok(env_files) => env_files,
         Err(error) => {
             // A failure has no result that could say what is gone.
             let removed = report.removed.iter().map(Warning::from);
@@ -161,6 +184,7 @@ pub(super) async fn set_up(
         resources: report.outcomes.into_iter().map(Resource::from).collect(),
         copies,
         env_files,
+        hooks: hooks.as_ref().map_or_default(CreateHooks::list),
     })
 }
 
@@ -205,10 +229,23 @@ struct Worktree<'a> {
     in_force: &'a Config,
 }
 
-impl Worktree<'_> {
+/// What there is to do in a worktree once it has its environment. Whatever can fail without a
+/// change has not failed.
+struct Plan<'a> {
+    resources: Prepared,
+    /// Those that are due, if there are any.
+    hooks: Option<CreateHooks<'a>>,
+}
+
+impl<'a> Worktree<'a> {
     /// Brings the values of the environment that the worktree has in line with the
-    /// config, and finds out what there is to do for its resources.
-    async fn renew(&self, environment: &str, goes_over: bool) -> Result<Prepared, Error> {
+    /// config, and finds out what there is to do after that. `hooks` are those that it has.
+    async fn renew(
+        &self,
+        environment: &str,
+        goes_over: bool,
+        hooks: Vec<NamespaceHooks>,
+    ) -> Result<Plan<'a>, Error> {
         // Making values can replace some. So it comes after the draft, which shows
         // whether the worktree can be written to, and before the worktree goes
         // over to the other config.
@@ -231,12 +268,12 @@ impl Worktree<'_> {
         if let Some(draft) = draft {
             draft.finish(environment, self.config)?;
         }
-        resources::prepare(self.root, self.in_force, environment, made).await
+        self.plan(environment, made, hooks).await
     }
 
-    /// Gives the worktree a new environment, and returns its ID with what there is to do for
-    /// its resources.
-    async fn create(&self) -> Result<(String, Prepared), Error> {
+    /// Gives the worktree a new environment, and returns its ID with what there is to do after
+    /// that. `hooks` are those that it has.
+    async fn create(&self, hooks: Vec<NamespaceHooks>) -> Result<(String, Plan<'a>), Error> {
         // This comes before the request, so that a worktree that cannot be written
         // to does not leave an environment on the server.
         let draft = Draft::create(self.root)?;
@@ -250,25 +287,38 @@ impl Worktree<'_> {
                 return Err(error);
             }
         };
-        let prepared = async {
+        let plan = async {
             let made = self.make_values(&environment).await?;
-            resources::prepare(self.root, self.in_force, &environment, made).await
+            self.plan(&environment, made, hooks).await
         };
-        let finished = match prepared.await {
-            Ok(prepared) => draft.finish(&environment, self.config).map(|()| prepared),
+        let finished = match plan.await {
+            Ok(plan) => draft.finish(&environment, self.config).map(|()| plan),
             Err(error) => {
                 draft.discard();
                 Err(error)
             }
         };
         match finished {
-            Ok(prepared) => Ok((environment, prepared)),
+            Ok(plan) => Ok((environment, plan)),
             Err(error) => {
                 // No worktree has it. If this fails too, `status --all` shows it.
                 let _ = client::remove_environment(environment, Vec::new()).await;
                 Err(error)
             }
         }
+    }
+
+    async fn plan(
+        &self,
+        environment: &str,
+        made: Vec<GeneratedValue>,
+        hooks: Vec<NamespaceHooks>,
+    ) -> Result<Plan<'a>, Error> {
+        let (root, config) = (self.root, self.in_force);
+        let resources = resources::prepare(root, config, environment, made).await?;
+        let new = resources.new_resources();
+        let hooks = CreateHooks::due(hooks, root, config, environment, new).await?;
+        Ok(Plan { resources, hooks })
     }
 
     /// Makes the values of the variables, which the settings of resources can use.
@@ -367,6 +417,8 @@ impl fmt::Display for Attach {
             resources,
             copies,
             env_files,
+            // Each was named when it started.
+            hooks: _,
         } = self;
         if *created {
             write!(f, "attached {worktree} to new environment {environment}")?;
@@ -425,6 +477,7 @@ mod tests {
             ],
             copies: Vec::new(),
             env_files: Vec::new(),
+            hooks: Vec::new(),
         };
         assert_eq!(
             attach.to_string(),

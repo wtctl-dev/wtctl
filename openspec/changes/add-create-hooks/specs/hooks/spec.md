@@ -163,6 +163,11 @@ interrupted.
 - **THEN** `10-migrate.sh` and `20-seed.sh` run, and the command succeeds
 - **AND** the environment and its database are the same as before
 
+#### Scenario: The change is taken back
+- **WHEN** a setting of a resource is changed, a step of `before-create` fails, the setting is changed back, and `wtctl attach`
+  is run
+- **THEN** all steps of the namespace run
+
 #### Scenario: Attach is killed
 - **WHEN** `wtctl attach` is killed while a step runs, and is run again
 - **THEN** all steps run
@@ -176,7 +181,8 @@ interrupted.
 - **THEN** the worktree is leased, and the message names it and `wtctl attach`
 
 ### Requirement: Mistakes in the folder of the hooks
-These SHALL be mistakes in `.wtctl/hooks`: a step that is not an executable file, a name in the folder of a hook that starts with
+These SHALL be mistakes: a `.wtctl` in the folder of a namespace that is a symbolic link, a `.wtctl/hooks` or a hook in it that
+is not a folder, a step that is not an executable file, a name in the folder of a hook that starts with
 a digit but not with two digits and a hyphen, and such a name or a step in a folder that is no hook, or beside the
 folders. `attach` SHALL fail with the error code `hook_invalid` before it changes anything. The message SHALL list all of them.
 
@@ -192,6 +198,14 @@ folders. `attach` SHALL fail with the error code `hook_invalid` before it change
 #### Scenario: One digit
 - **WHEN** `after-create` holds `5-migrate.sh`
 - **THEN** `wtctl attach` fails, and the message says that the name needs two digits
+
+#### Scenario: A hook that is a file
+- **WHEN** `.wtctl/hooks/after-create` is a file or a symbolic link that leads nowhere
+- **THEN** `wtctl attach` fails, and the message names it and says that it has to be a folder
+
+#### Scenario: A linked folder
+- **WHEN** `.wtctl` in the folder of an app is a symbolic link to a folder with hooks
+- **THEN** `wtctl attach` and `wtctl validate` fail with the error code `hook_invalid`, and no step runs
 
 #### Scenario: Another folder
 - **WHEN** `.wtctl/hooks/lib` holds only `common.sh`

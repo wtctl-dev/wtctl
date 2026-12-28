@@ -10,7 +10,7 @@ use super::folder::{self, Claim};
 use super::output::Warning;
 use super::pool::{Pooled, Unfinished};
 use super::state::State;
-use super::{git, resources};
+use super::{git, hooks, resources};
 
 #[derive(Serialize)]
 pub(super) struct Detach {
@@ -39,6 +39,7 @@ impl Detach {
 }
 
 pub(super) async fn detach(confirmation: Confirmation) -> Result<Detach, Error> {
+    hooks::refuse_inside()?;
     let root = git::root().await?;
     let environment = match State::of(&root).await? {
         State::Attached { environment, .. } => Some(environment),

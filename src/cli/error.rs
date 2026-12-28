@@ -8,7 +8,8 @@ use wtctl_config::Problem;
 use wtctl_model::{ErrorCode, VaultName};
 use wtctl_platform::NoDirectories;
 
-use super::output::Warning;
+use super::hooks::StepFailure;
+use super::output::{self, Warning};
 use crate::orchestrator::Missing;
 
 /// Any failure a command can report.
@@ -187,6 +188,28 @@ pub(super) enum Error {
     #[error("{0}")]
     ResourceFailed(String),
 
+    /// The worktree stays attached.
+    #[error(
+        "the step {} {reason}; the next `wtctl attach` starts again from the first step, so every \
+         step has to be safe to run twice",
+        output::in_one_line(&step.display().to_string())
+    )]
+    HookFailed {
+        /// Its path from the root of the worktree.
+        step: PathBuf,
+        reason: StepFailure,
+    },
+
+    /// There is at least one problem.
+    #[error("{}", hooks_message(.0))]
+    HookInvalid(Vec<Problem>),
+
+    #[error(
+        "this command cannot run in a step of a hook, and the variable {variable} says that this \
+         is one; if it is not, unset the variable"
+    )]
+    InsideHook { variable: &'static str },
+
     /// There is at least one.
     #[error("{}", missing_message(.0))]
     ValueMissing(Vec<Missing>),
@@ -326,6 +349,9 @@ impl Error {
             Self::DatabaseFailed { .. } => ErrorCode::DatabaseFailed,
             Self::NoFreePort => ErrorCode::NoFreePort,
             Self::ResourceFailed(_) => ErrorCode::ResourceFailed,
+            Self::HookFailed { .. } => ErrorCode::HookFailed,
+            Self::HookInvalid(_) => ErrorCode::HookInvalid,
+            Self::InsideHook { .. } => ErrorCode::InsideHook,
             Self::ValueMissing(_) => ErrorCode::ValueMissing,
             Self::NotGenerated(_) => ErrorCode::NotGenerated,
             Self::VariableTooLong(_) => ErrorCode::VariableTooLong,
@@ -379,7 +405,9 @@ impl Serialize for Error {
             _ => self,
         };
         match failure {
-            Self::ConfigInvalid(problems) => fields.problems = Some(problems),
+            Self::ConfigInvalid(problems) | Self::HookInvalid(problems) => {
+                fields.problems = Some(problems);
+            }
             Self::EnvironmentNotFound { not_found, removed } => {
                 fields.removed = Some(removed);
                 fields.not_found = Some(not_found);
@@ -404,6 +432,12 @@ fn summary(problems: &[Problem]) -> String {
     };
     let files = files.join(" and ");
     format!("the {configs} {files} {have} {} problems", problems.len())
+}
+
+/// It lists all of them, because a script can read the message alone.
+fn hooks_message(problems: &[Problem]) -> String {
+    let problems: Vec<_> = problems.iter().map(ToString::to_string).collect();
+    format!("the hooks cannot run: {}", problems.join("; "))
 }
 
 /// The command that leases the branch `name` of a remote under its own name.

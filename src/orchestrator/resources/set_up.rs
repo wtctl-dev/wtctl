@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use wtctl_adapters::{Effect, Failure, Plan};
 use wtctl_model::{
@@ -18,6 +18,18 @@ pub(crate) struct Prepared {
     steps: Vec<Step>,
     stale: Vec<Stale>,
     folders: Folders,
+}
+
+impl Prepared {
+    /// The resources that the create hooks have not known yet: those that are about to be
+    /// created, and those that were created since the hooks last succeeded.
+    pub(crate) fn new_resources(&self) -> BTreeSet<ResourceName> {
+        let new = self.steps.iter().filter_map(|step| match step {
+            Step::Create { declared, .. } => Some(&declared.name),
+            Step::Keep { stored, .. } => stored.is_new.then_some(&stored.record.name),
+        });
+        new.cloned().collect()
+    }
 }
 
 /// What there is to do for a resource that the config asks for.

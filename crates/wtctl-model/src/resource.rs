@@ -144,6 +144,8 @@ pub struct ResourceRecord {
 pub struct ListedResource {
     pub record: ResourceRecord,
     pub state: ResourceState,
+    /// It was created after the create hooks of its namespace last succeeded.
+    pub is_new: bool,
 }
 
 /// A resource that an environment has, with everything that belongs to it.
@@ -151,6 +153,8 @@ pub struct ListedResource {
 pub struct StoredResource {
     pub record: ResourceRecord,
     pub state: ResourceState,
+    /// It was created after the create hooks of its namespace last succeeded.
+    pub is_new: bool,
     /// Those that were generated for it.
     pub values: Vec<StoredResourceValue>,
     /// Those that a command supplied.

@@ -27,10 +27,10 @@ recreate the worktree.
 ### Requirement: Attaching again
 In a worktree that is attached, `attach` SHALL keep the environment, with and
 without `--override`, and SHALL report it. It SHALL change nothing, except that
-it makes generated values that are missing or whose generator was changed, that
-it brings the resources in line with the config, that it copies what the `copy`
-of a namespace selects and the worktree does not have, that it writes env files,
-and that `--config` and `--default-config` change which config is used.
+it makes generated values that are missing or whose generator was changed, brings
+the resources in line with the config, copies what is selected and the worktree
+does not have, writes env files, and runs the create hooks that are due, and that
+`--config` and `--default-config` change which config is used.
 
 #### Scenario: Attach is run twice
 - **WHEN** `wtctl attach` is run in a worktree that is attached
@@ -709,9 +709,9 @@ succeeds, each of them SHALL be ready.
 - **THEN** `dev` is removed, and the output says so
 
 ### Requirement: Attach that fails at a resource
-When `attach` fails after it has recorded a resource, or when an env file cannot be written, the
-worktree SHALL be attached, and the next `attach` SHALL go on in the same environment. When it
-fails before, a worktree that was
+When `attach` fails after it has recorded a resource, when an env file cannot be written, or when a
+create hook fails, the worktree SHALL be attached, and the next `attach` SHALL go on in the same
+environment. When it fails before, a worktree that was
 not attached SHALL stay so, and the server SHALL have no new environment.
 
 #### Scenario: A resource cannot be created
@@ -729,6 +729,10 @@ not attached SHALL stay so, and the server SHALL have no new environment.
   worktree that is not attached
 - **THEN** the command fails with the error code `environment_file_failed`
 - **AND** the worktree is attached, and the next `wtctl attach` keeps its environment
+
+#### Scenario: A step of before-create fails
+- **WHEN** a step of `before-create` fails in a worktree that was not attached
+- **THEN** the worktree is attached, and `wtctl exec` runs a program in it
 
 ### Requirement: A value that a resource needs
 When a setting of a resource refers to a value that the shell or the vault does not have, or

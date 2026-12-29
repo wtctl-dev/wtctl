@@ -50,6 +50,8 @@ pub enum ErrorCode {
     NotAttached,
     /// The worktree is a copy of one that has an environment.
     WorktreeCopied,
+    /// `wtctl detach` is at work in the worktree, and no other command may change it meanwhile.
+    DetachRunning,
     /// A worktree still has the environment that the command was to remove.
     EnvironmentAttached,
     /// The server does not know one or more of the environments the command was
@@ -119,6 +121,7 @@ impl ErrorCode {
             Self::VariantNotFound => "variant_not_found",
             Self::NotAttached => "not_attached",
             Self::WorktreeCopied => "worktree_copied",
+            Self::DetachRunning => "detach_running",
             Self::EnvironmentAttached => "environment_attached",
             Self::EnvironmentNotFound => "environment_not_found",
             Self::EnvironmentFileFailed => "environment_file_failed",
@@ -170,6 +173,7 @@ impl ErrorCode {
             | Self::VariantNotFound
             | Self::NotAttached
             | Self::WorktreeCopied
+            | Self::DetachRunning
             | Self::EnvironmentAttached
             | Self::EnvironmentNotFound
             | Self::EnvironmentFileFailed

@@ -111,12 +111,21 @@ pub(super) enum Command {
     /// It lists what goes with the environment, and asks first. Without a terminal to ask
     /// on, it needs `--yes`.
     ///
+    /// It runs the `before-destroy` hooks of the project while everything is still there, and
+    /// removes nothing when one of them fails. When the environment is gone, it runs the
+    /// `after-destroy` hooks.
+    ///
     /// A worktree that `wtctl lease` has created is then free for the next lease, without a
     /// branch. With unfinished work in it, such as uncommitted changes, it stays as it is, and
     /// is not handed out.
     Detach {
         #[command(flatten)]
         confirmation: Confirmation,
+
+        /// Run no hooks, such as when one of them is broken. What they would have cleaned up
+        /// stays behind
+        #[arg(long)]
+        no_hooks: bool,
     },
 
     /// Remove environments by their IDs, such as those of deleted worktrees
@@ -224,7 +233,7 @@ pub(super) struct Confirmation {
     pub(super) yes: bool,
 }
 
-// Every command that runs hooks has it.
+// Every command that runs create hooks has it.
 #[derive(Clone, Copy, Args)]
 pub(super) struct Hooks {
     /// Run no hooks this time. Those that are due stay so, and the next `wtctl attach` runs

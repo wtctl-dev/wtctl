@@ -68,6 +68,45 @@ that needs a resource which is not there yet is not set."
 environment is ready, and again when a resource was created or rebuilt. This is
 the place to migrate and seed a database."
             }
+            Self::BeforeDestroy => {
+                "\
+`wtctl detach` runs the steps in this folder while everything is still there.
+This is the place to remove what a step of `after-create` has made and wtctl
+does not know, such as a storage bucket."
+            }
+            Self::AfterDestroy => {
+                "\
+`wtctl detach` runs the steps in this folder when the environment is gone. This
+is the place to delete files that a container has left in the worktree."
+            }
+        };
+        let variables = match self {
+            Self::BeforeCreate | Self::AfterCreate | Self::BeforeDestroy => {
+                "\
+their names, with the variables that `wtctl exec` gives a program."
+            }
+            Self::AfterDestroy => {
+                "\
+their names. They get what `wtctl exec` tells a program about the worktree, such
+as `WTCTL_WORKTREE`, but no variable of the app."
+            }
+        };
+        let failure = match self {
+            Self::BeforeCreate | Self::AfterCreate => {
+                "\
+When one fails, the next `wtctl attach`
+starts again from the first."
+            }
+            Self::BeforeDestroy => {
+                "\
+When one fails, nothing is
+removed, and the next `wtctl detach` starts again from the first."
+            }
+            Self::AfterDestroy => {
+                "\
+When one fails, there is only
+a warning, because the environment is gone."
+            }
         };
         format!(
             "\
@@ -77,12 +116,11 @@ the place to migrate and seed a database."
 
 A step is a file whose name starts with two digits and a hyphen, such as
 `10-migrate.sh`, and it has to be executable. The steps run in the order of
-their names, with the variables that `wtctl exec` gives a program. A name that
+{variables} A name that
 starts with a digit in any other way is a mistake. wtctl ignores other files,
 such as this one.
 
-Each step has to be safe to run twice. When one fails, the next `wtctl attach`
-starts again from the first.
+Each step has to be safe to run twice. {failure}
 
 `wtctl validate` lists the steps and finds mistakes.
 "
@@ -145,7 +183,9 @@ mod tests {
         for file in mine {
             assert_eq!(fs::read_to_string(hooks.join(file)).unwrap(), "mine");
         }
-        assert!(hooks.join("before-create/README.md").is_file());
+        for hook in ["before-create", "before-destroy", "after-destroy"] {
+            assert!(hooks.join(hook).join("README.md").is_file(), "{hook}");
+        }
     }
 
     #[test]

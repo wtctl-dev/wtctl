@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use snapbox::cmd::cargo_bin;
 use snapbox::str;
 
-use sandbox::Sandbox;
+use sandbox::{Sandbox, write_program};
 use terminal::Terminal;
 
 const CONFIG: &str = "project: w8n3r6ty\nbase_branch: main\nnamespace: root\n";
@@ -616,7 +616,7 @@ fn unfinished_work_is_named_and_stays() {
         .wtctl_in(&worktree, &["detach", "--yes", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktree":"[DIR]/shop/.wtctl/local/worktrees/shop-1","environment":"[..]","warnings":[{"name":"worktree","message":"[DIR]/shop/.wtctl/local/worktrees/shop-1 has unfinished work: uncommitted changes, such as `notes.txt`; it stays there, and `wtctl lease` does not hand the worktree out until it is committed or removed"}],"pool":"unfinished"}}
+{"schema_version":1,"data":{"worktree":"[DIR]/shop/.wtctl/local/worktrees/shop-1","environment":"[..]","warnings":[{"name":"worktree","message":"[DIR]/shop/.wtctl/local/worktrees/shop-1 has unfinished work: uncommitted changes, such as `notes.txt`; it stays there, and `wtctl lease` does not hand the worktree out until it is committed or removed"}],"pool":"unfinished","hooks":[]}}
 
 "#]]);
     assert_eq!(sandbox.branch(&worktree), "login-page");
@@ -657,6 +657,36 @@ fn nothing_is_removed_when_git_cannot_tell_what_there_is() {
     fs::write(&index, "damaged").unwrap();
     assert_eq!(sandbox.pool(&main)["shop-1"], "unfinished");
     assert_ne!(sandbox.lease(&main, &["fix-search"]), worktree);
+}
+
+#[test]
+fn what_a_destroy_hook_does_counts_for_the_pool() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let main = sandbox.project("");
+    let remove = "/bin/rm -rf node_modules notes.txt";
+    write_program(&main.join(".wtctl/hooks/after-destroy/10-remove"), remove);
+    sandbox.commit(&main);
+    let worktree = sandbox.lease(&main, &["a"]);
+    fs::create_dir(worktree.join("node_modules")).unwrap();
+    fs::write(worktree.join("notes.txt"), "of an app").unwrap();
+
+    let detached = sandbox.detach(&worktree);
+    assert_eq!(detached["pool"], "free");
+    assert_eq!(detached["warnings"], json!([]));
+    assert_eq!(sandbox.lease(&main, &["b"]), worktree);
+    assert!(!worktree.join("node_modules").exists());
+
+    write_program(
+        &worktree.join(".wtctl/hooks/before-destroy/10-write"),
+        "echo > left.txt",
+    );
+    sandbox.commit(&worktree);
+    let detached = sandbox.detach(&worktree);
+    assert_eq!(detached["pool"], "unfinished");
+    let message = detached["warnings"][0]["message"].as_str().unwrap();
+    assert!(message.contains("`left.txt`"), "{message}");
+    assert_eq!(sandbox.branch(&worktree), "b");
 }
 
 #[test]

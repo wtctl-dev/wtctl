@@ -323,6 +323,21 @@ pub(super) async fn files(branch: &Branch, paths: &[String]) -> Result<Texts, Er
     Ok(texts)
 }
 
+/// The files of the worktree with this root whose paths match the pattern, whether git tracks them,
+/// ignores them or does neither. Their paths start at the root. It does not look into another
+/// worktree or repository in there.
+pub(super) async fn files_like(root: &Path, pattern: &str) -> Result<Vec<PathBuf>, Error> {
+    let pattern = format!(":(glob){pattern}");
+    let args = ["ls-files", "-z", "--cached", "--others", "--", &pattern];
+    let output = git_in(root, &args).await?;
+    if !output.status.success() {
+        return Err(failure(&output));
+    }
+    let paths = output.stdout.split(|byte| *byte == 0);
+    let paths = paths.filter(|path| !path.is_empty());
+    Ok(paths.map(wtctl_platform::path_from_bytes).collect())
+}
+
 /// Whether git ignores a file. It does not ignore one that it tracks.
 pub(super) async fn is_ignored(file: &Path) -> Result<bool, Error> {
     let (Some(folder), Some(name)) = (file.parent(), file.file_name()) else {

@@ -5,6 +5,7 @@
     reason = "snapbox writes every snapshot in this form"
 )]
 
+#[expect(dead_code, reason = "each test file uses only a part of it")]
 mod sandbox;
 
 use std::fs::{self, Permissions};

@@ -28,16 +28,39 @@ const HOOKS_FOLDER: &str = "hooks";
 pub(crate) enum Hook {
     BeforeCreate,
     AfterCreate,
+    BeforeDestroy,
+    AfterDestroy,
+}
+
+/// What a hook comes before or after.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Point {
+    Create,
+    Destroy,
 }
 
 impl Hook {
-    pub(crate) const ALL: [Self; 2] = [Self::BeforeCreate, Self::AfterCreate];
+    pub(crate) const ALL: [Self; 4] = [
+        Self::BeforeCreate,
+        Self::AfterCreate,
+        Self::BeforeDestroy,
+        Self::AfterDestroy,
+    ];
 
     /// The name of its folder.
     pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::BeforeCreate => "before-create",
             Self::AfterCreate => "after-create",
+            Self::BeforeDestroy => "before-destroy",
+            Self::AfterDestroy => "after-destroy",
+        }
+    }
+
+    const fn point(self) -> Point {
+        match self {
+            Self::BeforeCreate | Self::AfterCreate => Point::Create,
+            Self::BeforeDestroy | Self::AfterDestroy => Point::Destroy,
         }
     }
 
@@ -47,9 +70,8 @@ impl Hook {
 
     /// The names of all of them, for a message.
     fn list() -> String {
-        Self::ALL
-            .map(|hook| format!("`{}`", hook.as_str()))
-            .join(" and ")
+        let [first, second, third, last] = Self::ALL.map(|hook| format!("`{}`", hook.as_str()));
+        format!("{first}, {second}, {third} and {last}")
     }
 }
 
@@ -61,7 +83,7 @@ pub(crate) struct Step {
     pub(crate) path: PathBuf,
 }
 
-/// The hooks of a namespace. There is at least one step.
+/// The create hooks or the destroy hooks of a namespace. There is at least one step.
 #[derive(Debug)]
 pub(crate) struct NamespaceHooks {
     pub(crate) namespace: String,
@@ -82,8 +104,10 @@ pub(crate) struct Mistake {
 /// What a worktree has of hooks.
 #[derive(Debug, Default)]
 pub(crate) struct FoundHooks {
-    /// They are in the order in which they run: the root namespace comes first.
-    pub(crate) namespaces: Vec<NamespaceHooks>,
+    /// The create hooks, in the order in which they run: the root namespace comes first.
+    pub(crate) create: Vec<NamespaceHooks>,
+    /// The destroy hooks, in the order in which they run: the root namespace comes last.
+    pub(crate) destroy: Vec<NamespaceHooks>,
     /// With one of these, no step may run.
     pub(crate) mistakes: Vec<Mistake>,
 }
@@ -104,35 +128,69 @@ impl NamespaceHooks {
 impl FoundHooks {
     /// Looks into the folder of each namespace of the config. A branch need not have it.
     pub(crate) fn find(worktree: &Path, config: &Config) -> Self {
+        Self::find_only(None, worktree, config)
+    }
+
+    /// The same for the destroy hooks alone. A mistake that does not concern them is left out.
+    pub(crate) fn find_destroy(worktree: &Path, config: &Config) -> Self {
+        Self::find_only(Some(Point::Destroy), worktree, config)
+    }
+
+    fn find_only(only: Option<Point>, worktree: &Path, config: &Config) -> Self {
         let mut namespaces: Vec<_> = config.namespaces.iter().collect();
         // The others stay sorted by name.
         namespaces.sort_by_key(|(_, namespace)| namespace.path != ".");
         let mut found = Self::default();
         for (name, namespace) in namespaces {
-            let mut search = Search {
-                worktree,
-                steps: Vec::new(),
-                mistakes: &mut found.mistakes,
-            };
             // Without the `.` that stands for the root.
             let folder: PathBuf = worktree.join(&namespace.path).components().collect();
+            let mut search = Search::new(worktree, only);
             search.look_into(&folder);
-            let steps = search.steps;
-            if !steps.is_empty() {
-                found.namespaces.push(NamespaceHooks {
-                    namespace: name.clone(),
-                    folder,
-                    steps,
-                });
+            found.mistakes.extend(search.mistakes);
+            let is_create = |step: &Step| step.hook.point() == Point::Create;
+            let (create, destroy): (Vec<_>, Vec<_>) = search.steps.into_iter().partition(is_create);
+            for (steps, hooks) in [(create, &mut found.create), (destroy, &mut found.destroy)] {
+                if !steps.is_empty() {
+                    hooks.push(NamespaceHooks {
+                        namespace: name.clone(),
+                        folder: folder.clone(),
+                        steps,
+                    });
+                }
             }
         }
+        found.destroy.reverse();
         found
     }
 
     /// Every step with its namespace, in the order in which they run.
     pub(crate) fn steps(&self) -> impl Iterator<Item = (&str, &Step)> {
-        steps_of(&self.namespaces)
+        steps_of(&self.create).chain(steps_of(&self.destroy))
     }
+}
+
+/// The pattern of the files that `has_destroy_hooks` wants, from the root of a worktree.
+pub(crate) fn hook_files() -> String {
+    format!("**/{WORKTREE_FOLDER}/{HOOKS_FOLDER}/**")
+}
+
+/// Whether any folder of the worktree has a step in a destroy hook, or a mistake that keeps one
+/// from running. It is for a worktree without a config that could say which folders are those of
+/// namespaces. `files` are all that match `hook_files`.
+pub(crate) fn has_destroy_hooks(worktree: &Path, files: &[PathBuf]) -> bool {
+    let hooks = Path::new(WORKTREE_FOLDER).join(HOOKS_FOLDER);
+    let folders = files.iter().filter_map(|file| {
+        let mut folders = file.ancestors();
+        folders.find(|folder| folder.ends_with(&hooks))?;
+        // That of the namespace is two above that of the hooks.
+        folders.nth(1)
+    });
+    let folders: BTreeSet<_> = folders.collect();
+    folders.into_iter().any(|folder| {
+        let mut search = Search::new(worktree, Some(Point::Destroy));
+        search.look_into(&worktree.join(folder));
+        !search.steps.is_empty() || !search.mistakes.is_empty()
+    })
 }
 
 /// Every step of these namespaces, in the order in which they run.
@@ -169,11 +227,22 @@ impl Meaning {
 /// The search for the hooks of one namespace.
 struct Search<'a> {
     worktree: &'a Path,
+    /// The hooks to look for, if not all of them.
+    only: Option<Point>,
     steps: Vec<Step>,
-    mistakes: &'a mut Vec<Mistake>,
+    mistakes: Vec<Mistake>,
 }
 
-impl Search<'_> {
+impl<'a> Search<'a> {
+    fn new(worktree: &'a Path, only: Option<Point>) -> Self {
+        Self {
+            worktree,
+            only,
+            steps: Vec::new(),
+            mistakes: Vec::new(),
+        }
+    }
+
     /// `namespace` is the folder of the namespace.
     fn look_into(&mut self, namespace: &Path) {
         let mut hooks = namespace.to_owned();
@@ -192,6 +261,10 @@ impl Search<'_> {
             return;
         }
         for name in self.names(&hooks) {
+            let hook = Hook::named(&name);
+            if self.only.is_some() && self.only != hook.map(Hook::point) {
+                continue;
+            }
             let path = hooks.join(&name);
             if Meaning::of(&name) != Meaning::Nothing {
                 self.mistake(
@@ -203,7 +276,7 @@ impl Search<'_> {
                     ),
                 );
             }
-            match Hook::named(&name) {
+            match hook {
                 Some(hook) if self.require_folder(&path) => self.look_into_hook(hook, &path),
                 None if path.is_dir() => self.look_into_other(&name, &path),
                 Some(_) | None => {}
@@ -342,6 +415,11 @@ mod tests {
             ".wtctl/hooks/after-create/15-a",
             "apps/api/.wtctl/hooks/before-create/10-api.sh",
             "apps/api/.wtctl/hooks/after-create/10-api.sh",
+            ".wtctl/hooks/before-destroy/10-root.sh",
+            ".wtctl/hooks/after-destroy/10-root.sh",
+            "apps/api/.wtctl/hooks/before-destroy/20-api.sh",
+            "apps/api/.wtctl/hooks/before-destroy/10-api.sh",
+            "web/.wtctl/hooks/before-destroy/10-web.sh",
         ] {
             write(&worktree, path, 0o755);
         }
@@ -356,9 +434,14 @@ mod tests {
                 "zoo .wtctl/hooks/after-create/15-a",
                 "zoo .wtctl/hooks/after-create/20-seed.sh",
                 "api apps/api/.wtctl/hooks/after-create/10-api.sh",
+                "web web/.wtctl/hooks/before-destroy/10-web.sh",
+                "api apps/api/.wtctl/hooks/before-destroy/10-api.sh",
+                "api apps/api/.wtctl/hooks/before-destroy/20-api.sh",
+                "zoo .wtctl/hooks/before-destroy/10-root.sh",
+                "zoo .wtctl/hooks/after-destroy/10-root.sh",
             ]
         );
-        assert_eq!(found.namespaces[0].folder, worktree.path());
+        assert_eq!(found.create[0].folder, worktree.path());
     }
 
     #[test]
@@ -378,7 +461,7 @@ mod tests {
             ("after-created/10-a.sh", 0o755, Some("`after-created`")),
             ("After-Create/10-a.sh", 0o755, Some("`After-Create`")),
             ("after-created/5-a.sh", 0o644, Some("`after-create`")),
-            ("before-destroy/10-a.sh", 0o755, Some("`before-destroy`")),
+            ("before-destroyed/10-a.sh", 0o755, Some("`after-destroy`")),
             ("10-migrate.sh", 0o755, Some("in no hook")),
             ("after-create", 0o755, Some("be a folder")),
         ] {
@@ -391,6 +474,34 @@ mod tests {
                 ([found], Some(words)) => assert!(found.contains(words), "{path}: {found}"),
                 _ => panic!("{path}: {messages:?}"),
             }
+        }
+    }
+
+    /// Each is asked for with a config and without one.
+    #[test]
+    fn destroy_hooks_are_there_with_a_step_or_a_mistake_of_their_own() {
+        for (path, mode, steps, mistakes) in [
+            ("before-destroy/10-a.sh", 0o755, 1, 0),
+            ("after-destroy/10-a.sh", 0o644, 1, 1),
+            ("after-destroy/5-a.sh", 0o755, 0, 1),
+            ("before-destroy", 0o755, 0, 1),
+            // As `wtctl init` creates it.
+            ("before-destroy/README.md", 0o644, 0, 0),
+            ("after-create/10-a.sh", 0o644, 0, 0),
+            ("destroy/10-a.sh", 0o755, 0, 0),
+            ("10-a.sh", 0o755, 0, 0),
+        ] {
+            let worktree = tempfile::tempdir().unwrap();
+            let file = format!("web/.wtctl/hooks/{path}");
+            write(&worktree, &file, mode);
+            let config = "project: w8n3r6ty\nnamespaces: {web: {path: web}}";
+            let found = FoundHooks::find_destroy(worktree.path(), &read(config.to_owned()));
+            let counts = (found.steps().count(), found.mistakes.len());
+            assert_eq!(counts, (steps, mistakes), "{path}");
+
+            let files = [PathBuf::from(file)];
+            let is_there = has_destroy_hooks(worktree.path(), &files);
+            assert_eq!(is_there, steps + mistakes > 0, "{path}");
         }
     }
 

@@ -7,6 +7,7 @@
     reason = "snapbox writes every snapshot in this form"
 )]
 
+#[expect(dead_code, reason = "each test file uses only a part of it")]
 mod sandbox;
 mod terminal;
 
@@ -531,7 +532,7 @@ detached [DIR]/app and removed its environment [..]
         .wtctl_in(&project, &["detach", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktree":"[DIR]/app","environment":null,"warnings":[],"pool":null}}
+{"schema_version":1,"data":{"worktree":"[DIR]/app","environment":null,"warnings":[],"pool":null,"hooks":[]}}
 
 "#]]);
 

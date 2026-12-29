@@ -29,6 +29,12 @@ See `proposal.md` for the motivation, and `specs/` for the behaviour.
 5. Run `after-destroy`.
 6. Look for unfinished work, let go of the branch, and remove `.wtctl/local`.
 
+From the answer on, `detach` holds a lock on a file in `.wtctl/local`, and another `detach` and `attach` fail as long as it is held. Without it, a second `detach`
+would find no environment during `after-destroy` and give the worktree back to the pool, and the step would then delete the files of the next lease. The
+steps of `after-destroy` hold the lock too, so that it lasts when `detach` alone is killed. A file handle that programs inherit does this on Linux and macOS.
+
+A step can delete the lock with everything that git ignores. So `detach` also looks after each hook whether the worktree has another environment by now.
+
 Everything that can fail without a change comes before the question. The steps of both hooks are found in the first step, so that a
 mistake in `after-destroy` does not show only when the environment is gone.
 
@@ -49,7 +55,9 @@ letting go of it comes after.
 
 The namespaces, and with them the folders that can have hooks, come from the config. When it cannot be used, there are two bad ways: to pass over
 the hooks without a word, or to refuse in projects that have none. So git is asked for files in the destroy folders of any `.wtctl/hooks`,
-also those that are not tracked. This was tried with a glob pattern of `git ls-files` in a test repository. Only when there is one, `detach` fails.
+also those that are not tracked or that git ignores. This was tried with a glob pattern of `git ls-files` in a test repository. It does not look into other
+worktrees. Only when one of the files is a step or a mistake, `detach` fails. A `README.md` does not count, because `wtctl init` creates one in each folder,
+and a project without any step would need its config otherwise.
 
 *Alternative:* going on with a warning. The step would never run, because the environment is gone afterwards.
 
@@ -61,11 +69,12 @@ script or passes `--no-hooks`.
 At `after-destroy`, there is nothing to go back to. `detach` goes on, so that the worktree is not left half attached.
 
 When `detach` is killed after the environment was removed, the next one finds a worktree that is not attached, and runs no step. Running `after-destroy`
-there would also run it in a worktree whose server has lost its database.
+there would also run it in a worktree whose server has lost its database. It fails while a step of the first one still runs.
 
 ### 5. Platforms
 
-There is nothing here that differs between Linux and macOS, beyond what `add-create-hooks` names.
+There is nothing here that differs between Linux and macOS, beyond what `add-create-hooks` names. Native Windows needs its own way to hand the lock to
+the steps, as an inheritable handle. It goes in `wtctl-platform`, where the lock is.
 
 ### 6. Tests
 

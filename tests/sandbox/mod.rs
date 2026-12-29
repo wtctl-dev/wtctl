@@ -205,6 +205,18 @@ impl Drop for Sandbox {
     }
 }
 
+/// Writes a program. If this process did it, a test that starts a program at that moment could
+/// keep the file open, and it could not be run.
+pub(crate) fn write_program(path: &Path, script: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    Command::new("sh")
+        .args(["-c", "cat > \"$1\" && chmod +x \"$1\"", "sh"])
+        .arg(path)
+        .stdin(format!("#!/bin/sh\n{script}\n"))
+        .assert()
+        .success();
+}
+
 /// A server that does not outlive its test.
 pub(crate) struct Server {
     pub(crate) process: Child,

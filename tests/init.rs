@@ -19,7 +19,12 @@ use snapbox::str;
 use sandbox::Sandbox;
 
 /// The folders of the hooks.
-const HOOKS: [&str; 2] = [".wtctl/hooks/before-create", ".wtctl/hooks/after-create"];
+const HOOKS: [&str; 4] = [
+    ".wtctl/hooks/before-create",
+    ".wtctl/hooks/after-create",
+    ".wtctl/hooks/before-destroy",
+    ".wtctl/hooks/after-destroy",
+];
 
 /// The value of a setting in the config of `repository`, as it is written.
 fn setting(repository: &Path, name: &str) -> String {
@@ -47,6 +52,8 @@ its base branch is main, because git knows no default branch of origin
 the folders of its hooks are:
   [DIR]/project/.wtctl/hooks/before-create
   [DIR]/project/.wtctl/hooks/after-create
+  [DIR]/project/.wtctl/hooks/before-destroy
+  [DIR]/project/.wtctl/hooks/after-destroy
 commit the config and these folders; every worktree follows the config that is committed on main
 run `wtctl skill install` to teach your coding agents to use wtctl
 
@@ -81,7 +88,9 @@ namespace: root
     assert_eq!(
         changes,
         "?? .wtctl/hooks/after-create/README.md\n\
+         ?? .wtctl/hooks/after-destroy/README.md\n\
          ?? .wtctl/hooks/before-create/README.md\n\
+         ?? .wtctl/hooks/before-destroy/README.md\n\
          ?? wtctl.yaml\n"
     );
 }
@@ -110,7 +119,7 @@ fn a_config_is_created_as_json() {
         .wtctl_in(&repository, &["init", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"config":"[DIR]/project/wtctl.yaml","created":true,"project":"[..]","base_branch":"main","hook_folders":["[DIR]/project/.wtctl/hooks/before-create","[DIR]/project/.wtctl/hooks/after-create"]}}
+{"schema_version":1,"data":{"config":"[DIR]/project/wtctl.yaml","created":true,"project":"[..]","base_branch":"main","hook_folders":["[DIR]/project/.wtctl/hooks/before-create","[DIR]/project/.wtctl/hooks/after-create","[DIR]/project/.wtctl/hooks/before-destroy","[DIR]/project/.wtctl/hooks/after-destroy"]}}
 
 "#]]);
 }
@@ -143,6 +152,8 @@ its base branch is development, as given
 the folders of its hooks are:
   [DIR]/project/.wtctl/hooks/before-create
   [DIR]/project/.wtctl/hooks/after-create
+  [DIR]/project/.wtctl/hooks/before-destroy
+  [DIR]/project/.wtctl/hooks/after-destroy
 commit the config and these folders; every worktree follows the config that is committed on development
 run `wtctl skill install` to teach your coding agents to use wtctl
 
@@ -175,6 +186,8 @@ its base branch is master, the default branch of origin
 the folders of its hooks are:
   [DIR]/clone/.wtctl/hooks/before-create
   [DIR]/clone/.wtctl/hooks/after-create
+  [DIR]/clone/.wtctl/hooks/before-destroy
+  [DIR]/clone/.wtctl/hooks/after-destroy
 commit the config and these folders; every worktree follows the config that is committed on master
 run `wtctl skill install` to teach your coding agents to use wtctl
 

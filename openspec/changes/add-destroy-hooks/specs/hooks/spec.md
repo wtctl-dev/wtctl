@@ -54,7 +54,12 @@ reverse of the order that they have in a create hook, so the root namespace come
 ### Requirement: What a step gets at the end
 A step of `before-destroy` SHALL run as one of a create hook does. One of `after-destroy` SHALL run in the same folder, with
 the variables that `detach` was started with, `WTCTL_HOOK`, and those that `exec` sets about the worktree. It SHALL NOT get the
-variables of the namespace from wtctl.
+variables of the namespace from wtctl. Before the first step of a namespace in `before-destroy`, `detach` SHALL warn on standard
+error about each variable that has no value, as `exec` does.
+
+#### Scenario: A value is missing
+- **WHEN** the vault has no value for `BUCKET: ${vault.BUCKET}`, and `wtctl detach --yes` runs a step of `before-destroy`
+- **THEN** a warning on standard error names `BUCKET` before the step starts
 
 #### Scenario: After the environment
 - **WHEN** the namespace declares `PORT: { generate: port }`, and `wtctl detach --yes` is run in a shell without `PORT`
@@ -82,7 +87,8 @@ succeed, and SHALL warn and name the step and how it ended.
 
 ### Requirement: Mistakes in the destroy hooks
 Before it asks, `detach` SHALL look for mistakes in the folders of the destroy hooks, and SHALL fail with the error code
-`hook_invalid` when there are any. The message SHALL list them and name `--no-hooks`. A mistake in another folder SHALL NOT
+`hook_invalid` when there are any. The message SHALL list them and name `--no-hooks`. A `.wtctl` that is a symbolic link and a
+`.wtctl/hooks` that is no folder SHALL count, because they hide the destroy hooks too. A mistake in another folder SHALL NOT
 matter to `detach`.
 
 #### Scenario: Not executable
@@ -101,9 +107,10 @@ With `--no-hooks`, `detach` SHALL run no step, and SHALL need no config.
 - **THEN** the command succeeds, and the environment is gone
 
 ### Requirement: Detaching without a config
-When the config in force cannot be used, and git finds a file in a `before-destroy` or `after-destroy` folder of a
+When the config in force cannot be used, and git finds a step or a mistake in a `before-destroy` or `after-destroy` folder of a
 `.wtctl/hooks` in the worktree, `detach` SHALL remove nothing and fail as `env` does. The message SHALL also name `--no-hooks`.
-Without such a file, `detach` SHALL NOT need the config.
+Without one, `detach` SHALL NOT need the config. A file that is no step, such as the `README.md` that `init` creates, SHALL NOT
+count.
 
 #### Scenario: Hooks and a broken config
 - **WHEN** the config in force breaks a rule, an app has `before-destroy/10-bucket.sh`, and `wtctl detach --yes` is run
@@ -112,6 +119,37 @@ Without such a file, `detach` SHALL NOT need the config.
 #### Scenario: No hooks and no config
 - **WHEN** the project has no hooks, the base branch no longer has a config, and `wtctl detach --yes` is run
 - **THEN** the command succeeds
+
+#### Scenario: Only the folders of the hooks
+- **WHEN** the project has only the folders that `wtctl init` has created, the config in force breaks a rule, and `wtctl
+  detach --yes` is run
+- **THEN** the command succeeds
+
+### Requirement: Other commands while a destroy hook runs
+From the answer until it has ended, `detach` SHALL keep other commands out of the worktree: another `detach` and `attach` SHALL
+change nothing there and fail with the error code `detach_running`. When `detach` is killed at `after-destroy`, the same SHALL
+hold until the step has ended.
+
+#### Scenario: Detach is run twice
+- **WHEN** a step of `after-destroy` runs in a leased worktree, and `wtctl detach --yes` is run there in another terminal
+- **THEN** that command fails with the error code `detach_running`, and `wtctl lease` does not hand the worktree out yet
+
+#### Scenario: Attach during a step
+- **WHEN** a step of `after-destroy` runs, and `wtctl attach` is run in another terminal
+- **THEN** that command fails with the error code `detach_running`
+
+#### Scenario: Detach is killed
+- **WHEN** `wtctl detach` alone is killed while a step of `after-destroy` runs, and is run again before the step has ended
+- **THEN** the command fails with the error code `detach_running`
+
+### Requirement: Another environment after a destroy hook
+When a step deletes `.wtctl/local`, as `git clean -dfx` does, and the worktree has another environment afterwards, `detach` SHALL
+leave that one alone. After `before-destroy`, it SHALL remove nothing and fail with the error code `not_confirmed`. After
+`after-destroy`, it SHALL succeed and warn.
+
+#### Scenario: Attached after the files were deleted
+- **WHEN** a step of `after-destroy` deletes `.wtctl/local`, and `wtctl attach` is run in another terminal before the step ends
+- **THEN** `wtctl detach` succeeds with a warning, and the worktree has the new environment
 
 ### Requirement: Hooks and the pool
 In a worktree of the pool, `detach` SHALL decide after the last step whether there is unfinished work.

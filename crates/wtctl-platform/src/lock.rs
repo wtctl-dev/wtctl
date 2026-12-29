@@ -3,6 +3,8 @@ use std::io;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
+use rustix::io::{FdFlags, fcntl_setfd};
+
 use crate::directories::create_private;
 use crate::{ClaimError, Directories};
 
@@ -41,10 +43,10 @@ impl AutoStartLock {
     }
 }
 
-/// Held by the one command that may hand out a worktree.
+/// Held by the one command that may do something in a worktree, such as handing it out.
 #[derive(Debug)]
 pub struct WorktreeLock {
-    _file: File,
+    file: File,
 }
 
 impl WorktreeLock {
@@ -53,10 +55,16 @@ impl WorktreeLock {
     pub fn try_acquire(path: &Path) -> io::Result<Option<Self>> {
         let file = open(path)?;
         match file.try_lock() {
-            Ok(()) => Ok(Some(Self { _file: file })),
+            Ok(()) => Ok(Some(Self { file })),
             Err(TryLockError::WouldBlock) => Ok(None),
             Err(TryLockError::Error(error)) => Err(error),
         }
+    }
+
+    /// Makes every program that this process starts from now on hold the lock too. It is free
+    /// once all of them have ended, and not already when this process has.
+    pub fn make_inheritable(&self) -> io::Result<()> {
+        Ok(fcntl_setfd(&self.file, FdFlags::empty())?)
     }
 }
 

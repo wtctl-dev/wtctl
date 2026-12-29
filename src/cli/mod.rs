@@ -13,6 +13,7 @@ mod config;
 mod confirm;
 mod copies;
 mod detach;
+mod detach_lock;
 mod env;
 mod env_files;
 mod environments;
@@ -96,8 +97,11 @@ pub(crate) async fn run(args: &[OsString]) -> Outcome {
             let leased = lease::lease(&branch, from.as_deref(), hooks);
             report_with_warnings(leased.await, Lease::warnings, format)
         }
-        Command::Detach { confirmation } => {
-            let detached = detach::detach(confirmation);
+        Command::Detach {
+            confirmation,
+            no_hooks,
+        } => {
+            let detached = detach::detach(confirmation, args::Hooks { no_hooks });
             report_with_warnings(detached.await, Detach::warnings, format)
         }
         Command::Cleanup {

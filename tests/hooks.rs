@@ -1,5 +1,5 @@
-//! Hooks: which scripts of a project `wtctl attach` runs, when, and with what, and what comes
-//! of one that fails.
+//! Hooks: which scripts of a project `wtctl attach` and `wtctl detach` run, when, and with what,
+//! and what comes of one that fails.
 
 #![expect(
     clippy::needless_raw_string_hashes,
@@ -8,16 +8,21 @@
 
 #[expect(dead_code, reason = "each test file uses only a part of it")]
 mod sandbox;
+#[expect(dead_code, reason = "each test file uses only a part of it")]
+mod terminal;
 
 use std::fs;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use snapbox::cmd::{Command, cargo_bin};
 use snapbox::str;
 
-use sandbox::Sandbox;
+use sandbox::{Sandbox, write_program};
+use terminal::Terminal;
 
 /// The programs that the steps need are not on the `PATH` of the sandbox.
 const APPS: &str = "project: w8n3r6ty
@@ -39,18 +44,6 @@ fn databases(resources: &str) -> String {
          variables: {{PATH: '/usr/bin:/bin', DATABASE_URL: '${{resource.dev.URL}}'}}\n  \
          web: {{path: web}}\n"
     )
-}
-
-/// Writes a program. If this process did it, a test that starts a program at that moment could
-/// keep the file open, and it could not be run.
-fn write_program(path: &Path, script: &str) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    Command::new("sh")
-        .args(["-c", "cat > \"$1\" && chmod +x \"$1\"", "sh"])
-        .arg(path)
-        .stdin(format!("#!/bin/sh\n{script}\n"))
-        .assert()
-        .success();
 }
 
 /// Writes a step of a hook, such as `after-create/10-seed`, of the app in this folder.
@@ -77,6 +70,7 @@ impl Sandbox {
             *is_superuser*) printf '%s\\n' localhost 5432 postgres 170000 on;;\n\
             *'DROP ROLE'*) echo 00000;;\n\
             *'CREATE DATABASE'*) echo database >> \"$LOG\";;\n\
+            *'DROP DATABASE'*) echo dropped >> \"$LOG\";;\n\
             esac";
         write_program(&self.bin().join("psql"), script);
     }
@@ -130,10 +124,12 @@ fn validate_lists_the_steps_and_every_mistake() {
     let project = sandbox.project(APPS);
     write_step(&project, "after-create/10-migrate.sh", "");
     write_step(&project.join("apps/api"), "before-create/10-files", "");
+    write_step(&project, "before-destroy/10-bucket.sh", "");
+    write_step(&project.join("web"), "before-destroy/10-stop", "");
 
     let validate = |args: &[&str]| sandbox.wtctl_in(&project, &[&["validate"], args].concat());
     validate(&["--json"]).code(0).stdout_eq(str![[r#"
-{"schema_version":1,"data":{"config":"[DIR]/shop/wtctl.yaml","namespaces":[{"name":"api","path":"apps/api"},{"name":"root","path":"."},{"name":"web","path":"web"}],"in_force":"main:wtctl.yaml","in_force_error":null,"hooks":[{"namespace":"api","hook":"before-create","step":"apps/api/.wtctl/hooks/before-create/10-files"},{"namespace":"root","hook":"after-create","step":".wtctl/hooks/after-create/10-migrate.sh"}]}}
+{"schema_version":1,"data":{"config":"[DIR]/shop/wtctl.yaml","namespaces":[{"name":"api","path":"apps/api"},{"name":"root","path":"."},{"name":"web","path":"web"}],"in_force":"main:wtctl.yaml","in_force_error":null,"hooks":[{"namespace":"api","hook":"before-create","step":"apps/api/.wtctl/hooks/before-create/10-files"},{"namespace":"root","hook":"after-create","step":".wtctl/hooks/after-create/10-migrate.sh"},{"namespace":"web","hook":"before-destroy","step":"web/.wtctl/hooks/before-destroy/10-stop"},{"namespace":"root","hook":"before-destroy","step":".wtctl/hooks/before-destroy/10-bucket.sh"}]}}
 
 "#]]);
     validate(&[]).code(0).stdout_eq(str![[r#"
@@ -143,6 +139,8 @@ namespace root has the folder .
 namespace web has the folder web
 namespace api has the before-create step apps/api/.wtctl/hooks/before-create/10-files
 namespace root has the after-create step .wtctl/hooks/after-create/10-migrate.sh
+namespace web has the before-destroy step web/.wtctl/hooks/before-destroy/10-stop
+namespace root has the before-destroy step .wtctl/hooks/before-destroy/10-bucket.sh
 main:wtctl.yaml is in force, and says the same
 
 "#]]);
@@ -349,6 +347,7 @@ fn a_new_database_makes_the_hooks_of_its_namespace_due() {
         sandbox.log_lines(),
         [
             "before-create url [unset]",
+            "dropped",
             "database",
             "after-create url [dev]"
         ]
@@ -609,4 +608,348 @@ fn the_server_can_be_told_twice_and_says_when_the_environment_is_gone() {
     for request in ["begin_hooks", "finish_hooks", "read_hooks"] {
         assert_eq!(ask(request)["error"]["kind"], "no_environment");
     }
+}
+
+#[test]
+fn the_destroy_hooks_run_around_the_removal() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    sandbox.psql();
+    let project = sandbox.project(&databases("dev: {kind: postgres}"));
+    let (api, web) = (project.join("apps/api"), project.join("web"));
+    let show = "echo \"${0##*/} ${PWD##*/} $WTCTL_HOOK ${DATABASE_URL:+url} \
+                $WTCTL_ENVIRONMENT $WTCTL_WORKTREE\" >> \"$LOG\"";
+    for (app, step) in [
+        (&api, "before-destroy/10-api"),
+        (&web, "before-destroy/10-web"),
+        (&api, "after-destroy/20-api"),
+    ] {
+        write_step(app, step, show);
+    }
+    let attached = sandbox.data(&project, &["attach"]);
+    // Only the create hooks can be due, and there is none.
+    assert_eq!(attached["hooks"], json!([]));
+    assert_eq!(sandbox.hooks_due(&project), json!([]));
+    assert_eq!(sandbox.log_lines(), ["database"]);
+
+    sandbox
+        .command_in(&project, &["detach", "--yes", "--json"])
+        .assert()
+        .code(0)
+        .stdout_eq(str![[r#"
+{"schema_version":1,"data":{"worktree":"[DIR]/shop","environment":"[..]","warnings":[],"pool":null,"hooks":[{"namespace":"web","hook":"before-destroy","step":"web/.wtctl/hooks/before-destroy/10-web"},{"namespace":"api","hook":"before-destroy","step":"apps/api/.wtctl/hooks/before-destroy/10-api"},{"namespace":"api","hook":"after-destroy","step":"apps/api/.wtctl/hooks/after-destroy/20-api"}]}}
+
+"#]])
+        .stderr_eq(str![[r#"
+running web/.wtctl/hooks/before-destroy/10-web
+running apps/api/.wtctl/hooks/before-destroy/10-api
+running apps/api/.wtctl/hooks/after-destroy/20-api
+
+"#]]);
+    let environment = attached["environment"].as_str().unwrap();
+    let about = format!("{environment} {}", project.display());
+    assert_eq!(
+        sandbox.log_lines(),
+        [
+            format!("10-web web before-destroy  {about}"),
+            format!("10-api api before-destroy url {about}"),
+            "dropped".to_owned(),
+            format!("20-api api after-destroy  {about}"),
+        ]
+    );
+
+    let detached = sandbox.data(&project, &["detach"]);
+    assert_eq!(detached["hooks"], json!([]));
+    assert_eq!(sandbox.log_lines(), NONE);
+}
+
+#[test]
+fn a_failed_step_of_before_destroy_keeps_everything() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    sandbox.psql();
+    let project = sandbox.project(&databases("dev: {kind: postgres}"));
+    let api = project.join("apps/api");
+    write_step(&api, "before-destroy/10-log", LOG);
+    write_step(&api, "before-destroy/20-bucket", "exit 3");
+    write_step(&api, "before-destroy/30-more", LOG);
+    write_step(&api, "after-destroy/10-after", LOG);
+    let attached = sandbox.data(&project, &["attach"]);
+    sandbox.log_lines();
+
+    for _ in 0..2 {
+        let (code, message) = sandbox.error(&project, &["detach", "--yes"]);
+        assert_eq!(code, "hook_failed");
+        for words in [
+            "20-bucket failed",
+            "exit status: 3",
+            "`wtctl detach --no-hooks`",
+        ] {
+            assert!(message.contains(words), "{message}");
+        }
+        assert_eq!(sandbox.log_lines(), ["10-log"]);
+    }
+    let status = sandbox.data(&project, &["status"]);
+    assert_eq!(status["environment"], attached["environment"]);
+    assert_eq!(status["resources"][0]["state"], "ready");
+
+    let detached = sandbox.data(&project, &["detach", "--yes", "--no-hooks"]);
+    assert_eq!(detached["hooks"], json!([]));
+    assert_eq!(sandbox.log_lines(), ["dropped"]);
+    let status = sandbox.data(&project, &["status"]);
+    assert_eq!(status["state"], "not_attached");
+}
+
+#[test]
+fn a_failed_step_of_after_destroy_is_a_warning() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project(APPS);
+    let web = project.join("web");
+    write_step(&web, "after-destroy/10-web", &format!("{LOG}; exit 1"));
+    write_step(&web, "after-destroy/20-web", LOG);
+    write_step(&project.join("apps/api"), "after-destroy/10-api", LOG);
+    sandbox.data(&project, &["attach"]);
+
+    let detached = sandbox.data(&project, &["detach", "--yes"]);
+    assert_eq!(sandbox.log_lines(), ["10-web", "10-api"]);
+    assert_eq!(detached["hooks"].as_array().unwrap().len(), 2);
+    let [warning] = detached["warnings"].as_array().unwrap().as_slice() else {
+        panic!("{detached}");
+    };
+    assert_eq!(warning["name"], "web/.wtctl/hooks/after-destroy/10-web");
+    let message = warning["message"].as_str().unwrap();
+    assert!(message.contains("exit status: 1"), "{message}");
+    assert_eq!(sandbox.data(&project, &["status"])["state"], "not_attached");
+}
+
+#[test]
+fn no_step_runs_before_the_answer() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project(APPS);
+    // A terminal has no `$LOG`.
+    let log = format!("echo ran >> '{}'", sandbox.path.join("log").display());
+    write_step(&project, "before-destroy/10-log", &log);
+    sandbox.data(&project, &["attach"]);
+
+    for (answer, expected) in [("n\r", NONE.as_slice()), ("y\r", &["ran"])] {
+        let mut terminal = Terminal::run(&sandbox, &project, "detach");
+        terminal.wait_for("Go on? [y/N] ");
+        assert_eq!(sandbox.log_lines(), NONE);
+        terminal.press(answer);
+        terminal.ended();
+        assert_eq!(sandbox.log_lines(), expected);
+    }
+}
+
+#[test]
+fn only_a_mistake_in_a_destroy_hook_keeps_detach_from_asking() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project(APPS);
+    write_step(&project, "before-destroy/10-log", LOG);
+    sandbox.data(&project, &["attach"]);
+    write_step(&project, "after-create/5-seed.sh", "");
+    let step = project.join(".wtctl/hooks/after-destroy/10-text");
+    fs::create_dir_all(step.parent().unwrap()).unwrap();
+    fs::write(&step, "").unwrap();
+
+    // Without `--yes`, it would say that there is no terminal.
+    let (code, message) = sandbox.error(&project, &["detach"]);
+    assert_eq!(code, "hook_invalid");
+    for words in ["10-text", "`chmod +x`", "`wtctl detach --no-hooks`"] {
+        assert!(message.contains(words), "{message}");
+    }
+    assert!(!message.contains("5-seed.sh"), "{message}");
+    assert_eq!(sandbox.log_lines(), NONE);
+    assert_eq!(sandbox.data(&project, &["status"])["state"], "attached");
+
+    fs::remove_file(&step).unwrap();
+    sandbox.data(&project, &["detach", "--yes"]);
+    assert_eq!(sandbox.log_lines(), ["10-log"]);
+}
+
+/// A new project has the folders of the hooks, with a file in each that is no step.
+#[test]
+fn detach_needs_the_config_only_for_a_destroy_hook() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.repository("shop", "main");
+    sandbox.data(&project, &["init"]);
+    let config = fs::read_to_string(project.join("wtctl.yaml")).unwrap();
+    sandbox.commit(&project);
+    let set_config = |text: Option<&str>| {
+        let path = project.join("wtctl.yaml");
+        match text {
+            Some(text) => fs::write(path, text).unwrap(),
+            None => fs::remove_file(path).unwrap(),
+        }
+        sandbox.commit(&project);
+    };
+    let two_problems = "project: w8n3r6ty\nnamespaces: {a: {path: /a}, b: {path: /b}}\n";
+
+    for (broken, code) in [
+        (Some(two_problems), "config_invalid"),
+        (None, "config_not_found"),
+    ] {
+        sandbox.data(&project, &["attach"]);
+        set_config(broken);
+        sandbox.data(&project, &["detach", "--yes"]);
+        set_config(Some(&config));
+
+        sandbox.data(&project, &["attach"]);
+        set_config(broken);
+        // It is not tracked, and no config says that the folder is that of an app.
+        write_step(&project.join("app"), "before-destroy/10-log", LOG);
+        let (found, message) = sandbox.error(&project, &["detach", "--yes"]);
+        assert_eq!(found, code);
+        assert!(message.contains("`wtctl detach --no-hooks`"), "{message}");
+        assert_eq!(sandbox.data(&project, &["status"])["state"], "attached");
+        if broken.is_some() {
+            let detach = sandbox.command_in(&project, &["detach", "--yes"]);
+            let printed = detach.output().unwrap().stderr;
+            // Each problem has a line of its own, as in `wtctl env`.
+            assert_eq!(String::from_utf8(printed).unwrap().lines().count(), 3);
+            let document = sandbox.json(&project, &["detach", "--yes"]);
+            let problems = document["error"]["problems"].as_array().unwrap();
+            assert_eq!(problems.len(), 2);
+        }
+
+        sandbox.data(&project, &["detach", "--yes", "--no-hooks"]);
+        fs::remove_dir_all(project.join("app")).unwrap();
+        set_config(Some(&config));
+    }
+    assert_eq!(sandbox.log_lines(), NONE);
+}
+
+/// The line of a step that runs wtctl as another terminal would, which has no `WTCTL_HOOK`.
+fn in_another_terminal(sandbox: &Sandbox, command: &str) -> String {
+    let (path, wtctl) = (sandbox.bin(), cargo_bin!("wtctl"));
+    let (path, wtctl) = (path.display(), wtctl.display());
+    format!("PATH='{path}' WTCTL_HOOK= '{wtctl}' {command}")
+}
+
+/// Otherwise the step could delete what the next session has made there.
+#[test]
+fn no_other_command_gets_the_worktree_while_a_step_runs() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project(APPS);
+    let tries = ["detach --yes", "detach --yes --no-hooks", "attach"].map(|command| {
+        let command = in_another_terminal(&sandbox, command);
+        format!("{command} 2>&1 | /usr/bin/head -n 1 >> \"$LOG\"\n")
+    });
+    write_step(&project, "before-destroy/10-try", &tries.concat());
+    write_step(&project, "after-destroy/10-try", &tries.concat());
+    sandbox.commit(&project);
+    let lease = sandbox.data(&project, &["lease", "a"]);
+    let worktree = Path::new(lease["worktree"].as_str().unwrap());
+
+    let detached = sandbox.data(worktree, &["detach", "--yes"]);
+    assert_eq!(detached["pool"], "free");
+    let lines = sandbox.log_lines();
+    assert_eq!(lines.len(), 6);
+    for line in lines {
+        assert!(line.starts_with("error[detach_running]"), "{line}");
+    }
+}
+
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "nothing tells the test that the step has ended"
+)]
+fn a_step_that_outlives_detach_keeps_the_worktree() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project(APPS);
+    // It gives up after a while, so that nothing is left of a test that fails.
+    let wait = "exec > /dev/null 2>&1; kill -9 $PPID; tries=0\n\
+                while [ ! -e ../go ] && [ $tries -lt 200 ]; do\n\
+                /bin/sleep 0.05; tries=$((tries + 1))\ndone\n\
+                echo ended >> \"$LOG\"";
+    write_step(&project, "after-destroy/10-wait", wait);
+    sandbox.data(&project, &["attach"]);
+    let detach = sandbox.command_in(&project, &["detach", "--yes"]);
+    assert_eq!(detach.output().unwrap().status.signal(), Some(9));
+
+    for command in [["detach", "--yes"].as_slice(), &["attach"]] {
+        let (code, _) = sandbox.error(&project, command);
+        assert_eq!(code, "detach_running");
+    }
+    assert_eq!(sandbox.log_lines(), NONE);
+
+    fs::write(sandbox.path.join("go"), "").unwrap();
+    let mut tries = 0;
+    while sandbox.json(&project, &["detach", "--yes"])["data"].is_null() {
+        tries += 1;
+        assert!(tries < 200, "the lock is still held");
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(sandbox.log_lines(), ["ended"]);
+}
+
+/// A step can delete all that git ignores, and the lock with it.
+#[test]
+fn an_environment_that_comes_while_a_step_runs_stays() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project(APPS);
+    let attach = in_another_terminal(&sandbox, "attach");
+    let script = format!("/bin/rm -rf .wtctl/local; {attach}");
+
+    write_step(&project, "before-destroy/10-other", &script);
+    let old = sandbox.data(&project, &["attach"])["environment"].take();
+    let (code, _) = sandbox.error(&project, &["detach", "--yes"]);
+    assert_eq!(code, "not_confirmed");
+    let new = sandbox.data(&project, &["status"])["environment"].take();
+    assert!(new.is_string() && new != old, "{new}");
+
+    let hooks = project.join(".wtctl/hooks");
+    fs::rename(hooks.join("before-destroy"), hooks.join("after-destroy")).unwrap();
+    let detached = sandbox.data(&project, &["detach", "--yes"]);
+    assert_eq!(detached["environment"], new);
+    assert_eq!(detached["warnings"][0]["name"], "worktree");
+    let status = sandbox.data(&project, &["status"]);
+    assert_eq!(status["state"], "attached");
+    assert_ne!(status["environment"], new);
+}
+
+#[test]
+fn a_variable_without_a_value_is_named_before_the_first_step() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let config = "project: w8n3r6ty\nbase_branch: main\nnamespace: root\n\
+                  variables: {BUCKET: '${vault.BUCKET}'}\n";
+    let project = sandbox.project(config);
+    write_step(&project, "before-destroy/10-bucket", "");
+    write_step(&project, "after-destroy/10-files", "");
+    sandbox.data(&project, &["attach"]);
+    let detach = sandbox.command_in(&project, &["detach", "--yes"]).assert();
+    detach.code(0).stderr_eq(str![[r#"
+warning: root.BUCKET is not set, because the vault has no value BUCKET; store it with `wtctl vault set BUCKET`
+running .wtctl/hooks/before-destroy/10-bucket
+running .wtctl/hooks/after-destroy/10-files
+
+"#]]);
+}
+
+#[test]
+fn cleanup_runs_no_hooks() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project(APPS);
+    write_step(&project, "before-destroy/10-log", LOG);
+    write_step(&project, "after-destroy/10-log", LOG);
+    sandbox.commit(&project);
+    sandbox.git(&project, &["worktree", "add", "--quiet", "../linked"]);
+    let linked = sandbox.path.join("linked");
+    let attached = sandbox.data(&linked, &["attach"]);
+    fs::remove_dir_all(&linked).unwrap();
+
+    let environment = attached["environment"].as_str().unwrap();
+    let cleaned = sandbox.data(&project, &["cleanup", "--yes", environment]);
+    assert_eq!(cleaned["removed"], json!([environment]));
+    assert_eq!(sandbox.log_lines(), NONE);
 }

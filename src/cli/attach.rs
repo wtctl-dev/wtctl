@@ -8,6 +8,7 @@ use wtctl_model::{GeneratedValue, InUse, ResourceName};
 use super::client::Removal;
 use super::config::InForce;
 use super::copies::{Copies, Copy};
+use super::detach_lock::refuse_during_detach;
 use super::env_files::{self, EnvFile, EnvFiles, LeftOut};
 use super::error::Error;
 use super::folder::{self, Draft};
@@ -73,6 +74,7 @@ pub(super) async fn attach(
 ) -> Result<Attach, Error> {
     hooks::refuse_inside()?;
     let root = git::root().await?;
+    refuse_during_detach(&root)?;
     let chosen = match file {
         Some(file) => Some(config::choose(&root, file)?),
         None => None,

@@ -3,25 +3,29 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use super::args::Confirmation;
+use super::args::{self, Confirmation};
 use super::confirm::{self, Loss, Place};
+use super::detach_lock::{DetachLock, refuse_during_detach};
 use super::error::Error;
 use super::folder::{self, Claim};
+use super::hooks::{self, DestroyHooks, FoundDestroyHooks, ListedStep};
 use super::output::Warning;
 use super::pool::{Pooled, Unfinished};
 use super::state::State;
-use super::{git, hooks, resources};
+use super::{git, resources};
 
 #[derive(Serialize)]
 pub(super) struct Detach {
     worktree: String,
     /// The one that was removed.
     environment: Option<String>,
-    /// One for each thing that was left behind, and one for unfinished work in a worktree of the
-    /// pool.
+    /// One for each thing that was left behind, one for each step that failed when the environment
+    /// was gone, and one for unfinished work in a worktree of the pool.
     warnings: Vec<Warning>,
     /// How the worktree stands now, if it belongs to the pool.
     pool: Option<Pool>,
+    /// The steps that have run, in this order.
+    hooks: Vec<ListedStep>,
 }
 
 /// A detached worktree is never leased.
@@ -38,52 +42,110 @@ impl Detach {
     }
 }
 
-pub(super) async fn detach(confirmation: Confirmation) -> Result<Detach, Error> {
+pub(super) async fn detach(confirmation: Confirmation, flag: args::Hooks) -> Result<Detach, Error> {
     hooks::refuse_inside()?;
     let root = git::root().await?;
-    let environment = match State::of(&root).await? {
-        State::Attached { environment, .. } => Some(environment),
-        State::Copied => return Err(Error::WorktreeCopied { worktree: root }),
-        State::NotAttached | State::Unknown { .. } => None,
-    };
+    refuse_during_detach(&root)?;
+    let state = State::of(&root).await?;
+    if matches!(state, State::Copied) {
+        return Err(Error::WorktreeCopied { worktree: root });
+    }
+    let environment = state.environment();
     let pooled = Pooled::find(&root)?;
-    let mut unfinished = unfinished(pooled.as_ref()).await?;
-    if let Some(environment) = &environment
+    let unfinished = unfinished(pooled.as_ref()).await?;
+    let hooks = match environment {
+        Some(_) => FoundDestroyHooks::find(&root, state.config(), flag).await?,
+        None => None,
+    };
+    if let Some(environment) = environment
         && !confirmation.yes
     {
         let place = Place::Worktree {
             path: root.clone(),
             unfinished,
         };
-        confirm::confirm(&[Loss::of(environment.clone(), place).await?])?;
+        confirm::confirm(&[Loss::of(environment.to_owned(), place).await?])?;
+    }
+    // Not earlier, because a failure until here must leave no file behind, and an open question
+    // must not keep other commands out.
+    let lock = DetachLock::take(&root)?;
+    if let Some(environment) = environment {
         refuse_another(&root, environment)?;
-        // The work can have been committed while the question was open.
-        unfinished = self::unfinished(pooled.as_ref()).await?;
     }
 
     let mut warnings = Vec::new();
     let removed = async {
-        if let Some(environment) = &environment {
-            resources::take_down(environment, &mut warnings).await?;
+        let ran = match environment {
+            Some(environment) => {
+                remove(&root, environment, hooks.as_ref(), &lock, &mut warnings).await?
+            }
+            None => Vec::new(),
+        };
+        if let Some(environment) = environment
+            && matches!(folder::read(&root)?, Claim::Environment { id, .. } if id != environment)
+        {
+            warnings.push(Warning {
+                name: "worktree".to_owned(),
+                message: "the worktree has another environment by now, which stays".to_owned(),
+            });
+            // The step that made room for it has deleted all that wtctl keeps there, and so the
+            // worktree no longer belongs to the pool.
+            return Ok((ran, None));
         }
-        if let Some(pooled) = &pooled {
-            warnings.extend(let_go(pooled, unfinished.as_ref()).await);
-        }
+        let pool = match &pooled {
+            Some(pooled) => Some(give_back(pooled, &mut warnings).await?),
+            None => None,
+        };
         // The file that names the environment goes last. If this is cut short, it is still there
         // to say that there is something left to do.
-        folder::remove(&root)
+        folder::remove(&root)?;
+        Ok::<_, Error>((ran, pool))
     };
-    if let Err(error) = removed.await {
-        return Err(error.after(warnings));
-    }
+    let (ran, pool) = match removed.await {
+        Ok(removed) => removed,
+        Err(error) => return Err(error.after(warnings)),
+    };
+    drop(lock);
     Ok(Detach {
         worktree: root.display().to_string(),
-        environment,
+        environment: environment.map(str::to_owned),
         warnings,
-        pool: pooled.map(|_| match unfinished {
-            None => Pool::Free,
-            Some(_) => Pool::Unfinished,
-        }),
+        pool,
+        hooks: ran,
+    })
+}
+
+/// Removes the environment, and runs the hooks around that. It returns the steps that have run.
+async fn remove(
+    root: &Path,
+    environment: &str,
+    hooks: Option<&FoundDestroyHooks>,
+    lock: &DetachLock,
+    warnings: &mut Vec<Warning>,
+) -> Result<Vec<ListedStep>, Error> {
+    let Some(found) = hooks else {
+        resources::take_down(environment, warnings).await?;
+        return Ok(Vec::new());
+    };
+    let mut hooks = DestroyHooks::of(found, root, environment).await?;
+    hooks.before_destroy().await?;
+    // A step can delete the lock with all that git ignores, and another command can come then.
+    refuse_another(root, environment)?;
+    // Without the environment, nothing but the lock keeps other commands from a step that goes on
+    // when this process is killed.
+    lock.share_with_programs()?;
+    resources::take_down(environment, warnings).await?;
+    Ok(hooks.after_destroy(warnings).await)
+}
+
+/// Gives the worktree back to the pool, unless there is unfinished work. A step can have made some
+/// or cleaned it up, and a person can have committed it while the question was open.
+async fn give_back(pooled: &Pooled, warnings: &mut Vec<Warning>) -> Result<Pool, Error> {
+    let unfinished = pooled.unfinished().await?;
+    warnings.extend(let_go(pooled, unfinished.as_ref()).await);
+    Ok(match unfinished {
+        None => Pool::Free,
+        Some(_) => Pool::Unfinished,
     })
 }
 
@@ -111,7 +173,7 @@ async fn let_go(pooled: &Pooled, unfinished: Option<&Unfinished>) -> Option<Warn
 }
 
 /// Fails when the worktree was given another environment than `confirmed` while the
-/// question was open. Nobody has agreed to lose that one.
+/// question was open or a step ran. Nobody has agreed to lose that one.
 fn refuse_another(root: &Path, confirmed: &str) -> Result<(), Error> {
     match folder::read(root)? {
         Claim::Environment { id, .. } if id != confirmed => Err(Error::NotConfirmed(

@@ -15,6 +15,7 @@ This change belongs to phase 2.
 - `before-destroy` runs as `wtctl exec` would run it. `after-destroy` gets only what wtctl says about the worktree, because
   the databases are gone and the ports may belong to another worktree by then.
 - A step of `before-destroy` that fails stops `detach`, and nothing is removed. One of `after-destroy` that fails is a warning.
+- While `detach` works in a worktree, another `detach` and `attach` fail there, so that a step cannot delete the files of the next session.
 - `wtctl detach --no-hooks` removes the environment without running a step.
 - In a worktree of the pool, what the steps leave behind counts when `detach` decides whether the worktree is free.
 - When the config cannot be used, `detach` works as before, unless the worktree has destroy hooks. Then it fails and names
@@ -51,7 +52,8 @@ None.
 ## Impact
 
 - **Code:** `detach` in the CLI, and the module `hooks` of the orchestrator.
-- **Public interface:** the two folders, `--no-hooks` on `detach`, and `hooks` in its JSON. No error code is new.
+- **Public interface:** the two folders, which `wtctl init` creates too, `--no-hooks` on `detach`, and `hooks` in its JSON. The
+  error code `detach_running` is new: another `detach` or `attach` gets it while `detach` works in the worktree.
 - **Dependencies:** none are new.
 
 ## Depends on

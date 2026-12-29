@@ -8,8 +8,8 @@ use wtctl_config::Problem;
 use wtctl_model::{ErrorCode, VaultName};
 use wtctl_platform::NoDirectories;
 
-use super::hooks::StepFailure;
-use super::output::{self, Warning};
+use super::hooks::FailedStep;
+use super::output::Warning;
 use crate::orchestrator::Missing;
 
 /// Any failure a command can report.
@@ -130,6 +130,13 @@ pub(super) enum Error {
     WorktreeCopied { worktree: PathBuf },
 
     #[error(
+        "`wtctl detach` is at work in {}, and its hooks may still change files there; run this \
+         command again when it has ended",
+        worktree.display()
+    )]
+    DetachRunning { worktree: PathBuf },
+
+    #[error(
         "{} is attached to environment {environment}; run `wtctl detach` there to remove it",
         worktree.display()
     )]
@@ -188,21 +195,16 @@ pub(super) enum Error {
     #[error("{0}")]
     ResourceFailed(String),
 
-    /// The worktree stays attached.
-    #[error(
-        "the step {} {reason}; the next `wtctl attach` starts again from the first step, so every \
-         step has to be safe to run twice",
-        output::in_one_line(&step.display().to_string())
-    )]
-    HookFailed {
-        /// Its path from the root of the worktree.
-        step: PathBuf,
-        reason: StepFailure,
-    },
+    #[error("{0}")]
+    HookFailed(FailedStep),
 
     /// There is at least one problem.
     #[error("{}", hooks_message(.0))]
     HookInvalid(Vec<Problem>),
+
+    /// `wtctl detach` has failed over the hooks alone, and has removed nothing.
+    #[error("{0}; `wtctl detach --no-hooks` removes the environment without running a step")]
+    OrWithoutHooks(Box<Error>),
 
     #[error(
         "this command cannot run in a step of a hook, and the variable {variable} says that this \
@@ -299,6 +301,11 @@ impl Error {
         Self::AfterWarnings { warnings, source }
     }
 
+    /// The same failure of `wtctl detach`, with how to go on without the hooks.
+    pub(super) fn or_without_hooks(self) -> Self {
+        Self::OrWithoutHooks(Box::new(self))
+    }
+
     pub(super) fn warnings(&self) -> &[Warning] {
         match self {
             Self::AfterWarnings { warnings, .. } => warnings,
@@ -310,8 +317,12 @@ impl Error {
     /// The message, and every problem on a line of its own.
     pub(super) fn in_full(&self) -> String {
         let mut lines = vec![self.to_string()];
+        let failure = match self {
+            Self::OrWithoutHooks(source) => source,
+            _ => self,
+        };
         // A single one is in the message.
-        if let Self::ConfigInvalid(problems) = self
+        if let Self::ConfigInvalid(problems) = failure
             && problems.len() > 1
         {
             lines.extend(problems.iter().map(ToString::to_string));
@@ -343,13 +354,14 @@ impl Error {
             Self::VariantNotFound(_) => ErrorCode::VariantNotFound,
             Self::NotAttached { .. } | Self::EnvironmentGone => ErrorCode::NotAttached,
             Self::WorktreeCopied { .. } => ErrorCode::WorktreeCopied,
+            Self::DetachRunning { .. } => ErrorCode::DetachRunning,
             Self::EnvironmentAttached { .. } => ErrorCode::EnvironmentAttached,
             Self::EnvironmentNotFound { .. } => ErrorCode::EnvironmentNotFound,
             Self::EnvironmentFileFailed { .. } => ErrorCode::EnvironmentFileFailed,
             Self::DatabaseFailed { .. } => ErrorCode::DatabaseFailed,
             Self::NoFreePort => ErrorCode::NoFreePort,
             Self::ResourceFailed(_) => ErrorCode::ResourceFailed,
-            Self::HookFailed { .. } => ErrorCode::HookFailed,
+            Self::HookFailed(_) => ErrorCode::HookFailed,
             Self::HookInvalid(_) => ErrorCode::HookInvalid,
             Self::InsideHook { .. } => ErrorCode::InsideHook,
             Self::ValueMissing(_) => ErrorCode::ValueMissing,
@@ -365,6 +377,7 @@ impl Error {
             | Self::NoHome => ErrorCode::SkillFailed,
             Self::Server { code, .. } => *code,
             Self::RotatedOnly(source)
+            | Self::OrWithoutHooks(source)
             | Self::LeasedOnly { source, .. }
             | Self::CutShort { source, .. }
             | Self::AfterWarnings { source, .. } => source.code(),
@@ -402,6 +415,7 @@ impl Serialize for Error {
                 fields.removed = Some(removed);
                 source
             }
+            Self::OrWithoutHooks(source) => source,
             _ => self,
         };
         match failure {

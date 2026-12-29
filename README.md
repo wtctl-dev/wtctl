@@ -552,6 +552,72 @@ installed the skill, whichever tool created the worktree. Commit it with the con
   `AGENTS.override.md` from Codex, and older ones such as `.rules` and `.cursorrules`
   from Zed. If your project has one of them, copy the block into it.
 
+### Attach before the agent starts
+
+An agent can overlook an instruction. Some tools run a command of yours by
+themselves when they create a worktree, and with `wtctl attach` as that command, the
+environment is there before the agent starts. The command needs a running server,
+and not every tool shows that it failed, so have the server start at login:
+`wtctl server auto-start on`.
+
+**Claude Code**, in `.claude/settings.json`. This runs at the start of each new
+session, also in the main checkout. Subagents that get a worktree of their own start
+no session, and go by the instruction in `AGENTS.md`.
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup",
+        "hooks": [{ "type": "command", "command": "wtctl attach" }]
+      }
+    ]
+  }
+}
+```
+
+Do not use the hook `WorktreeCreate` for this. It takes the place of
+`git worktree add`, and would have to create the worktree itself.
+
+**Codex**, in the desktop app: add a local environment for the project in the
+settings, with `wtctl attach` as its setup script, and choose that environment when
+you start a chat in a worktree. The app keeps it in `.codex`, which you can commit.
+
+**Cursor**, in `.cursor/worktrees.json`:
+
+```json
+{ "setup-worktree": ["wtctl attach"] }
+```
+
+**OpenCode** keeps the command with its own data on your machine, for each project:
+
+```sh
+opencode api get /api/project    # shows the ID of each project
+opencode api patch /api/project/ID --data '{"commands":{"start":"wtctl attach"}}'
+```
+
+**Zed**, in `.zed/tasks.json`:
+
+```json
+[
+  {
+    "label": "wtctl attach",
+    "command": "wtctl",
+    "args": ["attach"],
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "hooks": ["create_worktree"]
+  }
+]
+```
+
+If one of these files exists already, add the entry to what is in it.
+
+**None of this removes an environment.** When a tool deletes a worktree, its
+databases and containers stay. `wtctl status --all` shows the environment that is
+left, and `wtctl cleanup ID` removes it. To avoid that, run `wtctl detach` in the
+worktree before the tool deletes it.
+
 ## Roadmap
 
 The order is planned and may change. The

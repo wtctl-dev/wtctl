@@ -62,15 +62,37 @@ pub(crate) struct Removed {
     pub(crate) reason: Reason,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Reason {
     /// It is then created again.
-    SettingsChanged,
+    Rebuilt(Cause),
     NotInConfig,
 }
 
+/// Why a resource that the config has is created from scratch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Cause {
+    SettingsChanged,
+    /// The resource with this name is removed, and what was inside of it is gone with it.
+    HostRemoved(ResourceName),
+}
+
+impl fmt::Display for Cause {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::SettingsChanged => write!(f, "its settings have changed"),
+            Self::HostRemoved(host) => {
+                write!(
+                    f,
+                    "the resource {host} that it was in was removed or rebuilt"
+                )
+            }
+        }
+    }
+}
+
 /// What `attach` did with a resource.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Action {
     /// It was as the config says already.
@@ -80,8 +102,8 @@ pub(crate) enum Action {
     Finished,
     /// It has new values, and kept its data.
     Renewed,
-    /// It was created from scratch, because its settings have changed.
-    Rebuilt,
+    /// It was created from scratch.
+    Rebuilt(#[serde(skip)] Cause),
     /// The config no longer has it.
     Removed,
 }

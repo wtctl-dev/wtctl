@@ -33,6 +33,10 @@ use super::{
 
 const PROJECT: &str = "w8n3r6ty";
 
+const FAKE: &str = "fake";
+/// The kind of the same resources when they cannot be stopped.
+pub(super) const GUEST: &str = "guest";
+
 /// Where the namespaces are of resources that no config declares.
 const NAMESPACES: &str = "\
 project: w8n3r6ty
@@ -55,11 +59,23 @@ pub(super) fn using_dev(resource: &str, times: usize) -> Declared {
 
 /// A resource that is inside of `api.pg`.
 pub(super) fn on_pg(resource: &str) -> Declared {
-    let settings = json!({ "server": { "host": "${resource.pg.URL}" } });
-    let mut declared = declared(resource, settings, &["api.pg"]);
+    inside_of("api.pg", resource)
+}
+
+/// The same for any `host`, with a kind that cannot be stopped, such as a database.
+pub(super) fn guest(resource: &str, host: &str) -> Declared {
+    Declared {
+        kind: GUEST.to_owned(),
+        ..inside_of(host, resource)
+    }
+}
+
+fn inside_of(host: &str, resource: &str) -> Declared {
+    let settings = json!({ "server": { "host": format!("${{{host}.URL}}") } });
+    let mut declared = declared(resource, settings, &[host]);
     for named in declared.named.values_mut() {
         named.secret = vec![Fragment::Output {
-            resource: name("api.pg"),
+            resource: name(host),
             output: "URL".into(),
         }];
     }
@@ -81,7 +97,7 @@ pub(super) fn declared(resource: &str, settings: Value, uses: &[&str]) -> Declar
     let mut named = BTreeMap::new();
     Declared {
         name: name(resource),
-        kind: Fake::KIND.to_owned(),
+        kind: FAKE.to_owned(),
         settings: setting(settings, &SettingPath::default(), &mut named),
         named,
         uses: Uses {
@@ -103,7 +119,7 @@ fn setting(
             named.insert(path.clone(), Named { written, secret });
             SettingContent::Text(SettingText::Named)
         }
-        Value::String(text) if Fake::is_password(path) => {
+        Value::String(text) if Fake::<true>::is_password(path) => {
             let (written, secret) = (String::new(), vec![Fragment::Text(text)]);
             named.insert(path.clone(), Named { written, secret });
             SettingContent::Text(SettingText::Named)
@@ -162,7 +178,7 @@ pub(in crate::orchestrator) struct World {
 
 /// A set with the fake adapter alone, for whoever creates nothing.
 pub(in crate::orchestrator) fn adapters() -> Adapters {
-    Adapters::default().with(Fake(Arc::new(State {
+    Adapters::default().with(Fake::<true>(Arc::new(State {
         folder: PathBuf::new(),
         server: Mutex::default(),
         fails: Mutex::default(),
@@ -179,7 +195,7 @@ pub(in crate::orchestrator) fn actions(report: &Report) -> Vec<String> {
             Action::Created => "created",
             Action::Finished => "finished",
             Action::Renewed => "renewed",
-            Action::Rebuilt => "rebuilt",
+            Action::Rebuilt(_) => "rebuilt",
             Action::Removed => "removed",
         };
         format!("{resource} {action}")
@@ -215,7 +231,9 @@ impl World {
         });
         Self {
             resources: Resources {
-                adapters: Adapters::default().with(Fake(Arc::clone(&state))),
+                adapters: Adapters::default()
+                    .with(Fake::<true>(Arc::clone(&state)))
+                    .with(Fake::<false>(Arc::clone(&state))),
                 records: TestRecords {
                     registry,
                     environment: environment.unwrap(),
@@ -477,7 +495,7 @@ impl World {
         };
         ResourceRecord {
             name: name(resource),
-            kind: Fake::KIND.to_owned(),
+            kind: FAKE.to_owned(),
             details: json!({ "record": record, "stands_for": {} }),
             uses: Uses::default(),
             settings: SettingsHash {
@@ -685,7 +703,7 @@ const STOPPED: &str = "stopped";
 
 /// A resource is a file with its size, its password and a token that is made for it. It can
 /// also hold what a file of the worktree says. The app can add lines to it.
-struct Fake(Arc<State>);
+struct Fake<const CAN_STOP: bool>(Arc<State>);
 
 struct Settings {
     size: String,
@@ -704,7 +722,7 @@ struct Record {
     file: Option<String>,
 }
 
-impl Fake {
+impl<const CAN_STOP: bool> Fake<CAN_STOP> {
     fn is_password(setting: &SettingPath) -> bool {
         setting.as_str() == "server.password"
     }
@@ -752,10 +770,10 @@ impl Fake {
 }
 
 #[expect(clippy::unused_async_trait_impl, reason = "a fake waits for nothing")]
-impl Adapter for Fake {
-    const KIND: &'static str = "fake";
+impl<const CAN_STOP: bool> Adapter for Fake<CAN_STOP> {
+    const KIND: &'static str = if CAN_STOP { FAKE } else { GUEST };
     const SCHEMA: &'static str = "{}";
-    const CAN_STOP: bool = true;
+    const CAN_STOP: bool = CAN_STOP;
     type Settings = Settings;
     type Record = Record;
 

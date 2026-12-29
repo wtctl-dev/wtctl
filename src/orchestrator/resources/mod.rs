@@ -27,7 +27,7 @@ pub(crate) use declared::{Declared, Fragment, Named};
 use details::Details;
 pub(crate) use folders::Folders;
 pub(crate) use outcome::{
-    Action, Leftover, NotSetUp, Outcome, Reason, Removed, Report, Unremovable,
+    Action, Cause, Leftover, NotSetUp, Outcome, Reason, Removed, Report, Unremovable,
 };
 pub(crate) use records::{Records, SuspensionRecords};
 pub(crate) use set_up::Prepared;
@@ -64,15 +64,19 @@ impl<R> Resources<R> {
         going: &[&StoredResource],
     ) -> Result<Vec<Leftover>, Unremovable> {
         match self.remove(stored).await {
-            Err(_) if self.is_inside(stored, going) => Ok(Vec::new()),
+            Err(_) if self.host_among(stored, going).is_some() => Ok(Vec::new()),
             removed => removed,
         }
     }
 
-    /// Whether the resource is inside one of the `others` that wtctl runs, such as a database on
-    /// a server in a container. Another database can also say where the server is, and then that
-    /// one tells what this one is in.
-    fn is_inside(&self, stored: &StoredResource, others: &[&StoredResource]) -> bool {
+    /// The one of the `others` that the resource is inside of and that wtctl runs, such as a server
+    /// in a container for a database. Another database can also say where the server is, and then
+    /// that one tells what this one is in.
+    fn host_among<'a>(
+        &self,
+        stored: &'a StoredResource,
+        others: &[&'a StoredResource],
+    ) -> Option<&'a ResourceName> {
         // Records of different times could form a circle.
         let mut seen = BTreeSet::new();
         let mut next = vec![stored];
@@ -84,14 +88,14 @@ impl<R> Resources<R> {
             let hosts = others.iter().copied();
             for host in hosts.filter(|other| details.hosts().contains(&other.record.name)) {
                 if self.adapters.can_stop(&host.record.kind) {
-                    return true;
+                    return Some(&host.record.name);
                 }
                 if seen.insert(&host.record.name) {
                     next.push(host);
                 }
             }
         }
-        false
+        None
     }
 
     /// Removes the resource, and leaves its record alone. What has to stay of it is

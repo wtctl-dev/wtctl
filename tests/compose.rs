@@ -2,6 +2,9 @@
 //!
 //! The engine is the one that `docker` reaches. The tests use only small images, and remove
 //! everything that they make there apart from those.
+//!
+//! What needs a database too also takes the feature `test-postgres`, `psql` and the image of
+//! Postgres.
 
 #[expect(dead_code, reason = "each test file uses only a part of it")]
 mod sandbox;
@@ -1047,4 +1050,85 @@ fn a_command_waits_for_a_suspend_that_was_killed() {
     assert_says(&waited, &["waiting for another command"]);
     assert!(is_running(&slow) && is_running(&quick));
     assert_eq!(world.suspended(&world.project), Value::Null);
+}
+
+/// A database goes with the container that its server is in, also when its own settings are the
+/// same.
+#[cfg(feature = "test-postgres")]
+#[test]
+fn a_database_is_rebuilt_with_its_server() {
+    use std::fs::Permissions;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    // A folder outlives the server, unlike a volume of the file.
+    let compose = "\
+services:
+  db:
+    image: postgres:17-alpine
+    user: 'OWNER'
+    environment: {POSTGRES_PASSWORD: pw, PGDATA: /data/pg}
+    ports: ['5432']
+    healthcheck:
+      test: [CMD, pg_isready, --username, postgres, --host, 127.0.0.1]
+      interval: 1s
+      retries: 60
+    volumes: ['./data:/data']
+";
+    let world = World::new("", "", compose);
+    let data = world.project.join("data");
+    fs::create_dir(&data).unwrap();
+    let owner = fs::metadata(&data).unwrap().uid().to_string();
+    world.write("compose.yaml", &compose.replace("OWNER", &owner));
+    let psql = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|folder| folder.join("psql"))
+        .find(|program| program.is_file())
+        .expect("psql is installed");
+    symlink(&psql, world.sandbox.bin().join("psql")).unwrap();
+    let configure = |more: &str| {
+        let config = format!(
+            "project: {}\nnamespace: api\nresources:\n\
+             \x20 stack: {{kind: compose, file: compose.yaml, ports: {{db: {{service: db, port: 5432}}{more}}}}}\n\
+             \x20 dev:\n\
+             \x20   kind: postgres\n\
+             \x20   server: {{host: 127.0.0.1, port: '${{resource.stack.ports.db}}', user: postgres, password: pw}}\n\
+             variables: {{DATABASE_URL: '${{resource.dev.URL}}'}}\n",
+            world.id
+        );
+        fs::write(world.project.join("wtctl.yaml"), config).unwrap();
+    };
+    let step = ".wtctl/hooks/after-create/10-migrate.sh";
+    let migrate = "#!/bin/sh\nexec psql -Xqw \"$DATABASE_URL\" -c 'CREATE TABLE visits (n int)'\n";
+    world.write(step, migrate);
+    fs::set_permissions(world.project.join(step), Permissions::from_mode(0o755)).unwrap();
+    let app = |sql: &str| {
+        let run = "exec psql -XqAtw \"$DATABASE_URL\" -c \"$1\"";
+        stdout(
+            &world
+                .wtctl(&["exec", "/bin/sh", "-c", run, "sh", sql])
+                .code(0),
+        )
+    };
+
+    configure("");
+    world.wtctl(&["attach"]).code(0);
+    app("INSERT INTO visits VALUES (7)");
+
+    // The server is stopped the second time, so the database cannot be dropped before it.
+    for more in [", more: {service: db, port: 5433}", ""] {
+        configure(more);
+        let attached = world.wtctl(&["attach"]).code(0);
+        let attached = attached.stderr_eq(format!("running {step}\n"));
+        let said = stdout(&attached);
+        assert!(
+            said.contains("created the resource api.dev from scratch")
+                && said.contains("the resource api.stack that it was in"),
+            "{said}"
+        );
+        assert_eq!(app("SELECT count(*) FROM visits"), "0\n");
+        app("INSERT INTO visits VALUES (7)");
+        world.wtctl(&["suspend"]).code(0);
+    }
+
+    world.wtctl(&["detach", "--yes"]).code(0);
+    world.assert_nothing_is_left();
 }

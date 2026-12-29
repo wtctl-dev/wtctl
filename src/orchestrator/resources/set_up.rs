@@ -9,8 +9,8 @@ use wtctl_model::{
 use super::given::Given;
 use super::order::{Linked, sorted};
 use super::{
-    Action, Declared, Details, Folders, Leftover, NotSetUp, Reason, Records, Removed, Report,
-    Resources, SuspensionRecords,
+    Action, Cause, Declared, Details, Folders, Leftover, NotSetUp, Reason, Records, Removed,
+    Report, Resources, SuspensionRecords,
 };
 
 /// What there is to do, after a look at what there is. No resource was created or removed yet.
@@ -103,7 +103,7 @@ impl<R: SuspensionRecords> Resources<R> {
         not_resumed: &mut Option<NotSetUp<R::Error>>,
     ) -> Result<Prepared<R::Lock>, NotSetUp<R::Error>> {
         let recorded = self.records.read().await.map_err(NotSetUp::Records)?;
-        let (steps, stale) = compare(declared, recorded);
+        let (steps, stale) = self.compare(declared, recorded);
         let todo = Todo {
             steps,
             stale,
@@ -172,6 +172,49 @@ impl<R: SuspensionRecords> Resources<R> {
     }
 }
 
+impl<R> Resources<R> {
+    /// Finds out what there is to do, and before that, what there is to remove. Each is in its
+    /// order.
+    fn compare(
+        &self,
+        declared: Vec<Declared>,
+        recorded: Vec<StoredResource>,
+    ) -> (Vec<Step>, Vec<Stale>) {
+        let (looked_at, mut stale) = compare_settings(declared, recorded);
+        let mut steps = Vec::with_capacity(looked_at.len());
+        // A host comes before what is inside of it, so by then it is known whether it goes.
+        for step in looked_at {
+            let Step::Keep {
+                stored,
+                declared,
+                settings,
+            } = step
+            else {
+                steps.push(step);
+                continue;
+            };
+            let going: Vec<_> = stale.iter().map(|stale| &stale.stored).collect();
+            if let Some(host) = self.host_among(&stored, &going) {
+                let cause = Cause::HostRemoved(host.clone());
+                let action = Action::Rebuilt(cause.clone());
+                let reason = Reason::Rebuilt(cause);
+                let stored = *stored;
+                stale.push(Stale { stored, reason });
+                steps.push(Step::Create { declared, action });
+            } else {
+                steps.push(Step::Keep {
+                    stored,
+                    declared,
+                    settings,
+                });
+            }
+        }
+        let mut stale = sorted(stale);
+        stale.reverse();
+        (steps, stale)
+    }
+}
+
 impl<R: Records> Resources<R> {
     async fn bring_in_line(
         &self,
@@ -186,14 +229,14 @@ impl<R: Records> Resources<R> {
     ) -> Result<(), NotSetUp<R::Error>> {
         let all_stale: Vec<_> = stale.iter().map(|stale| &stale.stored).collect();
         for Stale { stored, reason } in &stale {
-            let (name, kind, reason) = (&stored.record.name, &stored.record.kind, *reason);
+            let (name, kind) = (&stored.record.name, &stored.record.kind);
             let parts = self.remove_among(stored, &all_stale).await;
             report
                 .leftovers
                 .extend(parts.map_err(NotSetUp::NotRemoved)?);
             report.removed.push(Removed {
                 resource: name.clone(),
-                reason,
+                reason: reason.clone(),
             });
             // The server must not call it ready any longer. If the config were changed
             // back, nobody would create it again.
@@ -202,7 +245,7 @@ impl<R: Records> Resources<R> {
             match reason {
                 Reason::NotInConfig => report.add(name.clone(), kind.clone(), Action::Removed),
                 // It is done when it is there again.
-                Reason::SettingsChanged => {}
+                Reason::Rebuilt(_) => {}
             }
         }
 
@@ -213,7 +256,8 @@ impl<R: Records> Resources<R> {
                 Step::Create { declared, action } => {
                     is_any_new = true;
                     let name = declared.name.outside(project, environment);
-                    let recorded = self.record(declared, &name, &given, &folders);
+                    let leftovers = &mut report.leftovers;
+                    let recorded = self.record(declared, &name, &given, &folders, leftovers);
                     (recorded.await?, action)
                 }
                 Step::Keep {
@@ -260,6 +304,7 @@ impl<R: Records> Resources<R> {
         name: &str,
         given: &Given<'_>,
         folders: &Folders,
+        leftovers: &mut Vec<Leftover>,
     ) -> Result<StoredResource, NotSetUp<R::Error>> {
         let not_created = not_created(&declared.name);
         let filled = declared.fill(given).map_err(&not_created)?;
@@ -269,6 +314,17 @@ impl<R: Records> Resources<R> {
         let planned = self.adapters.plan(kind, settings, &values, name, folder);
         let Plan { record, wanted } = planned.await.map_err(&not_created)?;
         let hosts = declared.hosts(|setting| self.adapters.is_place(kind, setting));
+        if !hosts.is_empty() {
+            // An earlier one can still be there, when its server did not run as it was removed and
+            // keeps its data in a folder. This has to come before the record, because one that is
+            // recorded is finished and keeps what it has.
+            let removed = self.adapters.remove(kind, &record, &values).await;
+            let parts = removed.map_err(&not_created)?.into_iter();
+            leftovers.extend(parts.map(|part| Leftover::Part {
+                resource: declared.name.clone(),
+                part,
+            }));
+        }
         let details = Details::new(record, &declared, hosts).to_json();
         let details = details.map_err(&not_created)?;
 
@@ -399,9 +455,11 @@ pub(super) fn not_finished<E>(stored: &StoredResource) -> impl Fn(Failure) -> No
     }
 }
 
-/// Finds out what there is to do, and before that, what there is to remove. Each is in its
-/// order.
-fn compare(declared: Vec<Declared>, recorded: Vec<StoredResource>) -> (Vec<Step>, Vec<Stale>) {
+/// Looks at each resource on its own. The steps are in their order, and what is stale is in none.
+fn compare_settings(
+    declared: Vec<Declared>,
+    recorded: Vec<StoredResource>,
+) -> (Vec<Step>, Vec<Stale>) {
     let recorded = recorded.into_iter();
     let mut recorded: BTreeMap<_, _> = recorded
         .map(|stored| (stored.record.name.clone(), stored))
@@ -416,9 +474,9 @@ fn compare(declared: Vec<Declared>, recorded: Vec<StoredResource>) -> (Vec<Step>
         };
         let settings = declared.settings_hash();
         if settings.is_change_from(&stored.record.settings) {
-            let reason = Reason::SettingsChanged;
+            let reason = Reason::Rebuilt(Cause::SettingsChanged);
             stale.push(Stale { stored, reason });
-            let action = Action::Rebuilt;
+            let action = Action::Rebuilt(Cause::SettingsChanged);
             steps.push(Step::Create { declared, action });
         } else {
             steps.push(Step::Keep {
@@ -432,8 +490,6 @@ fn compare(declared: Vec<Declared>, recorded: Vec<StoredResource>) -> (Vec<Step>
         stored,
         reason: Reason::NotInConfig,
     }));
-    let mut stale = sorted(stale);
-    stale.reverse();
     (steps, stale)
 }
 
@@ -442,7 +498,7 @@ mod tests {
     use serde_json::json;
 
     use super::super::testing::{
-        Event, FakeStep, World, actions, declared, name, on_pg, using_dev,
+        Event, FakeStep, GUEST, World, actions, declared, guest, name, on_pg, using_dev,
     };
     use super::*;
 
@@ -530,6 +586,7 @@ mod tests {
                     "resume api_pg",
                     "resume api_dev",
                     "plan api_test",
+                    "remove api_test",
                     "create api_test",
                 ],
             ),
@@ -842,12 +899,109 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn what_is_inside_of_a_resource_is_rebuilt_with_it() {
+        let world = World::new().await;
+        // `app` is on the server that `db` names, and `log` only uses `pg`.
+        let wanted = |size: &str| {
+            vec![
+                guest("api.app", "api.db"),
+                guest("api.db", "api.pg"),
+                declared("api.log", json!({}), &["api.pg"]),
+                declared("api.pg", json!({ "size": size }), &[]),
+            ]
+        };
+        world.set_up(wanted("1")).await.unwrap();
+        world.take_log();
+
+        let report = world.set_up(wanted("2")).await.unwrap();
+        let rebuilt = ["api.app rebuilt", "api.db rebuilt", "api.log renewed"];
+        assert_eq!(actions(&report)[..3], rebuilt);
+        let reasons = report.removed.iter().map(|removed| &removed.reason);
+        let gone_with_pg = Reason::Rebuilt(Cause::HostRemoved(name("api.pg")));
+        let changed = Reason::Rebuilt(Cause::SettingsChanged);
+        assert_eq!(
+            reasons.collect::<Vec<_>>(),
+            [&gone_with_pg, &gone_with_pg, &changed]
+        );
+        assert_eq!(
+            world.take_log(),
+            [
+                "remove api_app",
+                "remove api_db",
+                "remove api_pg",
+                "plan api_pg",
+                "create api_pg",
+                "plan api_db",
+                "remove api_db",
+                "create api_db",
+                "plan api_app",
+                "remove api_app",
+                "create api_app",
+                "renew api_log",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn what_is_on_a_server_that_wtctl_does_not_run_is_kept() {
+        let world = World::new().await;
+        let db = |size: &str| Declared {
+            kind: GUEST.to_owned(),
+            ..declared("api.db", json!({ "size": size }), &[])
+        };
+        let wanted = |size| vec![db(size), guest("api.app", "api.db")];
+        world.set_up(wanted("1")).await.unwrap();
+
+        let report = world.set_up(wanted("2")).await.unwrap();
+        assert_eq!(actions(&report), ["api.app renewed", "api.db rebuilt"]);
+    }
+
+    #[tokio::test]
+    async fn where_a_resource_was_created_says_what_it_goes_with() {
+        let world = World::new().await;
+        let app = || guest("api.app", "api.db");
+        let pg = declared("api.pg", json!({}), &[]);
+        let wanted = vec![app(), guest("api.db", "api.pg"), pg];
+        world.set_up(wanted).await.unwrap();
+
+        // The settings of `app` are the same, and it was in the container all the same.
+        let db = Declared {
+            kind: GUEST.to_owned(),
+            ..declared("api.db", json!({}), &[])
+        };
+        let report = world.set_up(vec![app(), db]).await.unwrap();
+        assert_eq!(
+            actions(&report),
+            ["api.app rebuilt", "api.db rebuilt", "api.pg removed"]
+        );
+    }
+
+    #[tokio::test]
+    async fn what_went_with_its_host_is_created_by_the_next_run() {
+        let world = World::new().await;
+        let wanted = |size: &str| {
+            let pg = declared("api.pg", json!({ "size": size }), &[]);
+            vec![guest("api.db", "api.pg"), pg]
+        };
+        world.set_up(wanted("1")).await.unwrap();
+        world.fail(FakeStep::Create, "api_pg");
+        assert!(world.set_up(wanted("2")).await.is_err());
+        assert_eq!(world.recorded().await, ["api.pg unfinished"]);
+
+        let report = world.set_up(wanted("2")).await.unwrap();
+        assert_eq!(actions(&report), ["api.db created", "api.pg finished"]);
+    }
+
+    #[tokio::test]
     async fn settings_that_are_changed_back_after_the_removal_create_the_resource() {
         let world = World::new().await;
         world.set_up(dev("1")).await.unwrap();
         world.fail(FakeStep::Plan, "api_dev");
         let (report, _) = *world.set_up(dev("2")).await.unwrap_err();
-        assert_eq!(report, removed("api.dev", Reason::SettingsChanged));
+        assert_eq!(
+            report,
+            removed("api.dev", Reason::Rebuilt(Cause::SettingsChanged))
+        );
         assert_eq!(world.files(), NOTHING);
 
         world.set_up(dev("1")).await.unwrap();
@@ -863,9 +1017,9 @@ mod tests {
 
         let report = world.set_up(Vec::new()).await.unwrap();
         let gone = report.removed.iter();
-        let gone: Vec<_> = gone.map(|r| (r.resource.to_string(), r.reason)).collect();
+        let gone: Vec<_> = gone.map(|r| (r.resource.to_string(), &r.reason)).collect();
         let expected = ["web.dev", "api.dev", "api.pg"];
-        let expected = expected.map(|name| (name.to_owned(), Reason::NotInConfig));
+        let expected = expected.map(|name| (name.to_owned(), &Reason::NotInConfig));
         assert_eq!(gone, expected);
         let gone = ["api.dev removed", "api.pg removed", "web.dev removed"];
         assert_eq!(actions(&report), gone);

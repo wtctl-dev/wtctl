@@ -633,6 +633,13 @@ up to the scripts.
   worktree, of the worktree with a given branch, or of all other worktrees.
   `wtctl status --all` shows when each was last used.
 
+### Website
+
+- **WEB-1** (phase 1). The home page of wtctl.dev says what wtctl does, for whom,
+  and how to install it on each platform.
+- **WEB-2** (phase 1). The site collects no usage data, sets no cookies, and loads
+  nothing from another host.
+
 ### Agents
 
 - **AGT-1** (phase 1). wtctl carries an agent skill in the standard
@@ -764,8 +771,8 @@ their own.
 2. Hooks, from phase 2. They are built.
 3. Phase 4, up to the user's own settings. See
    [Phase 4 in detail](#phase-4-in-detail).
-4. What is left of phase 1: the example apps with the test of two agents,
-   macOS, and the first release.
+4. What is left of phase 1: the website, the example apps with the test of two
+   agents, macOS, and the first release.
 5. The rest of phase 2: `wtctl check`, then attaching only some namespaces.
 
 The place of the rest of phase 4 among the others is not decided.

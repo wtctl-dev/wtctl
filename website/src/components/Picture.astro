@@ -1,0 +1,182 @@
+---
+// The drawing with its texts. The texts are there once, and CSS places them around the drawing that fits the screen.
+import { LYING, UPRIGHT } from '../lib/drawing';
+import { WORKTREES } from '../lib/worktrees';
+import Lines from './Lines.astro';
+
+const columns = [96, 336, 672, 1008, 1344];
+const crosses = columns.flatMap((x) => [6, 454].map((y) => `M${x - 5} ${y}h10M${x} ${y - 5}v10`)).join('');
+
+// On a screen that is wider than the design, the lines come from its left edge.
+const tails = LYING.lines.map((points) => `M-4000 ${points[0][1]}H0`);
+---
+
+<div class="picture">
+	<div class="without caption">
+		<p class="name">Without wtctl</p>
+		<p>They all want port 3000 <br />and the same database.</p>
+	</div>
+	<Lines drawing={LYING} class="lines lying">
+		<path d={crosses} stroke="var(--mark)"></path>
+		{tails.map((path, line) => <path d={path} stroke={WORKTREES[line].color} stroke-width="2" />)}
+	</Lines>
+	<Lines drawing={UPRIGHT} class="lines upright" />
+	<ul class="worktrees">
+		{
+			WORKTREES.map(({ branch, port }) => (
+				<li>
+					<p class="name">{branch}</p>
+					<p class="address">
+						<span>
+							<span class="host">localhost</span>:
+						</span>
+						{port}
+					</p>
+				</li>
+			))
+		}
+	</ul>
+	<div class="with caption">
+		<p class="name">With wtctl</p>
+		<p>Each one has its own.</p>
+	</div>
+</div>
+
+<style>
+	.picture {
+		display: grid;
+		justify-items: center;
+		margin-inline: auto;
+		max-width: 390px;
+		padding-bottom: 56px;
+	}
+
+	.lines {
+		height: auto;
+		margin-top: 10px;
+		width: 100%;
+	}
+
+	.lying {
+		display: none;
+	}
+
+	.caption {
+		color: var(--grey);
+		font-size: 17px;
+		line-height: 26px;
+		text-align: center;
+	}
+
+	.name {
+		color: var(--ink);
+		font-weight: 600;
+	}
+
+	.caption .name {
+		font-size: 18px;
+	}
+
+	.with {
+		padding-top: 32px;
+	}
+
+	.worktrees {
+		display: grid;
+		font-size: 16px;
+		grid-template-columns: repeat(3, 1fr);
+		line-height: 24px;
+		/* Each name is under the end of its line. */
+		padding: 14px 3.85% 0;
+		text-align: center;
+		white-space: nowrap;
+		width: 100%;
+	}
+
+	@media (max-width: 379.98px) {
+		.worktrees {
+			font-size: 14px;
+		}
+	}
+
+	.address {
+		font-family: var(--mono);
+	}
+
+	.address span {
+		color: var(--grey);
+	}
+
+	.host {
+		display: none;
+	}
+
+	@media (min-width: 960px) {
+		.picture {
+			/* The columns of the drawing, between the two gutters. */
+			grid-template-columns: minmax(0, 96fr) minmax(0, 912fr) minmax(0, 336fr) minmax(0, 96fr);
+			justify-items: start;
+			max-width: 1440px;
+			padding-bottom: 72px;
+		}
+
+		.lines {
+			grid-area: 1 / 1 / 2 / -1;
+			margin: 0;
+			overflow: visible;
+		}
+
+		.lying {
+			display: block;
+		}
+
+		.upright {
+			display: none;
+		}
+
+		.caption {
+			font-size: 18px;
+			line-height: 27px;
+			padding-top: 24px;
+			text-align: left;
+		}
+
+		.caption br {
+			display: none;
+		}
+
+		.without {
+			grid-area: 2 / 2;
+		}
+
+		.with {
+			grid-area: 2 / 3;
+		}
+
+		.worktrees {
+			display: block;
+			grid-area: 1 / 3;
+			height: 100%;
+			padding: 0;
+			position: relative;
+			text-align: left;
+		}
+
+		.worktrees li {
+			/* 140 of 460, the distance between two lines. */
+			height: 30.4348%;
+			position: relative;
+			top: 4.3478%;
+			align-content: center;
+		}
+
+		.worktrees .name {
+			font-size: 24px;
+			line-height: 30px;
+		}
+
+		.host {
+			display: inline;
+		}
+	}
+</style>

@@ -1,0 +1,54 @@
+---
+import { GITHUB, LICENSE } from '../lib/links';
+import Logo from './Logo.astro';
+---
+
+<footer>
+	<div class="content bar">
+		<Logo />
+		<ul>
+			<li><a href={GITHUB}>GitHub</a></li>
+			<li><a href={LICENSE}>MIT License</a></li>
+		</ul>
+	</div>
+</footer>
+
+<style>
+	.bar {
+		--logo: 30px;
+		display: flex;
+		flex-direction: column;
+		gap: 22px;
+		padding-block: 32px 40px;
+	}
+
+	ul {
+		display: flex;
+		gap: 28px;
+	}
+
+	a {
+		color: var(--ink-soft);
+		font-size: 16px;
+		font-weight: 450;
+		line-height: 24px;
+	}
+
+	a:hover {
+		color: var(--rust);
+	}
+
+	@media (min-width: 960px) {
+		.bar {
+			--logo: 32px;
+			align-items: center;
+			flex-direction: row;
+			justify-content: space-between;
+			padding-block: 36px;
+		}
+
+		ul {
+			gap: 36px;
+		}
+	}
+</style>

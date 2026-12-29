@@ -1,0 +1,235 @@
+:root {
+	--ink: #111111;
+	--ink-soft: #3d3d3d;
+	--grey: #666666;
+	--icon: #7a7a7a;
+	--mark: #bdbdbd;
+	--line: #e6e6e6;
+	--panel: #f6f6f6;
+	--paper: #ffffff;
+	--rust: #b0452a;
+	--sand: #e39a7f;
+	--blush: #f6e8e1;
+	--blush-line: #e3cdc2;
+	/* On black only. */
+	--glow: #f0936c;
+	--ash: #9c9c9c;
+
+	--sans: var(--font-host-grotesk);
+	--mono: var(--font-geist-mono);
+
+	/* The space beside the content, and above and below a section. */
+	--gutter: clamp(20px, 5vw, 48px);
+	--section: 72px;
+
+	--title: 40px;
+	--title-line: 43px;
+	--lead: 18px;
+	--lead-line: 28px;
+	--text: 18px;
+	--text-line: 28px;
+}
+
+/* The width at which the layout changes from narrow to wide. CSS cannot name it, so it is repeated in the components. */
+@media (min-width: 960px) {
+	:root {
+		/* A percentage, and not vw, so that the columns still match the drawing beside a scrollbar. */
+		--gutter: min(6.6667%, 96px);
+		--section: clamp(88px, 8.3333vw, 120px);
+
+		--title: clamp(44px, 3.8889vw, 56px);
+		--title-line: 1.08;
+		--lead: 21px;
+		--lead-line: 33px;
+		--text: 19px;
+		--text-line: 29px;
+	}
+}
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+* {
+	margin: 0;
+}
+
+html {
+	-webkit-text-size-adjust: 100%;
+	text-size-adjust: 100%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	html {
+		scroll-behavior: smooth;
+	}
+}
+
+body {
+	background: var(--paper);
+	color: var(--ink);
+	font-family: var(--sans);
+	font-size: var(--text);
+	line-height: var(--text-line);
+	font-synthesis: none;
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+}
+
+h1,
+h2,
+h3 {
+	font-weight: 500;
+	text-wrap: balance;
+}
+
+pre,
+code {
+	font-family: var(--mono);
+	font-size: inherit;
+}
+
+ul,
+ol {
+	list-style: none;
+	padding: 0;
+}
+
+a {
+	color: inherit;
+	text-decoration: none;
+}
+
+button {
+	background: none;
+	border: 0;
+	color: inherit;
+	cursor: pointer;
+	font: inherit;
+	padding: 0;
+}
+
+svg {
+	display: block;
+}
+
+:focus-visible {
+	border-radius: 2px;
+	outline: 2px solid var(--focus, var(--ink));
+	outline-offset: 4px;
+}
+
+/* The content of a section, as wide as the design at most. The section itself reaches both edges of the screen. */
+.content {
+	margin-inline: auto;
+	max-width: 1440px;
+	padding-inline: var(--gutter);
+}
+
+.title {
+	font-size: var(--title);
+	letter-spacing: -0.03em;
+	line-height: var(--title-line);
+}
+
+.lead {
+	color: var(--grey);
+	font-size: var(--lead);
+	line-height: var(--lead-line);
+}
+
+.lead strong {
+	color: var(--ink);
+	font-weight: inherit;
+}
+
+.accent {
+	color: var(--rust);
+}
+
+.link {
+	font-size: 17px;
+	font-weight: 600;
+	line-height: 24px;
+	text-decoration: underline 1px;
+	text-underline-offset: 5px;
+}
+
+.link:hover {
+	text-decoration-thickness: 2px;
+}
+
+.button {
+	background: var(--ink);
+	border-radius: 6px;
+	color: var(--paper);
+	display: block;
+	font-size: 18px;
+	font-weight: 600;
+	line-height: 24px;
+	padding: 15px 22px;
+	text-align: center;
+}
+
+.button:hover {
+	background: var(--ink-soft);
+}
+
+.button:focus-visible {
+	border-radius: 6px;
+}
+
+/* A button and a link beside each other, or below each other on a phone. */
+.actions {
+	align-items: center;
+	display: flex;
+	flex-direction: column;
+	gap: 20px;
+	padding-top: 28px;
+}
+
+.actions .button {
+	width: 100%;
+}
+
+@media (min-width: 600px) {
+	.actions {
+		flex-direction: row;
+		gap: 28px;
+	}
+
+	.actions .button {
+		width: auto;
+	}
+}
+
+/* The prompt of a command. It is not selected with the command, so that nobody pastes it. */
+.prompt {
+	color: var(--grey);
+	user-select: none;
+	-webkit-user-select: none;
+}
+
+.for-readers {
+	clip-path: inset(50%);
+	height: 1px;
+	overflow: hidden;
+	position: absolute;
+	white-space: nowrap;
+	width: 1px;
+}
+
+@media (min-width: 960px) {
+	.actions {
+		flex: none;
+		flex-direction: row-reverse;
+		padding: 0;
+	}
+
+	.button {
+		font-size: 17px;
+		padding-block: 13px;
+	}
+}

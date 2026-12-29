@@ -1,0 +1,31 @@
+---
+// The drawing of the lines that wtctl separates. It is decoration: the text beside it says the same.
+import { end, segments, type Drawing } from '../lib/drawing';
+import { WORKTREES } from '../lib/worktrees';
+
+interface Props {
+	drawing: Drawing;
+	class?: string;
+}
+
+// The rest is the attribute with which Astro marks the styles of the component that uses this one.
+const { drawing, class: className, ...rest } = Astro.props;
+---
+
+<svg class={className} viewBox={`0 0 ${drawing.width} ${drawing.height}`} fill="none" aria-hidden="true" {...rest}>
+	<slot />
+	{
+		segments(drawing).map(({ line, path }) => (
+			<>
+				<path d={path} stroke="var(--paper)" stroke-width={drawing.halo} />
+				<path d={path} stroke={WORKTREES[line].color} stroke-width="2" stroke-linecap="round" />
+			</>
+		))
+	}
+	{
+		WORKTREES.map(({ color }, line) => {
+			const [x, y] = end(drawing, line);
+			return <circle cx={x} cy={y} r="5" fill={color} />;
+		})
+	}
+</svg>

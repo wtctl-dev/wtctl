@@ -1,0 +1,45 @@
+---
+// The mark on its black tile, with the name beside it. `--logo` is the size of the tile.
+---
+
+<span class="logo">
+	<span class="tile">
+		<svg viewBox="0 0 64 64" aria-hidden="true">
+			<rect x="28" y="16" width="8" height="48" rx="3" fill="#fff"></rect>
+			<path
+				d="M20 40C20 38 19.09 36.5 17.64 35.3C13.18 30.5 8.18 26.5 2.55 25.1C0.91 24.8 -0.18 26 0 27.8C1.36 43 7.73 53.5 17.45 55C18.91 55.2 20 54 20 52.5Z"
+				fill="#fff"></path>
+			<path
+				d="M44 16C44 14 44.91 12.5 46.36 11.3C50.82 6.5 55.82 2.5 61.45 1.1C63.09 0.8 64.18 2 64 3.8C62.64 19 56.27 29.5 46.55 31C45.09 31.2 44 30 44 28.5Z"
+				fill="#f0936c"></path>
+		</svg>
+	</span>
+	wtctl
+</span>
+
+<style>
+	.logo {
+		align-items: center;
+		display: flex;
+		font-family: var(--mono);
+		font-size: calc(var(--logo) * 0.675);
+		font-weight: 500;
+		gap: calc(var(--logo) * 0.29);
+		letter-spacing: -0.02em;
+		line-height: 1.17;
+	}
+
+	.tile {
+		align-items: center;
+		background: var(--ink);
+		border-radius: calc(var(--logo) * 0.21);
+		display: flex;
+		height: var(--logo);
+		justify-content: center;
+		width: var(--logo);
+	}
+
+	svg {
+		width: 56%;
+	}
+</style>

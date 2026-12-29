@@ -71,6 +71,16 @@ builds the site in `website/`. It is manual-only too, and is switched on the
 same way. Its commented triggers run it only when something under `website/`
 changes.
 
+## Publishing the website
+
+Publish the site only once `https://wtctl.dev/install.sh` works. The home page is
+written as if wtctl were released, and tells every visitor to run that script. Until
+then, the workflow of the website only builds the site.
+
+Before the first time, read the rules of the companies whose logos the home page shows
+in its row of coding agents. Each logo is a file in `website/src/icons/agents` that
+`website/src/components/Agents.astro` names, and the row works with names alone.
+
 ## Cutting a release
 
 1. Open a pull request that bumps `version` in `Cargo.toml`, with `Cargo.lock`

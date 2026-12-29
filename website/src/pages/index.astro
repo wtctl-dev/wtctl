@@ -1,16 +1,19 @@
 ---
+import Closing from '../components/Closing.astro';
+import Commands from '../components/Commands.astro';
+import Hero from '../components/Hero.astro';
+import Install from '../components/Install.astro';
+import SameApp from '../components/SameApp.astro';
+import Layout from '../layouts/Layout.astro';
 ---
 
-<html lang="en">
-	<head>
-		<meta charset="utf-8" />
-		<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-		<link rel="icon" href="/favicon.ico" />
-		<meta name="viewport" content="width=device-width" />
-		<meta name="generator" content={Astro.generator} />
-		<title>Astro</title>
-	</head>
-	<body>
-		<h1>Astro</h1>
-	</body>
-</html>
+<Layout
+	title="wtctl: every git worktree gets its own environment"
+	description="Run many coding agents on one repo at the same time. Each git worktree gets its own ports, databases, containers and env files."
+>
+	<Hero />
+	<SameApp />
+	<Commands />
+	<Install />
+	<Closing />
+</Layout>

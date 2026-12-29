@@ -1,0 +1,70 @@
+---
+import { GITHUB } from '../lib/links';
+---
+
+<section>
+	<div class="content row">
+		<div>
+			<h2>Try it on your repo</h2>
+			<p>wtctl is free and open source, under the MIT license.</p>
+		</div>
+		<div class="actions">
+			<a class="button" href="#install">Install wtctl</a>
+			<a class="link" href={GITHUB}>View on GitHub</a>
+		</div>
+	</div>
+</section>
+
+<style>
+	section {
+		--focus: var(--paper);
+		background: var(--rust);
+		color: var(--paper);
+		padding-block: 72px 64px;
+	}
+
+	h2 {
+		font-size: 48px;
+		letter-spacing: -0.035em;
+		line-height: 50px;
+	}
+
+	p {
+		font-size: 18px;
+		line-height: 28px;
+		padding-top: 14px;
+	}
+
+	.button {
+		background: var(--paper);
+		color: var(--rust);
+	}
+
+	.button:hover {
+		background: var(--blush);
+		color: var(--ink);
+	}
+
+	@media (min-width: 960px) {
+		section {
+			padding-block: 96px;
+		}
+
+		.row {
+			align-items: end;
+			display: flex;
+			gap: 48px;
+			justify-content: space-between;
+		}
+
+		h2 {
+			font-size: 64px;
+			line-height: 70px;
+		}
+
+		p {
+			font-size: 20px;
+			line-height: 30px;
+		}
+	}
+</style>

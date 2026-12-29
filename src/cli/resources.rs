@@ -284,8 +284,8 @@ impl From<&Leftover> for Warning {
 impl From<&Removed> for Warning {
     fn from(Removed { resource, reason }: &Removed) -> Self {
         let because = match reason {
-            Reason::SettingsChanged => "its settings have changed",
-            Reason::NotInConfig => "the config no longer has it",
+            Reason::Rebuilt(cause) => cause.to_string(),
+            Reason::NotInConfig => "the config no longer has it".to_owned(),
         };
         Self {
             name: resource.to_string(),

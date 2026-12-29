@@ -269,8 +269,9 @@ this:
 
 - What uses an output of a resource that is rebuilt gets the new value, as for
   `rotate`. All other resources are left alone.
-- What lives inside a resource that is rebuilt is rebuilt too. This comes with
-  containers, in phase 3. See [Links between resources](#links-between-resources).
+- What lives inside a resource that is removed or rebuilt is rebuilt too, although
+  its own settings are the same. See
+  [Links between resources](#links-between-resources).
 - A resource that was removed is forgotten at once, before anything else is done.
   Its values go with it, so a rebuilt one has a new password and new ports. If it
   were still recorded as ready, a config that is changed back would find it there

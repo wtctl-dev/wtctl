@@ -180,7 +180,8 @@ its place. This section says where tests go and how they run.
   | `test-apps` | The example apps' toolchains | `cargo test --features test-apps` |
 
   Features combine, so Postgres tests can run without Compose tests and the
-  other way round.
+  other way round. A test that needs both services is built only when both
+  features are on: `cargo test --features test-compose,test-postgres --test compose`.
 - **A tagged test never skips.** If its feature is on and its service cannot
   be reached, it fails.
 - A test cleans up what it creates, and does not depend on another test or on

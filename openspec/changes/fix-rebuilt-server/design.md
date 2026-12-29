@@ -27,11 +27,12 @@ until it finds one that wtctl runs. `detach` and `attach` use it to stay silent 
 ### 1. What is rebuilt
 
 After the comparison, each resource that would be kept is looked at once more. When it is inside of one that is about to be
-removed, it is removed and created again too. This is repeated until nothing is added, because a database can take its
-address from another database, which is then the one that is on the server.
+removed, it is removed and created again too. This goes in the order in which resources are created, so that a server comes
+before what is on it. A database can also take its address from another database, which is then the one that is on the server.
 
-Only a server that wtctl runs counts, as in `is_inside`. When `test` takes its address from `dev`, and `dev` is rebuilt on a
-server of the developer, the server and `test` stay as they are.
+Only a server that wtctl runs counts, as before. `is_inside` becomes `host_among`, because the output needs the name. When
+`test` takes its address from `dev`, and `dev` is rebuilt on a server of the developer, the server and `test` stay as they
+are.
 
 The answer comes from the record and not from the config. The record says where the resource is now, and the config where it
 will be. If `dev` moves from a container to a server of the developer, and `test` takes its address from `dev`, the settings
@@ -54,6 +55,17 @@ no record of a database that is gone, and creates it.
 All checks still come first. The database counts as one that is to be created, so `attach` looks for `psql` before it removes
 anything.
 
+A server that does not run, as in a suspended environment, cannot drop the database. Mostly the data goes with the volumes of
+the server, but a folder or an external volume keeps it, and the new database would be the old one. So before `attach` records
+a new resource that takes its place from another one, it removes what is there under the same name. The name holds the ID of
+the environment, so nobody else can have made it. This does not depend on what an earlier run remembered, so it also works
+after `attach` was cut short between removing and creating.
+
+*Alternative:* start the server before it is removed. That takes longer, and fails when the server cannot start, which can be
+why its settings were changed.
+
+*Alternative:* warn that the data may still be there. The warning would come each time, although the data is mostly gone.
+
 ### 3. What is said
 
 `attach` has two reasons for removing a resource, and gets a third, which holds the name of the server. The reason also goes
@@ -71,12 +83,11 @@ Nothing here differs between Linux and macOS, or would on Windows.
 
 ## Risks / Trade-offs
 
-- [More data is removed than before] → It was gone before too, with the volumes of the server. Only the record said
-  otherwise.
-- [A suspended environment, whose server keeps its data in a folder and not in a volume] → The database cannot be dropped,
-  because the server does not run, and the folder stays. The new database is then the old one with its data, although
-  `attach` says that it is new. The same happens today when the settings of both change. Hooks have to be safe to run twice,
-  so they succeed.
+- [More data is removed than before] → With a volume of the Compose file, the data was gone before too, and only the record
+  said otherwise. Data in a folder or in an external volume outlives the server, and `attach` now drops the database from it.
+  Before, `attach` failed there as well, and the data in an environment is disposable (ENV-11).
+- [A resource that is created inside of another one takes one more call to the server] → It is short, and the server has just
+  been contacted. A database on a server that the config names by its address is created as before.
 - [The app has created databases with the role of the resource] → The warning that the role was left behind also comes when
   the server goes right after. `detach` does the same today.
 - [An environment from before #37 has no `hosts` in its records] → It behaves as before this change. There is no release yet,

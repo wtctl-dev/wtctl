@@ -25,6 +25,8 @@ pub(crate) use hooks::{
     has_destroy_hooks, hook_files, steps_of,
 };
 pub(crate) use kinds::AdapterKinds;
+#[cfg(test)]
+pub(crate) use resources::Cause;
 pub(crate) use resources::{
     Action, Folders, Leftover, NotSetUp, NotStopped, NotSuspended, Outcome, Prepared, Reason,
     Records, Removed, Report, Resources, Resumed, StoppedResource, Suspended, SuspensionRecords,

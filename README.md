@@ -162,7 +162,8 @@ Compose file has changed, run `wtctl attach` again. The volumes keep their data.
 - **A changed setting of the resource starts afresh.** When you change `ports`,
   `services` or the names in `environment`, `wtctl attach` creates the services again, without
   their data. The same goes for a value that gets another reference, such as `${vault.KEY}` in
-  place of `${shell.KEY}`.
+  place of `${shell.KEY}`. A `postgres` resource on one of these services is created again too, and
+  the [hooks](#hooks) fill it.
 - **A password can be read only once.** The Postgres image takes `POSTGRES_PASSWORD` only
   while its volume is empty, so after `wtctl rotate` the server still has the old one. A
   fixed password is good enough here, because the server belongs to one worktree and only

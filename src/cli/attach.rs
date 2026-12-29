@@ -430,10 +430,9 @@ impl fmt::Display for Resource {
             Action::Created => write!(f, "created {resource}"),
             Action::Finished => write!(f, "finished {resource}, which was begun earlier"),
             Action::Renewed => write!(f, "gave {resource} its new values; it kept its data"),
-            Action::Rebuilt => write!(
+            Action::Rebuilt(cause) => write!(
                 f,
-                "created {resource} from scratch, without the data it had, because its settings \
-                 have changed"
+                "created {resource} from scratch, without the data it had, because {cause}"
             ),
             Action::Removed => {
                 write!(f, "removed {resource}, because the config no longer has it")
@@ -497,6 +496,7 @@ impl fmt::Display for Attach {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::orchestrator::Cause;
 
     #[test]
     fn a_resource_is_named_unless_it_was_kept() {
@@ -505,6 +505,10 @@ mod tests {
             name: name.to_owned(),
             kind: "fake".to_owned(),
             action,
+        };
+        let host = ResourceName {
+            namespace: "api".to_owned(),
+            name: "d".to_owned(),
         };
         let attach = Attach {
             worktree: "/w".to_owned(),
@@ -517,7 +521,8 @@ mod tests {
                 resource("a", Action::Kept),
                 resource("b", Action::Created),
                 resource("c", Action::Finished),
-                resource("d", Action::Rebuilt),
+                resource("d", Action::Rebuilt(Cause::SettingsChanged)),
+                resource("g", Action::Rebuilt(Cause::HostRemoved(host))),
                 resource("e", Action::Removed),
                 resource("f", Action::Renewed),
             ],
@@ -532,6 +537,8 @@ mod tests {
              finished the resource api.c, which was begun earlier\n\
              created the resource api.d from scratch, without the data it had, because its \
              settings have changed\n\
+             created the resource api.g from scratch, without the data it had, because the resource \
+             api.d that it was in was removed or rebuilt\n\
              removed the resource api.e, because the config no longer has it\n\
              gave the resource api.f its new values; it kept its data"
         );
@@ -540,5 +547,6 @@ mod tests {
             "namespace": "api", "name": "d", "kind": "fake", "action": "rebuilt",
         });
         assert_eq!(json["resources"][3], expected);
+        assert_eq!(json["resources"][4]["action"], "rebuilt");
     }
 }

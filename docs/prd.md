@@ -303,8 +303,9 @@ and may change until 1.0.
 - **ENV-10** (phase 1). Running `wtctl attach` again brings an environment in
   line with its config: it adds what is new and updates the variables. It
   also removes a resource that the config no longer lists, and creates one
-  whose settings changed from scratch, without its data. It needs no flag for
-  this, and says which resources it removed or rebuilt, and why.
+  whose settings changed from scratch, without its data. A database whose server
+  is such a resource goes with it. It needs no flag for this, and says which
+  resources it removed or rebuilt, and why.
 - **ENV-11** (phase 1). The data in an environment is disposable. `detach`
   and `cleanup` still list what they will remove, and ask before they do,
   unless `--yes` is given.

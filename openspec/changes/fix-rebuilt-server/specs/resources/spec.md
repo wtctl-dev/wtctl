@@ -13,6 +13,11 @@ follow from where it was created.
   `wtctl attach` is run
 - **THEN** the command succeeds, and `dev` is an empty database on the new server
 
+#### Scenario: The server keeps its data in a folder
+- **WHEN** the server in `stack` keeps its data in a folder of the worktree, the environment is suspended, a setting of `stack` is
+  changed, and `wtctl attach` is run
+- **THEN** `dev` is an empty database on the new server
+
 #### Scenario: One database takes its address from another
 - **WHEN** `dev` is on a server in `stack`, `test` takes its server from `dev`, a setting of `stack` is changed, and `wtctl attach`
   is run

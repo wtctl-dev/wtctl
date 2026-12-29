@@ -77,7 +77,8 @@ this worktree.
 3. The config on the base branch stays in force until yours is merged. To try yours in this worktree,
    run `wtctl attach --config wtctl.yaml`. `wtctl attach --default-config` goes back.
 
-A resource whose settings changed is created from scratch, without its data.
+A resource whose settings changed is created from scratch, without its data. So is a database whose server
+is a service of such a resource.
 
 ## Hooks
 

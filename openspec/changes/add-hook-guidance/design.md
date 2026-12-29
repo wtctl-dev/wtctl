@@ -31,7 +31,7 @@ agent when writing a step, and both when something has gone wrong.
 | What a step does | How it stays safe |
 | --- | --- |
 | Migrates | The tool records what it has run |
-| Seeds | It inserts only what is missing, as with `ON CONFLICT DO NOTHING` |
+| Seeds | It inserts only what is missing, as with `ON CONFLICT (email) DO NOTHING` |
 | Restores a dump | Only into an empty database, and in one transaction |
 | Creates something | It looks first, or uses a command such as `mkdir -p` |
 | Deletes something | It succeeds when that is gone already, as `rm -f` does |
@@ -40,8 +40,8 @@ The example for a dump is the one that is easiest to get wrong:
 
 ```sh
 #!/bin/sh
-set -e
-tables=$(psql "$DATABASE_URL" -Atc \
+set -eu
+tables=$(psql "$DATABASE_URL" -XAtc \
   "select count(*) from pg_tables where schemaname = 'public'")
 if [ "$tables" = 0 ]; then
   pg_restore --single-transaction --no-owner \
@@ -53,6 +53,12 @@ A dump that is restored half-way would leave tables, and the next run would take
 all or nothing. This was tried with Postgres 17: a second run changes nothing, also when rows were added in between, and a restore that
 fails half-way leaves no table, where it leaves one without the option.
 
+`set -u` and `-X` belong to it. Without a value for `DATABASE_URL`, `psql` would connect to the default database of the shell, and the dump would go
+there. And a `~/.psqlrc` with `\timing` adds a line to the count, so that the dump would never be restored.
+
+The example for a seed names the column of the conflict. Without a unique one, that is an error, where a bare `ON CONFLICT DO NOTHING` would insert
+the rows again.
+
 Looking at the tables is better than looking at `WTCTL_NEW_RESOURCES`: it also works by hand, and for a database that has data when the
 project gets its first hook.
 
@@ -62,6 +68,9 @@ An app can keep its tables in another schema than `public`. The README says that
 
 `wtctl exec .wtctl/hooks/after-create/20-seed.sh`, run twice, is the test. The skill says so, because an agent has everything that it
 needs for it. To try `WTCTL_NEW_RESOURCES`, the variable is set before the command.
+
+`wtctl exec` takes the root namespace unless it is told another one, whatever the folder, and also inside a step. So the README and the skill say that
+an app other than the root one needs `--namespace`. Otherwise the test would pass on the database of another app.
 
 ### 4. `--no-hooks`
 

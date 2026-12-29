@@ -757,7 +757,7 @@ their own.
 ### The order of the work
 
 1. Phase 3, Docker Compose. It is built, apart from PG-5.
-2. Hooks, from phase 2.
+2. Hooks, from phase 2. They are built.
 3. What is left of phase 1: the example apps with the test of two agents, the
    snippet for setup hooks, macOS, and the first release.
 4. The rest of phase 2: `wtctl check`, then attaching only some namespaces.
@@ -765,7 +765,7 @@ their own.
 
 ### Phase 1 in detail
 
-- A new environment's databases start empty. Until there are hooks, the
+- A new environment's databases start empty. In a project without hooks, the
   developer or the agent migrates and seeds them with `wtctl exec` after
   `attach`.
 - The server has no unattended job yet.
@@ -778,10 +778,9 @@ their own.
 
 ### Phase 2 in detail
 
-- Leasing is built. Hooks come after Docker Compose, and the rest after the
-  first release.
-- Until there are hooks, a leased worktree's databases are migrated and seeded
-  with `wtctl exec`, as after `attach`.
+- Leasing and hooks are built. The rest comes after the first release.
+- The create hooks migrate and seed the databases of a leased worktree in every
+  lease, as after `attach`.
 - A lease ends only with `wtctl detach`. The server reclaims the leases of dead
   sessions from phase 4.
 

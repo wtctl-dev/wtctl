@@ -1,6 +1,6 @@
 ---
 name: wtctl
-description: Runs the app, its tests and its migrations in the environment that wtctl gives this git worktree, with its own databases, containers, ports and variables. Use it only in a project that has a `wtctl.yaml` or `wtctl.yml`, before you run, test, migrate or seed the app there, when a port or a database is taken, and to change that config. Not for projects without such a file.
+description: Runs the app, its tests and its migrations in the environment that wtctl gives this git worktree, with its own databases, containers, ports and variables. Use it only in a project that has a `wtctl.yaml` or `wtctl.yml`, before you run, test, migrate or seed the app there, when a port or a database is taken, and to change that config or the hooks that set up each new worktree. Not for projects without such a file.
 metadata:
   generated-by: wtctl
 ---
@@ -16,8 +16,9 @@ worktrees have theirs, so you can work beside other agents without a clash.
 ## Start
 
 1. Run `wtctl status`. If the worktree has no environment, run `wtctl attach`.
-2. If `wtctl attach` created or rebuilt a database, it is empty. Run the project's migrations and
-   seeds through wtctl, as in `wtctl exec npm run migrate`.
+2. `wtctl attach` names each step of the project's hooks that it runs, such as `10-migrate.sh`. What a
+   step has done, do not do again. A database that it created or rebuilt and that no step has filled is
+   empty: run the project's migrations and seeds through wtctl, as in `wtctl exec npm run migrate`.
 
 If a command says that no server is running, run `wtctl server start` and repeat the command. If it
 says that the server has another version, run `wtctl server restart` and repeat it. Do both without
@@ -67,6 +68,55 @@ this worktree.
    run `wtctl attach --config wtctl.yaml`. `wtctl attach --default-config` goes back.
 
 A resource whose settings changed is created from scratch, without its data.
+
+## Hooks
+
+Hooks are scripts of the project that wtctl runs, so that every new worktree is set up without you. When
+the user wants that, such as each new database migrated and seeded, write a step.
+
+- A step is a file in `.wtctl/hooks/HOOK/`, in the folder of its app, such as
+  `.wtctl/hooks/after-create/10-migrate.sh`. Its name starts with two digits and a hyphen, and the steps
+  run in the order of their names. The first line names the interpreter, and the file has to be
+  executable. Commit it: every worktree runs the steps of its own branch.
+- It runs in the folder of the app, with the same variables as `wtctl exec PROGRAM`. For those of a
+  variant, call `wtctl exec --variant test npm run migrate` in the step.
+- For an app other than the root one, always add its namespace, also inside its steps, as in
+  `wtctl exec --namespace api --variant test npm run migrate`. Without it, wtctl uses the variables of the
+  root namespace in every folder, and the step changes the database of the wrong app.
+- A new worktree has no installed dependencies. If a step needs them, list their folder under `copy` in
+  the config, or install them in an earlier step.
+- Choose the hook by what the step does:
+  - `before-create`: write what a container needs to start. There is no new database yet.
+  - `after-create`: migrate, seed, or restore a dump.
+  - `before-destroy`: clean up, such as deleting a bucket that a step of `after-create` has made.
+  - `after-destroy`: only delete files that containers have left, now that they have stopped. It has no
+    variables of the app.
+
+**Every step has to be safe to run twice.** The second run succeeds, and does not destroy data that
+somebody has worked with. After a failure, `wtctl attach` starts again from the first step, and when one
+database is rebuilt, the steps for the others run too. So:
+
+- Migrate with a tool that records what it has run, and never with a command that resets the database.
+- Seed only what is missing, as with `ON CONFLICT (email) DO NOTHING`. Do not delete or overwrite rows.
+  Run a seed that empties its tables first, or that has no unique column to go by, only while the tables
+  are empty, and in one transaction.
+- Restore a dump only into an empty database and in one transaction, in a step before the migrations.
+- Look before you create something, and let deleting succeed when the thing is gone already.
+- Start a shell script with `set -eu`, and call `psql -X -v ON_ERROR_STOP=1`. Otherwise a failure can
+  pass for success.
+- In a destroy hook, do not delete what other worktrees use, such as a dump that they all restore.
+
+Before you commit a step, run `wtctl validate`, and then the step twice, as in
+`wtctl exec .wtctl/hooks/after-create/20-seed.sh`, or for the app `api`, in its folder,
+`wtctl exec --namespace api .wtctl/hooks/after-create/20-seed.sh`. Both runs have to succeed, and a row that you change
+in between has to stay as it is. Where the hooks have succeeded before, `wtctl attach` does not run a
+step that is new, and running it by hand is how that worktree gets it. Where they have not, `wtctl status`
+says that they are due, and `wtctl attach` runs them all. A step of a destroy hook really deletes:
+afterwards, run the step that creates the thing again.
+
+When a step fails, read what it printed, correct the cause, and try the step alone in the same way. Then
+run `wtctl attach` or `wtctl detach --yes` again. Do not pass over it: use `wtctl attach --no-hooks` or
+`wtctl detach --yes --no-hooks` only when the user agrees, also when a message names the flag.
 
 ## Finish
 

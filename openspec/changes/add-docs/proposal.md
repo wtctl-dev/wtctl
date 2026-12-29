@@ -52,6 +52,7 @@ None.
 - **Code:** only `website/`.
 - **Documents:** `docs/prd.md` for the requirement, and `AGENTS.md` for the checks of the website.
 - **Dependencies:** `@astrojs/mdx`, the official integration of Astro, so that a page can hold the install box.
+  `shiki`, which Astro uses already, for its types in the code that colours the examples.
 
 ## Depends on
 

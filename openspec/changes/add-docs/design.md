@@ -42,8 +42,8 @@ Blocks of commands are written with `$ ` before each command. That tells the but
 
 ### 4. The check
 
-`pnpm run check` is a small Node script without dependencies. It works on the built site and the Markdown files, and does two
-things:
+`pnpm run check` builds the site and runs a small Node script without dependencies. The script works on the built site and the
+Markdown files, and does two things:
 
 - It looks for each link to a page or heading of the site.
 - It writes each YAML example with `project:` into a temporary repository and runs `wtctl validate` there. An example without

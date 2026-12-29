@@ -639,6 +639,9 @@ up to the scripts.
   and how to install it on each platform.
 - **WEB-2** (phase 1). The site collects no usage data, sets no cookies, and loads
   nothing from another host.
+- **WEB-3** (phase 1). The docs lead a new user from installing wtctl to two
+  worktrees that run side by side. They describe every command and every setting,
+  and state each known risk.
 
 ### Agents
 

@@ -1,0 +1,149 @@
+---
+// The list of all pages. A narrow screen shows it as a menu above the text, which names the current page.
+import { GROUPS, type Page, address, pages } from '../lib/docs';
+
+interface Props {
+	current: Page;
+}
+
+const { current } = Astro.props;
+const all = await pages();
+---
+
+<div class="list">
+	<button class="toggle" type="button" popovertarget="pages">
+		<span>Docs <strong>{current.data.title}</strong></span>
+		<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
+			<path
+				d="M5 8L10 13L15 8"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"></path>
+		</svg>
+	</button>
+	<nav id="pages" popover aria-label="Docs">
+		{
+			GROUPS.map((group) => (
+				<section>
+					<h2>{group}</h2>
+					<ul>
+						{all
+							.filter((page) => page.data.group === group)
+							.map((page) => (
+								<li>
+									<a href={address(page)} aria-current={page.id === current.id ? 'page' : undefined}>
+										{page.data.title}
+									</a>
+								</li>
+							))}
+					</ul>
+				</section>
+			))
+		}
+	</nav>
+</div>
+
+<style>
+	.toggle {
+		align-items: center;
+		border-bottom: 1px solid var(--line);
+		color: var(--grey);
+		display: flex;
+		font-size: 17px;
+		justify-content: space-between;
+		line-height: 24px;
+		margin-inline: calc(-1 * var(--gutter));
+		outline-offset: -4px;
+		padding: 14px var(--gutter);
+		text-align: left;
+		width: calc(100% + 2 * var(--gutter));
+	}
+
+	strong {
+		color: var(--ink);
+		font-weight: 600;
+		margin-left: 8px;
+	}
+
+	.toggle svg {
+		color: var(--ink);
+	}
+
+	nav {
+		background: var(--paper);
+		border: 0;
+		border-bottom: 1px solid var(--line);
+		color: var(--ink);
+		font-size: 17px;
+		/* Right below the button, which is below the header. */
+		inset: 124px 0 auto;
+		line-height: 24px;
+		margin: 0;
+		padding: 20px var(--gutter);
+		position: absolute;
+		width: 100%;
+	}
+
+	section + section {
+		padding-top: 24px;
+	}
+
+	h2 {
+		font-size: inherit;
+		font-weight: 600;
+		padding-bottom: 4px;
+	}
+
+	a {
+		color: var(--grey);
+		display: block;
+		padding-block: 8px;
+	}
+
+	a:hover {
+		color: var(--rust);
+	}
+
+	a[aria-current] {
+		color: var(--rust);
+		font-weight: 600;
+	}
+
+	@media (min-width: 960px) {
+		.toggle {
+			display: none;
+		}
+
+		nav {
+			border: 0;
+			display: block;
+			font-size: 16px;
+			max-height: 100vh;
+			outline-offset: -2px;
+			overflow-y: auto;
+			padding: 72px 0 40px;
+			position: sticky;
+			top: 0;
+			width: auto;
+		}
+
+		section + section {
+			padding-top: 32px;
+		}
+
+		h2 {
+			padding-bottom: 6px;
+		}
+
+		a {
+			outline-offset: -2px;
+			padding-block: 5px;
+		}
+	}
+</style>
+
+<script>
+	import '../lib/menus';
+</script>

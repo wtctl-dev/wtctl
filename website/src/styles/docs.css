@@ -1,0 +1,236 @@
+/* The text of the docs. Markdown gives its elements no classes. A component within the text has styles of its own, so most
+   rules reach only what is right inside the text. */
+
+.prose {
+	color: var(--ink-soft);
+	font-size: 18px;
+	line-height: 29px;
+	overflow-wrap: break-word;
+}
+
+.prose > * {
+	margin-top: 18px;
+}
+
+.prose > h2,
+.prose > h3 {
+	color: var(--ink);
+	font-weight: 600;
+	letter-spacing: -0.02em;
+	/* Some space above a heading that a link leads to. */
+	scroll-margin-top: 24px;
+}
+
+.prose > h2 {
+	font-size: 28px;
+	line-height: 35px;
+	margin-top: 58px;
+}
+
+.prose > h3 {
+	font-size: 21px;
+	letter-spacing: -0.01em;
+	line-height: 29px;
+	margin-top: 40px;
+}
+
+.prose > h2 + h3 {
+	margin-top: 26px;
+}
+
+.prose.steps {
+	counter-reset: step;
+}
+
+.prose.steps > h2 {
+	counter-increment: step;
+}
+
+.prose.steps > h2::before {
+	color: var(--icon);
+	content: counter(step) '. ';
+}
+
+.prose strong {
+	color: var(--ink);
+	font-weight: 600;
+}
+
+.prose :is(p, li, td, th, h2, h3) > code,
+.prose :is(a, strong) > code {
+	color: var(--ink);
+	font-size: 0.9em;
+}
+
+.prose > :is(p, ul, table, blockquote) a,
+.prose blockquote a {
+	color: var(--ink);
+	text-decoration: underline 1px;
+	text-underline-offset: 4px;
+}
+
+.prose > :is(p, ul, table, blockquote) a:hover {
+	color: var(--rust);
+	text-decoration-thickness: 2px;
+}
+
+.prose > ul > li {
+	list-style: disc;
+	margin-left: 20px;
+}
+
+.prose > ul > li::marker {
+	color: var(--icon);
+}
+
+.prose > ul > li + li {
+	margin-top: 10px;
+}
+
+/* A note is a quote in Markdown. */
+.prose > blockquote {
+	background: var(--blush);
+	border-radius: 8px;
+	margin-top: 22px;
+	padding: 20px 18px 22px;
+}
+
+.prose > blockquote > * + * {
+	margin-top: 10px;
+}
+
+.prose > table {
+	border-collapse: collapse;
+	line-height: 27px;
+	width: 100%;
+}
+
+.prose th {
+	color: var(--ink);
+	font-weight: 600;
+	text-align: left;
+}
+
+.prose td {
+	overflow-wrap: anywhere;
+}
+
+.prose :is(td, th) {
+	border-bottom: 1px solid var(--line);
+	padding: 10px 16px 10px 0;
+	vertical-align: top;
+}
+
+.prose :is(td, th):last-child {
+	padding-right: 0;
+}
+
+.prose .code {
+	background: var(--panel);
+	border-radius: 8px;
+	color: var(--ink);
+	position: relative;
+}
+
+.prose figcaption {
+	border-bottom: 1px solid var(--line);
+	color: var(--grey);
+	font-size: 15px;
+	font-weight: 600;
+	line-height: 22px;
+	padding: 11px 52px 11px 14px;
+}
+
+.prose pre {
+	border-radius: 8px;
+	font-size: 14px;
+	line-height: 26px;
+	outline-offset: -2px;
+	overflow-x: auto;
+	padding: 15px 14px;
+}
+
+/* The end of a long line has to come out from under the button. */
+.prose .code > pre {
+	padding-right: 56px;
+}
+
+.prose .output {
+	color: var(--grey);
+}
+
+.prose .code > .copy {
+	/* It covers the end of a long line. */
+	background: var(--panel);
+	border-radius: 8px;
+	color: var(--grey);
+	margin: 0;
+	outline-offset: -4px;
+	position: absolute;
+	right: 2px;
+	top: 6px;
+}
+
+.prose .code > figcaption ~ .copy {
+	top: 0;
+}
+
+.prose .code > .copy:hover {
+	color: var(--ink);
+}
+
+/* A browser breaks a line after the hyphens of an option. Only a phone needs that, for a long command. */
+@media (min-width: 600px) {
+	.prose :is(p, li, h3) > code {
+		white-space: nowrap;
+	}
+}
+
+@media (min-width: 960px) {
+	.prose {
+		line-height: 30px;
+	}
+
+	.prose > * {
+		margin-top: 20px;
+	}
+
+	.prose > h2 {
+		font-size: 32px;
+		line-height: 40px;
+		margin-top: 76px;
+	}
+
+	.prose > h3 {
+		font-size: 22px;
+		line-height: 30px;
+		margin-top: 44px;
+	}
+
+	.prose > blockquote {
+		padding: 22px 24px 24px;
+	}
+
+	.prose > blockquote > * + * {
+		margin-top: 8px;
+	}
+
+	.prose pre {
+		font-size: 16px;
+		line-height: 28px;
+		padding: 18px 24px;
+	}
+
+	.prose figcaption {
+		padding: 12px 24px;
+	}
+
+	.prose .code > .copy {
+		right: 12px;
+		top: 10px;
+	}
+
+	.prose .code > figcaption ~ .copy {
+		top: 57px;
+	}
+}

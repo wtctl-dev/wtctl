@@ -7,9 +7,11 @@ import '../styles/global.css';
 interface Props {
 	title: string;
 	description: string;
+	/** The ID of the element with the content, when `main` holds more than that. */
+	content?: string;
 }
 
-const { title, description } = Astro.props;
+const { title, description, content = 'main' } = Astro.props;
 ---
 
 <!doctype html>
@@ -27,7 +29,7 @@ const { title, description } = Astro.props;
 		<Font cssVariable="--font-geist-mono" />
 	</head>
 	<body>
-		<a class="skip" href="#main">Skip to the content</a>
+		<a class="skip" href={`#${content}`}>Skip to the content</a>
 		<Header />
 		<main id="main" tabindex="-1">
 			<slot />

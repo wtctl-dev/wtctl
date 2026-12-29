@@ -1,6 +1,8 @@
 ---
 import { GITHUB } from '../lib/links';
 import Logo from './Logo.astro';
+
+const inDocs = Astro.url.pathname.startsWith('/docs');
 ---
 
 <header>
@@ -16,6 +18,7 @@ import Logo from './Logo.astro';
 			<ul>
 				<li><a href="/#how-it-works">How it works</a></li>
 				<li><a href="/#install">Install</a></li>
+				<li><a href="/docs/get-started/" aria-current={inDocs ? 'true' : undefined}>Docs</a></li>
 				<li><a href={GITHUB}>GitHub</a></li>
 			</ul>
 		</nav>
@@ -63,6 +66,10 @@ import Logo from './Logo.astro';
 		padding-block: 14px;
 	}
 
+	nav a[aria-current] {
+		font-weight: 600;
+	}
+
 	nav a:hover {
 		color: var(--rust);
 	}
@@ -105,17 +112,14 @@ import Logo from './Logo.astro';
 			line-height: 24px;
 			padding: 0;
 		}
+
+		nav a[aria-current] {
+			color: var(--ink);
+			font-weight: 600;
+		}
 	}
 </style>
 
 <script>
-	const menu = document.getElementById('menu');
-	menu?.addEventListener('click', (event) => {
-		if (event.target instanceof Element && event.target.closest('a') && menu.matches(':popover-open')) {
-			menu.hidePopover();
-		}
-	});
-
-	// Where the list is part of the header, it cannot be open too.
-	matchMedia('(min-width: 960px)').addEventListener('change', () => menu?.hidePopover());
+	import '../lib/menus';
 </script>

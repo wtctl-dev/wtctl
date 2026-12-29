@@ -1,0 +1,236 @@
+---
+import type { MarkdownHeading } from 'astro';
+import CopyButton from '../components/CopyButton.astro';
+import DocsList from '../components/DocsList.astro';
+import { type Page, address, pages } from '../lib/docs';
+import '../styles/docs.css';
+import Layout from './Layout.astro';
+
+interface Props {
+	page: Page;
+	headings: MarkdownHeading[];
+}
+
+const { page, headings } = Astro.props;
+const { title, description, steps } = page.data;
+const sections = headings.filter(({ depth }) => depth === 2);
+
+const all = await pages();
+const named = page.data.next?.id;
+const next = named
+	? all.find(({ id }) => id === named)
+	: all[all.findIndex(({ id }) => id === page.id) + 1];
+if (named && !next) throw new Error(`The page \`${page.id}\` names \`${named}\` as the next one, which does not exist.`);
+---
+
+<Layout title={`${title} | wtctl docs`} description={description} content="text">
+	<div class="docs">
+		<div class="content columns">
+			<DocsList current={page} />
+			<article id="text" tabindex="-1">
+				<h1>{title}</h1>
+				<p class="intro">{description}</p>
+				<div class:list={['prose', { steps }]}><slot /></div>
+				{
+					next && (
+						<a class="next" href={address(next)}>
+							<span>
+								<small>Next</small> {next.data.title}
+							</span>
+							<svg viewBox="0 0 20 20" width="22" height="22" aria-hidden="true">
+								<path
+									d="M2.5 10H17M11 4L17 10L11 16"
+									fill="none"
+									stroke="currentColor"
+									stroke-width="2"
+									stroke-linecap="round"
+									stroke-linejoin="round"
+								/>
+							</svg>
+						</a>
+					)
+				}
+			</article>
+			<nav class="sections" aria-labelledby="sections">
+				<h2 id="sections">On this page</h2>
+				<ul>
+					{
+						sections.map(({ slug, text }) => (
+							<li>
+								<a href={`#${slug}`}>{text}</a>
+							</li>
+						))
+					}
+				</ul>
+			</nav>
+		</div>
+	</div>
+	<template id="copy-button"><CopyButton /></template>
+</Layout>
+
+<style>
+	.docs {
+		border-block: 1px solid var(--line);
+	}
+
+	article {
+		min-width: 0;
+		padding-block: 44px 72px;
+	}
+
+	article:focus {
+		outline: none;
+	}
+
+	h1 {
+		font-size: 48px;
+		letter-spacing: -0.035em;
+		line-height: 52px;
+	}
+
+	.intro {
+		color: var(--grey);
+		font-size: 20px;
+		line-height: 31px;
+		padding-top: 18px;
+		text-wrap: pretty;
+	}
+
+	.next {
+		align-items: end;
+		border-top: 1px solid var(--line);
+		display: flex;
+		font-size: 22px;
+		font-weight: 600;
+		justify-content: space-between;
+		line-height: 30px;
+		margin-top: 56px;
+		padding-top: 28px;
+	}
+
+	.next:hover {
+		color: var(--rust);
+	}
+
+	small {
+		color: var(--grey);
+		display: block;
+		font-size: 16px;
+		font-weight: 400;
+		line-height: 24px;
+	}
+
+	.next svg {
+		color: var(--rust);
+		flex: none;
+		margin-bottom: 4px;
+	}
+
+	.sections {
+		display: none;
+	}
+
+	@media (min-width: 960px) {
+		.columns {
+			--side: clamp(180px, 16.6667vw, 240px);
+			display: grid;
+			gap: 40px;
+			grid-template-columns: var(--side) minmax(0, 624px);
+			justify-content: space-between;
+		}
+
+		article {
+			padding-block: 64px 120px;
+		}
+
+		h1 {
+			font-size: 60px;
+			line-height: 66px;
+		}
+
+		.intro {
+			font-size: 22px;
+			line-height: 34px;
+			padding-top: 20px;
+		}
+	}
+
+	/* Only here is there room for a third column. */
+	@media (min-width: 1200px) {
+		.columns {
+			grid-template-columns: var(--side) minmax(0, 624px) var(--side);
+		}
+
+		.sections {
+			align-self: start;
+			display: block;
+			font-size: 16px;
+			line-height: 24px;
+			max-height: 100vh;
+			overflow-y: auto;
+			padding-block: 72px 40px;
+			position: sticky;
+			top: 0;
+		}
+
+		.sections h2 {
+			font-size: inherit;
+			font-weight: 600;
+			padding-bottom: 6px;
+		}
+
+		.sections a {
+			color: var(--grey);
+			display: block;
+			outline-offset: -2px;
+			padding-block: 5px;
+		}
+
+		.sections a:hover {
+			color: var(--rust);
+		}
+
+		.sections a[aria-current] {
+			color: var(--ink);
+			font-weight: 500;
+		}
+	}
+</style>
+
+<script>
+	import '../lib/copy';
+</script>
+
+<script>
+	// Marks the section that the reader is in: the last one whose heading has reached the top of the screen. The end of a page
+	// cannot get there, so a heading that a link has led to counts as long as it can be seen.
+	const REACHED = 48;
+
+	const list = document.querySelector<HTMLElement>('.sections');
+	const links = [...document.querySelectorAll<HTMLAnchorElement>('.sections a')];
+	const headings = links.map((link) => document.getElementById(decodeURIComponent(link.hash.slice(1))));
+	const top = (heading: HTMLElement | null) => heading?.getBoundingClientRect().top ?? Infinity;
+
+	function currentSection() {
+		const chosen = links.findIndex((link) => link.hash === location.hash);
+		if (chosen >= 0 && top(headings[chosen]) >= 0 && top(headings[chosen]) < innerHeight) return chosen;
+		const isAtEnd = scrollY > 0 && innerHeight + scrollY >= document.documentElement.scrollHeight - 1;
+		if (isAtEnd) return links.length - 1;
+		return Math.max(headings.filter((heading) => top(heading) < REACHED).length - 1, 0);
+	}
+
+	function mark() {
+		const current = links[currentSection()];
+		if (!list || !current || current.hasAttribute('aria-current')) return;
+		for (const link of links) link.removeAttribute('aria-current');
+		current.setAttribute('aria-current', 'true');
+		// Only the list moves. `scrollIntoView` could move the page too.
+		const below = current.offsetTop + current.offsetHeight - list.clientHeight;
+		list.scrollTop = Math.min(Math.max(list.scrollTop, below), current.offsetTop);
+	}
+
+	addEventListener('scroll', mark, { passive: true });
+	addEventListener('resize', mark);
+	addEventListener('hashchange', mark);
+	mark();
+</script>

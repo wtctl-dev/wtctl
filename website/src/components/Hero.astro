@@ -1,0 +1,77 @@
+---
+import Agents from './Agents.astro';
+import Picture from './Picture.astro';
+---
+
+<section>
+	<div class="content">
+		<h1>Every worktree gets <br /><span class="accent">its own environment</span></h1>
+		<div class="intro">
+			<p class="lead">
+				<strong>Run many coding agents on one repo at the same time.</strong> Each one gets its own ports, databases,
+				containers and env files, so no agent breaks the work of another.
+			</p>
+			<div class="actions">
+				<a class="button" href="#install">Install wtctl</a>
+				<a class="link" href="/docs/get-started/">Read the docs</a>
+			</div>
+		</div>
+	</div>
+	<Picture />
+	<div class="content">
+		<Agents />
+	</div>
+</section>
+
+<style>
+	section {
+		/* The lines of the drawing go on beyond the left edge of the screen. */
+		overflow-x: clip;
+		padding-bottom: 64px;
+	}
+
+	h1 {
+		font-size: clamp(40px, 13.3333vw, 72px);
+		letter-spacing: -0.04em;
+		line-height: 1.02;
+		padding-top: 44px;
+		text-wrap: wrap;
+	}
+
+	br {
+		display: none;
+	}
+
+	.intro {
+		padding-block: 22px 60px;
+	}
+
+	.lead {
+		max-width: 600px;
+	}
+
+	@media (min-width: 960px) {
+		section {
+			padding-bottom: 72px;
+		}
+
+		h1 {
+			font-size: min(7.5vw, 108px);
+			letter-spacing: -0.045em;
+			line-height: 1;
+			padding-top: 72px;
+		}
+
+		br {
+			display: inline;
+		}
+
+		.intro {
+			align-items: end;
+			display: flex;
+			gap: 48px;
+			justify-content: space-between;
+			padding-block: 44px 72px;
+		}
+	}
+</style>

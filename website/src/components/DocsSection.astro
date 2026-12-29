@@ -1,0 +1,150 @@
+---
+import { address, label, pages } from '../lib/docs';
+
+const [first, ...others] = (await pages()).filter((page) => page.data.summary);
+---
+
+<section id="docs">
+	<div class="content">
+		<div>
+			<h2 class="title">Docs</h2>
+			<p class="lead">Short guides with examples you can copy.</p>
+			<div class="first">
+				<h3>{first.data.title}</h3>
+				<p>{first.data.summary}</p>
+				<a class="link" href={address(first)}>Open the guide</a>
+			</div>
+		</div>
+		<ul>
+			{
+				others.map((page) => (
+					<li>
+						<a href={address(page)}>
+							<h3>{label(page)}</h3>
+							<p>{page.data.summary}</p>
+						</a>
+					</li>
+				))
+			}
+		</ul>
+	</div>
+</section>
+
+<style>
+	section {
+		padding-block: var(--section);
+	}
+
+	.lead {
+		padding-block: 14px 28px;
+	}
+
+	.first {
+		border: 1.5px solid var(--rust);
+		border-radius: 10px;
+		padding: 26px 22px 28px;
+		position: relative;
+	}
+
+	.first h3 {
+		font-size: 28px;
+		font-weight: 600;
+		letter-spacing: -0.02em;
+		line-height: 34px;
+	}
+
+	.first p {
+		color: var(--ink-soft);
+		padding-block: 10px;
+	}
+
+	.first .link {
+		color: var(--rust);
+	}
+
+	/* The whole box leads there. */
+	.first .link::after {
+		content: '';
+		inset: 0;
+		position: absolute;
+	}
+
+	ul {
+		padding-top: 20px;
+	}
+
+	li + li {
+		border-top: 1px solid var(--line);
+	}
+
+	li a {
+		display: block;
+		padding-block: 16px;
+	}
+
+	li h3 {
+		font-size: 19px;
+		font-weight: 600;
+		line-height: 28px;
+	}
+
+	li p {
+		color: var(--grey);
+		font-size: 17px;
+		line-height: 26px;
+	}
+
+	li a:hover h3 {
+		color: var(--rust);
+	}
+
+	@media (min-width: 960px) {
+		.content {
+			display: grid;
+			grid-template-columns: 576fr 672fr;
+		}
+
+		.lead {
+			padding-block: 16px 48px;
+		}
+
+		.first {
+			margin-right: clamp(40px, 8.3333vw, 120px);
+			padding: 36px 36px 40px;
+		}
+
+		.first h3 {
+			font-size: 32px;
+			line-height: 40px;
+		}
+
+		.first p {
+			padding-block: 12px;
+		}
+
+		ul {
+			align-content: start;
+			display: grid;
+			grid-template-columns: 1fr 1fr;
+			padding: 0;
+		}
+
+		/* The first row has two. */
+		li + li:nth-child(2) {
+			border: 0;
+		}
+
+		li a {
+			padding: 28px 16px 28px 0;
+		}
+
+		li:nth-child(-n + 2) a {
+			padding-top: 0;
+		}
+
+		li h3 {
+			font-size: 20px;
+			padding-bottom: 4px;
+		}
+	}
+</style>

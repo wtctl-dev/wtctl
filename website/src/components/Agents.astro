@@ -1,0 +1,89 @@
+---
+// Some of the agents that `wtctl skill install` lists. The logos are from Lobe Icons, whose
+// license is beside them.
+import Amp from '../icons/agents/amp.svg';
+import ClaudeCode from '../icons/agents/claudecode.svg';
+import Codex from '../icons/agents/codex.svg';
+import GeminiCli from '../icons/agents/geminicli.svg';
+import GitHubCopilot from '../icons/agents/githubcopilot.svg';
+import Goose from '../icons/agents/goose.svg';
+import OpenCode from '../icons/agents/opencode.svg';
+
+const agents = [
+	{ name: 'Claude Code', Icon: ClaudeCode },
+	{ name: 'Codex', Icon: Codex },
+	{ name: 'Gemini CLI', Icon: GeminiCli },
+	{ name: 'GitHub Copilot', Icon: GitHubCopilot },
+	{ name: 'OpenCode', Icon: OpenCode },
+	{ name: 'Amp', Icon: Amp },
+	{ name: 'Goose', Icon: Goose },
+];
+---
+
+<div class="agents">
+	<p>
+		<strong>Works with any coding agent.</strong> If your agent can run a command, it can use wtctl. For many of them, one
+		command installs a skill that teaches it how.
+	</p>
+	<ul>
+		{
+			agents.map(({ name, Icon }) => (
+				<li>
+					<Icon class="icon" aria-hidden="true" />
+					{name}
+				</li>
+			))
+		}
+		<li>and more</li>
+	</ul>
+</div>
+
+<style>
+	.agents {
+		border-top: 1px solid var(--line);
+		color: var(--grey);
+		font-size: 16px;
+		line-height: 25px;
+		padding-top: 28px;
+	}
+
+	strong {
+		color: var(--ink);
+		font-weight: 500;
+	}
+
+	ul {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 14px 22px;
+		line-height: 24px;
+		padding-top: 22px;
+	}
+
+	li {
+		align-items: center;
+		display: flex;
+		gap: 9px;
+	}
+
+	.icon {
+		color: var(--icon);
+		width: 18px;
+	}
+
+	@media (min-width: 960px) {
+		.agents {
+			line-height: 26px;
+			padding-top: 32px;
+		}
+
+		ul {
+			justify-content: space-between;
+			padding-top: 26px;
+		}
+
+		.icon {
+			width: 20px;
+		}
+	}
+</style>

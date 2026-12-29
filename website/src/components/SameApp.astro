@@ -1,0 +1,228 @@
+---
+// A table with one row for each worktree. A narrow screen shows each row as a list, and a wide one turns the table, so
+// that the worktrees stand side by side. The roles are named because `display` takes them away in some browsers.
+import { WORKTREES } from '../lib/worktrees';
+---
+
+<section>
+	<div class="content">
+		<div class="heading">
+			<h2 class="title">The same app, <span class="accent">three times</span></h2>
+			<p class="lead">
+				<strong>Git worktrees keep your code apart, and nothing else.</strong> Ports, databases and containers still belong
+				to the whole machine, so two agents that run the same tests write to the same database. wtctl keeps those apart too.
+			</p>
+		</div>
+		<table role="table" aria-label="What each worktree has">
+			<thead role="rowgroup">
+				<tr role="row">
+					<th role="columnheader" scope="col"><span class="for-readers">Worktree</span></th>
+					<th role="columnheader" scope="col">Port <small>Used by nothing else on your machine</small></th>
+					<th role="columnheader" scope="col">Database <small>Created and removed for you</small></th>
+					<th role="columnheader" scope="col">Containers <small>Copied from your Compose file</small></th>
+				</tr>
+			</thead>
+			<tbody role="rowgroup">
+				{
+					WORKTREES.map(({ branch, environment, port, color }) => (
+						<tr role="row">
+							<th role="rowheader" scope="row" style={`--line-color: ${color}`}>
+								{branch}
+							</th>
+							<td role="cell" class="port" data-label="Port">
+								{port}
+							</td>
+							<td role="cell" data-label="Database">
+								<span>
+									…<b>{environment}</b>_root_dev
+								</span>
+							</td>
+							<td role="cell" data-label="Containers">
+								<span>
+									…<b>{environment}</b>_root_stack
+								</span>
+							</td>
+						</tr>
+					))
+				}
+			</tbody>
+		</table>
+	</div>
+</section>
+
+<style>
+	section {
+		background: var(--blush);
+		padding-block: var(--section);
+	}
+
+	.lead {
+		padding-block: 16px 36px;
+	}
+
+	table,
+	tbody {
+		display: block;
+	}
+
+	thead {
+		clip-path: inset(50%);
+		position: absolute;
+	}
+
+	tbody tr {
+		border-top: 1px solid var(--blush-line);
+		display: grid;
+		gap: 8px;
+		padding-block: 22px 24px;
+	}
+
+	th {
+		font-size: 20px;
+		font-weight: 600;
+		line-height: 28px;
+		padding: 0;
+		text-align: left;
+	}
+
+	tbody th {
+		align-items: center;
+		display: flex;
+		gap: 10px;
+	}
+
+	tbody th::before {
+		background: var(--line-color);
+		border-radius: 1px;
+		content: '';
+		height: 2px;
+		width: 24px;
+	}
+
+	td {
+		align-items: center;
+		color: var(--grey);
+		display: flex;
+		font-family: var(--mono);
+		font-size: 15px;
+		gap: 12px;
+		justify-content: space-between;
+		line-height: 24px;
+		padding: 0;
+	}
+
+	td::before {
+		content: attr(data-label);
+		font-family: var(--sans);
+		font-size: 16px;
+	}
+
+	.port {
+		color: var(--rust);
+		font-size: 34px;
+		font-weight: 500;
+		letter-spacing: -0.03em;
+		line-height: 40px;
+	}
+
+	.port::before {
+		color: var(--grey);
+		font-weight: 400;
+		letter-spacing: 0;
+		line-height: 24px;
+	}
+
+	b {
+		color: var(--rust);
+		font-weight: 500;
+	}
+
+	@media (min-width: 960px) {
+		.heading {
+			align-items: start;
+			display: grid;
+			grid-template-columns: 576fr 672fr;
+			padding-bottom: 72px;
+		}
+
+		.accent {
+			display: block;
+		}
+
+		.lead {
+			max-width: 600px;
+			padding-block: 8px 0;
+		}
+
+		table {
+			display: grid;
+			grid-template-columns: 240fr repeat(3, 336fr);
+			grid-template-rows: repeat(4, auto);
+		}
+
+		thead,
+		tbody {
+			display: contents;
+		}
+
+		thead tr,
+		tbody tr {
+			border: 0;
+			display: grid;
+			gap: 0;
+			grid-row: 1 / -1;
+			grid-template-rows: subgrid;
+			padding: 0;
+		}
+
+		th,
+		td {
+			border-top: 1px solid var(--blush-line);
+			padding-block: 26px;
+		}
+
+		tr th:first-child {
+			border: 0;
+			padding-block: 0 22px;
+		}
+
+		thead th {
+			padding-right: 16px;
+		}
+
+		tbody th {
+			gap: 12px;
+		}
+
+		tbody th::before {
+			width: 28px;
+		}
+
+		small {
+			color: var(--grey);
+			display: block;
+			font-size: 16px;
+			font-weight: 400;
+			line-height: 24px;
+			max-width: 170px;
+			padding-top: 2px;
+			text-wrap: balance;
+		}
+
+		td {
+			display: block;
+			font-size: clamp(15px, 1.18vw, 17px);
+			line-height: 28px;
+		}
+
+		td::before {
+			display: none;
+		}
+
+		.port {
+			align-content: center;
+			font-size: 38px;
+			line-height: 46px;
+		}
+	}
+</style>

@@ -1,0 +1,123 @@
+---
+import InstallBox from './InstallBox.astro';
+
+const steps = [
+	{
+		title: 'Start the server',
+		text: 'It remembers which ports and names are taken. Start it once.',
+		command: 'wtctl server start',
+	},
+	{
+		title: 'Set up your repo',
+		text: 'This creates wtctl.yaml. List what your app needs in it, such as a port and a database, and commit it.',
+		command: 'wtctl init',
+	},
+	{
+		title: 'Attach a worktree',
+		text: 'Do this in every new worktree, or leave it to your agent.',
+		command: 'wtctl attach',
+	},
+];
+---
+
+<section id="install">
+	<div class="content">
+		<h2 class="title">Install wtctl</h2>
+		<p class="lead">One small program. It works with the git, Postgres and Docker Compose that you have.</p>
+		<InstallBox>The same command works on macOS and Linux. On Windows, you can already use wtctl inside WSL2.</InstallBox>
+		<ol>
+			{
+				steps.map(({ title, text, command }) => (
+					<li>
+						<h3>{title}</h3>
+						<p>{text}</p>
+						<code>
+							<span class="prompt">$ </span>
+							{command}
+						</code>
+					</li>
+				))
+			}
+		</ol>
+	</div>
+</section>
+
+<style>
+	section {
+		background: var(--blush);
+		padding-block: var(--section);
+	}
+
+	.lead {
+		padding-block: 14px 32px;
+	}
+
+	ol {
+		counter-reset: step;
+		display: grid;
+		gap: 32px;
+		padding-top: 44px;
+	}
+
+	li {
+		counter-increment: step;
+		padding-left: 26px;
+		position: relative;
+	}
+
+	h3 {
+		font-size: 20px;
+		font-weight: 600;
+		line-height: 28px;
+	}
+
+	h3::before {
+		color: var(--grey);
+		content: counter(step);
+		left: 0;
+		position: absolute;
+	}
+
+	li p {
+		color: var(--ink-soft);
+		font-size: 18px;
+		line-height: 28px;
+		padding-block: 4px 8px;
+	}
+
+	li code {
+		display: block;
+		font-size: 16px;
+		font-weight: 500;
+		line-height: 28px;
+	}
+
+	@media (min-width: 960px) {
+		.lead {
+			padding-block: 16px 48px;
+		}
+
+		ol {
+			gap: 60px;
+			grid-template-columns: repeat(3, 1fr);
+			padding-top: 64px;
+		}
+
+		li {
+			padding: 0;
+		}
+
+		h3::before {
+			margin-right: 12px;
+			position: static;
+		}
+
+		li p {
+			padding-block: 8px 16px;
+		}
+
+		li code {
+			font-size: 17px;
+		}
+	}
+</style>

@@ -1,0 +1,203 @@
+---
+// The output is that of the real commands, for the first worktree of the other examples, without the question that `detach`
+// asks. Whoever changes what wtctl prints looks here too.
+---
+
+<section id="how-it-works">
+	<div class="content">
+		<div class="heading">
+			<h2 class="title">Three commands</h2>
+			<p class="lead">They work in any worktree, whether git, your editor or an agent created it.</p>
+		</div>
+		<article>
+			<div>
+				<h3>wtctl <span class="accent">attach</span></h3>
+				<p>
+					Sets the worktree up. It creates the databases, starts the containers, picks free ports and writes your env file.
+				</p>
+			</div>
+			<pre><code><b><span class="prompt">$ </span>wtctl attach</b>
+attached /work/login-page to new environment <em>k7m2x9qd</em>
+created the resource <em>root.dev</em>
+created the resource <em>root.stack</em>
+wrote the variables of root to <em>.env</em></code></pre>
+		</article>
+		<article>
+			<div>
+				<h3>wtctl <span class="accent">exec</span></h3>
+				<p>Runs your app, your tests or any other program with the values of this worktree.</p>
+			</div>
+			<pre><code><b><span class="prompt">$ </span>wtctl exec npm run dev</b>
+ready on <em>http://localhost:21408</em></code></pre>
+		</article>
+		<article>
+			<div>
+				<h3>wtctl <span class="accent">detach</span></h3>
+				<p>Removes the databases and containers again, and asks you first. Your code stays as it is.</p>
+			</div>
+			<pre><code><b><span class="prompt">$ </span>wtctl detach</b>
+detached /work/login-page and removed its environment <em>k7m2x9qd</em></code></pre>
+		</article>
+		<div class="skill">
+			<div>
+				<h3>Your agents can do this themselves</h3>
+				<p>One skill teaches Claude Code, Codex and others when to use each command.</p>
+			</div>
+			<pre><code><b><span class="prompt">$ </span>wtctl skill install</b></code></pre>
+		</div>
+	</div>
+</section>
+
+<style>
+	section {
+		padding-block: var(--section);
+	}
+
+	.lead {
+		padding-block: 16px 36px;
+	}
+
+	article {
+		border-top: 1px solid var(--line);
+		padding-block: 28px 32px;
+	}
+
+	h3 {
+		padding-bottom: 8px;
+	}
+
+	article h3 {
+		font-family: var(--mono);
+		font-size: 24px;
+		letter-spacing: -0.02em;
+		line-height: 32px;
+	}
+
+	article p,
+	.skill p {
+		color: var(--ink-soft);
+	}
+
+	pre {
+		color: var(--grey);
+		font-size: 14px;
+		line-height: 23px;
+		overflow-wrap: anywhere;
+		white-space: pre-wrap;
+	}
+
+	article pre {
+		background: var(--panel);
+		border-radius: 8px;
+		margin-top: 16px;
+		padding: 16px;
+	}
+
+	b {
+		color: var(--ink);
+		font-size: 15px;
+		font-weight: 500;
+		line-height: 28px;
+	}
+
+	em {
+		color: var(--rust);
+		font-style: normal;
+		font-weight: 500;
+	}
+
+	.skill {
+		border: 1.5px solid var(--rust);
+		border-radius: 10px;
+		padding: 26px 22px 28px;
+	}
+
+	.skill h3 {
+		font-size: 25px;
+		font-weight: 600;
+		letter-spacing: -0.015em;
+		line-height: 31px;
+	}
+
+	.skill pre {
+		padding-top: 16px;
+	}
+
+	.skill b {
+		font-size: 18px;
+	}
+
+	@media (min-width: 960px) {
+		.heading,
+		article,
+		.skill {
+			display: grid;
+			grid-template-columns: 576fr 672fr;
+		}
+
+		.heading {
+			align-items: start;
+			padding-bottom: 72px;
+		}
+
+		.lead {
+			max-width: 600px;
+			padding-block: 8px 0;
+		}
+
+		article {
+			padding-block: 36px 40px;
+		}
+
+		h3 {
+			padding-bottom: 10px;
+		}
+
+		article h3 {
+			font-size: 28px;
+			line-height: 36px;
+		}
+
+		article p,
+		.skill p {
+			max-width: 440px;
+			padding-right: 24px;
+		}
+
+		article pre {
+			background: none;
+			font-size: 16px;
+			line-height: 28px;
+			margin: 0;
+			padding: 4px 0 0;
+		}
+
+		b {
+			font-size: 17px;
+			line-height: 34px;
+		}
+
+		.skill {
+			align-items: center;
+			/* The right column starts where that of the articles does. */
+			grid-template-columns: calc((100% + 80px) * 576 / 1248 - 40px) 1fr;
+			margin-top: 24px;
+			padding: 40px;
+		}
+
+		.skill h3 {
+			font-size: 28px;
+			line-height: 36px;
+			padding-right: 24px;
+		}
+
+		.skill pre {
+			padding: 0;
+		}
+
+		.skill b {
+			font-size: 22px;
+			line-height: 32px;
+		}
+	}
+</style>

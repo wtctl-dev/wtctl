@@ -1,0 +1,106 @@
+---
+title: Get started
+description: Install wtctl, set up your repo and run your app in its own worktree.
+summary: From install to two running worktrees, one step at a time.
+group: Start here
+order: 1
+steps: true
+next: coding-agents
+---
+
+import InstallBox from '../../components/InstallBox.astro';
+
+## Install
+
+<InstallBox compact />
+
+The same command works on macOS and Linux. On Windows, use it inside WSL2 for now.
+
+wtctl needs `git`. For databases it also needs `psql`, and for containers Docker Compose 2.26 or newer.
+
+## Start the server
+
+The server remembers which ports and names are taken on your machine. It keeps running after you close the terminal.
+
+```console
+$ wtctl server start
+```
+
+To start it each time you log in, run `wtctl server auto-start on`.
+
+## Set up your repo
+
+Run this once, in your main checkout. It creates `wtctl.yaml`, and folders for scripts that you may want later. It also
+adds a short [instruction for coding agents](/docs/coding-agents/#tell-every-agent-in-the-project) to `AGENTS.md`, and
+to a `CLAUDE.md` that needs it.
+
+```console
+$ wtctl init
+```
+
+Then add what your app needs at the end of the file. This gives each worktree a free port and a Postgres database:
+
+```yaml title="wtctl.yaml"
+env_files:
+  - .env
+resources:
+  dev:
+    kind: postgres
+variables:
+  PORT:
+    generate: port
+    range: web
+  DATABASE_URL: ${resource.dev.URL}
+```
+
+wtctl creates the database on the server that `psql` reaches in your shell. That has to be Postgres 13 or newer, and
+your user there a superuser. Your app has to read `PORT` and `DATABASE_URL` from its environment or from `.env`.
+
+> **Two things to do before you go on**
+>
+> Add `.env` to `.gitignore`. wtctl replaces the whole file, so move your own values into the config first, and secrets
+> into the [vault](/docs/env-files/#put-secrets-in-the-vault).
+>
+> Commit `wtctl.yaml` on your main branch. Other worktrees only see it once it is committed.
+
+```console
+$ wtctl validate
+$ git add wtctl.yaml .wtctl .gitignore AGENTS.md
+$ git commit -m "Set up wtctl"
+```
+
+If `wtctl init` also changed your `CLAUDE.md`, add that file too.
+
+## Run your app in a worktree
+
+A new worktree has no installed dependencies, so install them first:
+
+```console
+$ git worktree add ../login-page
+$ cd ../login-page
+$ npm install
+$ wtctl attach
+$ wtctl exec npm run dev
+```
+
+The new database is empty. If your app needs tables, run its migrations before you start it, as in `wtctl exec npm run
+migrate`. [Hooks](/docs/hooks/) can do that in every new worktree.
+
+Do the same on another branch, and both run side by side. To see the port and the database of a worktree, ask for its
+variables:
+
+```console
+$ wtctl env
+DATABASE_URL=postgresql://…
+PORT=21408
+```
+
+## Clean up
+
+When the work is done, remove the environment. This deletes its databases and containers, so wtctl asks first.
+
+```console
+$ wtctl detach
+```
+
+The worktree itself stays. Once it has no environment, you can delete it with `git worktree remove`.

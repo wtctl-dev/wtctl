@@ -67,6 +67,14 @@ cargo test --workspace --locked
 openspec validate --all --strict
 ```
 
+After a change to `website/`, or to a command or setting that its docs describe, also
+run these there. The check builds the site, and needs the `wtctl` of `cargo build`:
+
+```sh
+pnpm install
+pnpm run check
+```
+
 ## Tests
 
 Too many tests do not make a product good. Before writing a test, decide

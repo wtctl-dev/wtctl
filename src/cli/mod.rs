@@ -57,6 +57,7 @@ use cleanup::Cleanup;
 use detach::Detach;
 use env::Env;
 use error::Error;
+use init::Init;
 use lease::Lease;
 use output::{Format, Warning};
 use rotate::Rotate;
@@ -82,7 +83,13 @@ pub(crate) async fn run(args: &[OsString]) -> Outcome {
 
     Outcome::Exit(match command {
         Command::Version => output::success(&version::Version::current(), format),
-        Command::Init { base_branch } => report(init::init(base_branch).await, format),
+        Command::Init {
+            base_branch,
+            no_agent_instructions,
+        } => {
+            let created = init::init(base_branch, no_agent_instructions);
+            report_with_warnings(created.await, Init::warnings, format)
+        }
         Command::Attach {
             even_a_copy,
             config,

@@ -56,12 +56,17 @@ pub(super) enum Command {
     Version,
 
     /// Create the project config, `wtctl.yaml`, and the folders of the hooks, at
-    /// the root of the worktree
+    /// the root of the worktree, and tell coding agents to use wtctl
     Init {
         /// The branch that new work starts from. Without it, this is the
         /// default branch of `origin`, or `main` when git knows none
         #[arg(long, value_name = "NAME")]
         base_branch: Option<String>,
+
+        /// Do not add an instruction to `AGENTS.md`, and to a `CLAUDE.md` that
+        /// does not import it
+        #[arg(long)]
+        no_agent_instructions: bool,
     },
 
     /// Give the current worktree an environment

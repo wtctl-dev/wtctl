@@ -55,6 +55,9 @@ the folders of its hooks are:
   [DIR]/project/.wtctl/hooks/before-destroy
   [DIR]/project/.wtctl/hooks/after-destroy
 commit the config and these folders; every worktree follows the config that is committed on main
+added an instruction for coding agents to:
+  [DIR]/project/AGENTS.md
+commit it too; an agent sees it in every worktree whose branch has it
 run `wtctl skill install` to teach your coding agents to use wtctl
 
 "#]])
@@ -91,7 +94,18 @@ namespace: root
          ?? .wtctl/hooks/after-destroy/README.md\n\
          ?? .wtctl/hooks/before-create/README.md\n\
          ?? .wtctl/hooks/before-destroy/README.md\n\
+         ?? AGENTS.md\n\
          ?? wtctl.yaml\n"
+    );
+    snapbox::assert_data_eq!(
+        fs::read_to_string(repository.join("AGENTS.md")).unwrap(),
+        str![[r#"
+<!-- wtctl:start -->
+This project uses wtctl. In every worktree, run `wtctl attach` before you run, test or
+migrate the app, and run those commands through `wtctl exec`. Use the wtctl skill if you have it.
+<!-- wtctl:end -->
+
+"#]]
     );
 }
 
@@ -119,7 +133,7 @@ fn a_config_is_created_as_json() {
         .wtctl_in(&repository, &["init", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"config":"[DIR]/project/wtctl.yaml","created":true,"project":"[..]","base_branch":"main","hook_folders":["[DIR]/project/.wtctl/hooks/before-create","[DIR]/project/.wtctl/hooks/after-create","[DIR]/project/.wtctl/hooks/before-destroy","[DIR]/project/.wtctl/hooks/after-destroy"]}}
+{"schema_version":1,"data":{"config":"[DIR]/project/wtctl.yaml","created":true,"project":"[..]","base_branch":"main","hook_folders":["[DIR]/project/.wtctl/hooks/before-create","[DIR]/project/.wtctl/hooks/after-create","[DIR]/project/.wtctl/hooks/before-destroy","[DIR]/project/.wtctl/hooks/after-destroy"],"agent_files":["[DIR]/project/AGENTS.md"],"warnings":[]}}
 
 "#]]);
 }
@@ -155,6 +169,9 @@ the folders of its hooks are:
   [DIR]/project/.wtctl/hooks/before-destroy
   [DIR]/project/.wtctl/hooks/after-destroy
 commit the config and these folders; every worktree follows the config that is committed on development
+added an instruction for coding agents to:
+  [DIR]/project/AGENTS.md
+commit it too; an agent sees it in every worktree whose branch has it
 run `wtctl skill install` to teach your coding agents to use wtctl
 
 "#]]);
@@ -189,6 +206,9 @@ the folders of its hooks are:
   [DIR]/clone/.wtctl/hooks/before-destroy
   [DIR]/clone/.wtctl/hooks/after-destroy
 commit the config and these folders; every worktree follows the config that is committed on master
+added an instruction for coding agents to:
+  [DIR]/clone/AGENTS.md
+commit it too; an agent sees it in every worktree whose branch has it
 run `wtctl skill install` to teach your coding agents to use wtctl
 
 "#]]);
@@ -255,10 +275,11 @@ fn an_existing_config_is_left_alone() {
             .wtctl_in(&repository, &["init", "--json"])
             .code(0)
             .stdout_eq(format!(
-                "{{\"schema_version\":1,\"data\":{{\"config\":\"[DIR]/project/{name}\",\"created\":false}}}}\n"
+                "{{\"schema_version\":1,\"data\":{{\"config\":\"[DIR]/project/{name}\",\"created\":false,\
+                 \"agent_files\":[],\"warnings\":[]}}}}\n"
             ));
         let changes = sandbox.git(&repository, &["status", "--porcelain"]);
-        assert_eq!(changes, format!("?? {name}\n"));
+        assert_eq!(changes, format!("?? AGENTS.md\n?? {name}\n"));
         assert_eq!(fs::read_to_string(repository.join(name)).unwrap(), "mine");
     }
 }
@@ -308,7 +329,7 @@ run `wtctl skill install` to teach your coding agents to use wtctl
         .wtctl_in(&repository, &["init", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"config":"main:wtctl.yml","created":false}}
+{"schema_version":1,"data":{"config":"main:wtctl.yml","created":false,"agent_files":[],"warnings":[]}}
 
 "#]]);
     sandbox
@@ -519,4 +540,102 @@ there is a config already: [DIR]/project/wtctl.yaml
     let output = sandbox.wtctl_in(&repository, &["init"]).code(0);
     let printed = String::from_utf8_lossy(&output.get_output().stdout).into_owned();
     assert!(!printed.contains("skill"), "{printed}");
+}
+
+#[test]
+fn the_instruction_joins_what_a_project_has_written() {
+    let sandbox = Sandbox::new();
+    let repository = sandbox.repository("project", "main");
+    let file = repository.join("AGENTS.md");
+    let init = |args: &[&str]| sandbox.wtctl_in(&repository, &[&["init"], args].concat());
+    init(&["--no-agent-instructions"]).code(0);
+    assert!(!file.exists());
+
+    // The config is there now. The instruction is still added, and what is there stays.
+    fs::write(&file, "# App\n").unwrap();
+    fs::set_permissions(&file, Permissions::from_mode(0o640)).unwrap();
+    init(&[]).code(0).stdout_eq(str![[r#"
+there is a config already: [DIR]/project/wtctl.yaml
+added an instruction for coding agents to:
+  [DIR]/project/AGENTS.md
+commit it too; an agent sees it in every worktree whose branch has it
+run `wtctl skill install` to teach your coding agents to use wtctl
+
+"#]]);
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(
+        text.starts_with("# App\n\n<!-- wtctl:start -->\n"),
+        "{text}"
+    );
+    assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o640);
+
+    let edited = text.replace("This project uses wtctl.", "Ask first.");
+    fs::write(&file, &edited).unwrap();
+    init(&[]).code(0);
+    assert_eq!(fs::read_to_string(&file).unwrap(), edited);
+}
+
+#[test]
+fn an_instruction_file_that_cannot_be_changed_is_a_warning() {
+    let sandbox = Sandbox::new();
+    let repository = sandbox.repository("project", "main");
+    let file = repository.join("AGENTS.md");
+    let mine = "mine\n".repeat(200);
+    fs::write(&file, &mine).unwrap();
+    fs::set_permissions(&file, Permissions::from_mode(0o444)).unwrap();
+
+    sandbox
+        .wtctl_in(&repository, &["init"])
+        .code(0)
+        .stderr_eq(str![[r#"
+warning: cannot add the instruction for coding agents to [DIR]/project/AGENTS.md: Permission denied (os error 13)
+
+"#]]);
+    assert!(repository.join("wtctl.yaml").exists());
+    fs::set_permissions(&file, Permissions::from_mode(0o644)).unwrap();
+
+    // The file can grow to 1024 bytes, which is enough for a part of the block.
+    let script = "trap '' XFSZ; ulimit -f 2; exec \"$1\" init --json";
+    sandbox
+        .command("/bin/sh")
+        .current_dir(&repository)
+        .args(["-c", script, "sh"])
+        .arg(cargo_bin!("wtctl"))
+        .assert()
+        .code(0)
+        .stderr_eq(str![""])
+        .stdout_eq(str![[r#"
+{"schema_version":1,"data":{"config":"[DIR]/project/wtctl.yaml","created":false,"agent_files":[],"warnings":[{"name":"[DIR]/project/AGENTS.md","message":"cannot add the instruction for coding agents to [DIR]/project/AGENTS.md: File too large (os error 27)"}]}}
+
+"#]]);
+    assert_eq!(fs::read_to_string(&file).unwrap(), mine);
+}
+
+#[test]
+fn an_instruction_file_that_git_ignores() {
+    let sandbox = Sandbox::new();
+    let repository = sandbox.repository("project", "main");
+    fs::write(repository.join(".gitignore"), "AGENTS.md\nCLAUDE.md\n").unwrap();
+    fs::write(repository.join("CLAUDE.md"), "mine\n").unwrap();
+    sandbox
+        .wtctl_in(&repository, &["init", "--no-agent-instructions"])
+        .code(0);
+
+    sandbox
+        .wtctl_in(&repository, &["init"])
+        .code(0)
+        .stdout_eq(str![[r#"
+there is a config already: [DIR]/project/wtctl.yaml
+added an instruction for coding agents to:
+  [DIR]/project/AGENTS.md
+run `wtctl skill install` to teach your coding agents to use wtctl
+
+"#]])
+        .stderr_eq(str![[r#"
+warning: git ignores [DIR]/project/AGENTS.md, so no other worktree gets the instruction in it; let git track it, and commit it
+
+"#]]);
+    // It is the file of one person, and only this worktree has it.
+    let claude = fs::read_to_string(repository.join("CLAUDE.md")).unwrap();
+    assert_eq!(claude, "mine\n");
 }

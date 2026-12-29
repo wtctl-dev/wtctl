@@ -92,7 +92,8 @@ Out of scope, in addition to the list in
 
 1. The developer runs `wtctl init`. It writes a starter project config, with
    the ID of the project. From phase 2, it also creates a folder for each hook
-   in `.wtctl/hooks`.
+   in `.wtctl/hooks`. It also adds a short instruction for coding agents to
+   `AGENTS.md`.
 2. The developer edits the config: which resources the project needs, and which
    variables the app reads. From phase 2, they also put the scripts that fill a
    new environment into the folders of the hooks.
@@ -102,8 +103,8 @@ Out of scope, in addition to the list in
    key, in the vault.
 5. The developer runs `wtctl attach` in the main checkout. The main checkout
    gets its own environment, with new resources.
-6. The config and the hooks are committed. A teammate who clones the repository
-   runs step 4 and step 5 only.
+6. The config, the hooks and the instruction are committed. A teammate who
+   clones the repository runs step 4 and step 5 only.
 
 Each developer also runs `wtctl skill install` once on a machine. It teaches
 the coding agents there to use wtctl, in every project.
@@ -355,7 +356,8 @@ and may change until 1.0.
   `wtctl validate`. The two never disagree about the structure.
 - **CFG-9** (phase 1). `wtctl init` writes a commented starter config, with a
   new project ID and the base branch. From phase 2, it also creates a folder for
-  each hook, with a file that explains it.
+  each hook, with a file that explains it. It also adds the instruction for
+  coding agents (AGT-8), in a project that has a config too.
 - **CFG-10** (phase 4). Settings that belong to the machine, such as the
   pool's maximum size, come from the user's own settings and never from a
   branch. They are in `settings.yaml`, in `$XDG_CONFIG_HOME/wtctl` or
@@ -593,9 +595,6 @@ up to the scripts.
   person decides what to do with the work. Commits on a branch stay in the
   repository, also when they are not pushed, so they do not keep a worktree out
   of the pool.
-- **POOL-10** (phase 4). For harnesses that let a tool supply the worktree,
-  such as Claude Code's worktree hooks, wtctl leases one from the pool when a
-  session starts and takes it back when the session ends.
 
 ### Idle environments
 
@@ -654,6 +653,9 @@ up to the scripts.
 - **AGT-7** (phase 2). The skill teaches the agent to write hooks: when each one
   runs, what it gets, which one to use for what, and that every step has to be safe to
   run twice (see HK-9).
+- **AGT-8** (phase 1). `wtctl init` adds a short instruction to the files that
+  coding agents read in every session, so that an agent without the skill
+  attaches its worktree too. It changes nothing else in them.
 
 ## 8. Qualities
 
@@ -797,7 +799,6 @@ These OpenSpec changes are planned:
 | --- | --- | --- | --- |
 | 1 | `add-suspend` | `wtctl suspend`, which stops the containers of environments. `attach`, `exec`, `shell` and `rotate` start them again (IDL-4, IDL-8, CLI-7). | None |
 | 2 | `add-user-settings` | The user's own settings, with the maximum size of the pool (CFG-10, POOL-3). | None |
-| 3 | `add-claude-worktree-hooks` | Claude Code gets its worktrees from the pool (POOL-10). | None |
 
 The server was also to suspend idle environments. This was dropped, because nothing
 tells reliably whether an environment is idle: a dev server that is needed looks like
@@ -829,6 +830,9 @@ turn comes.
 - Containers that run once and are shared by every environment.
 - Native Windows.
 - A setup command that inspects the repository and proposes a config.
+- Worktrees from the pool for harnesses that let a tool supply them, such as
+  through Claude Code's worktree hooks (POOL-10). Today that serves a single
+  agent, which does not give back the worktrees of its subagents.
 - More ways to install, such as Homebrew.
 
 ## 11. Success

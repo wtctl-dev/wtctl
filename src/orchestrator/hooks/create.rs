@@ -1,12 +1,13 @@
 //! Creates the folders of the hooks in a new project. The files in them belong to the project
 //! from then on, so one that is there already is never changed.
 
-use std::fs::{self, File};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use wtctl_model::WORKTREE_FOLDER;
 
+use super::super::new_file::create_file;
 use super::super::way::{self, Blocked};
 use super::{HOOKS_FOLDER, Hook};
 
@@ -48,6 +49,7 @@ impl Hook {
         let path = folder.join(EXPLANATION);
         match create_file(&path, &self.explanation()) {
             Ok(()) => Ok(folder),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(folder),
             Err(source) => Err(NotCreated { path, source }),
         }
     }
@@ -126,24 +128,6 @@ Each step has to be safe to run twice. {failure}
 "
         )
     }
-}
-
-/// Creates the file, unless there is something at `path`, such as a link.
-fn create_file(path: &Path, text: &str) -> io::Result<()> {
-    let mut file = match File::create_new(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    let written = file
-        .write_all(text.as_bytes())
-        // Some file systems report a full disk only now.
-        .and_then(|()| file.sync_all());
-    if written.is_err() {
-        // The next attempt would keep a part of the file.
-        let _ = fs::remove_file(path);
-    }
-    written
 }
 
 #[cfg(test)]

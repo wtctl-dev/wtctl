@@ -524,6 +524,34 @@ started again, as by `wtctl server restart`. **Changes that you made to the file
 are then lost.** To keep a version of your own, remove the line `generated-by`
 from it. wtctl then leaves the file alone.
 
+### Agents without the skill
+
+`wtctl init` also adds a short instruction to `AGENTS.md`, which most coding agents
+read in every session. An agent then attaches its worktree also where nobody has
+installed the skill, whichever tool created the worktree. Commit it with the config.
+
+- **It is a block between two marks**, `<!-- wtctl:start -->` and `<!-- wtctl:end -->`.
+  Everything else in the file stays as it is. Edit the text between the marks as you
+  like, because wtctl never changes a block that is there. To have no text, keep the
+  marks with nothing between them, or run `wtctl init --no-agent-instructions`.
+- **In a project that has a config**, run `wtctl init` once more to get it.
+- **Claude Code** reads `AGENTS.md` only when it finds no `CLAUDE.md`. If the project
+  has one, at its root or in `.claude`, it gets the block too, unless it imports
+  `@AGENTS.md` or git ignores it. If you have a `CLAUDE.local.md`, write `@AGENTS.md`
+  into it.
+- **Gemini CLI** reads `GEMINI.md`. Let it read `AGENTS.md` too, in
+  `.gemini/settings.json`:
+
+  ```json
+  { "context": { "fileName": ["AGENTS.md", "GEMINI.md"] } }
+  ```
+
+- **A link to another file** is not followed. If `AGENTS.md` is a link to
+  `docs/AGENTS.md`, for example, copy the block into that file.
+- **Some files hide `AGENTS.md`** from an agent: `WARP.md` from Warp,
+  `AGENTS.override.md` from Codex, and older ones such as `.rules` and `.cursorrules`
+  from Zed. If your project has one of them, copy the block into it.
+
 ## Roadmap
 
 The order is planned and may change. The

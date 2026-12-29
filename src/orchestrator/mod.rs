@@ -4,10 +4,12 @@
 //! Both `cli` and `server` call this module. It uses neither of them, and it
 //! does not print.
 
+mod agent_files;
 mod copying;
 mod env_files;
 mod hooks;
 mod kinds;
+mod new_file;
 mod resources;
 mod rotate;
 mod settings;
@@ -18,6 +20,7 @@ mod vault;
 mod way;
 mod workshop;
 
+pub(crate) use agent_files::{AgentFile, AgentFiles, NotInstructed, instruct_agents};
 pub(crate) use copying::{Copied, Finished, copy, remove_copies};
 pub(crate) use env_files::{EnvFileContent, EnvFileWritten, NotWritten, write_env_files};
 pub(crate) use hooks::{

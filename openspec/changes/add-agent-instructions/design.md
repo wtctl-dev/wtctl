@@ -46,6 +46,10 @@ back.
 the file is there, and does not import `AGENTS.md`. An import is a word of its own such as `@AGENTS.md`, `@./AGENTS.md` or,
 in `.claude`, `@../AGENTS.md`. In backticks, Claude Code does not count it, and neither does wtctl.
 
+A `CLAUDE.md` that git ignores is the file of one person, and is left alone. No other worktree has it, so Claude Code reads
+`AGENTS.md` there. An ignored `AGENTS.md` gets the block, because it helps in this worktree, and a warning says that a commit
+leaves it out. The CLI asks git, and hands the answer to the module that writes the files.
+
 Only the root of the worktree is looked at. Agents read the file there also when they work in the folder of an app.
 
 *Alternative:* add `@AGENTS.md` to `CLAUDE.md`. This would bring all of `AGENTS.md` into a file whose owner has kept them
@@ -71,9 +75,12 @@ The block is added at the end, after an empty line, with the line ending that th
 byte, and so do the permissions. When writing fails half-way, the file gets its old length back. A new file that cannot be
 written whole is removed, as for the folders of the hooks.
 
+A file with a NUL byte is most likely in UTF-16. The block would be unreadable there, so it is a warning.
+
 wtctl writes through no symbolic link, as everywhere in a worktree. A link to another of these files needs nothing:
 `CLAUDE.md` is often a link to `AGENTS.md`, or the other way round. When `AGENTS.md` is the link, `CLAUDE.md` gets the block,
-and both names lead to it. A link to anything else is a warning that names the file.
+and both names lead to it. A link to anything else is a warning that names the
+file and the target. It is no longer given once somebody has added the block there.
 
 ### 5. When it fails
 

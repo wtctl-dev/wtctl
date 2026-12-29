@@ -1,7 +1,6 @@
 ---
 title: Commands
 description: Every command of wtctl, and when to use it.
-summary: Every command, and when to use it
 group: Reference
 order: 1
 ---
@@ -66,10 +65,13 @@ $ wtctl lease login-page
 $ wtctl lease login-page --from release-2
 ```
 
+[More about reusing worktrees](/docs/reuse-worktrees/)
+
 ### `wtctl suspend`
 
 Stops the containers of an environment to save memory, and keeps their data. The next `wtctl attach` or `wtctl exec`
-starts them again. You can name the branch of another worktree, or use `--others` for all but the current one.
+starts them again. You can name the branch of another worktree, or use `--others` for all but the current one. [More
+about suspending](/docs/docker-compose/#stop-what-you-do-not-need-right-now)
 
 ### `wtctl rotate`
 

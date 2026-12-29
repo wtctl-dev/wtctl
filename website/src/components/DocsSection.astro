@@ -1,7 +1,7 @@
 ---
-import { address, pages } from '../lib/docs';
+import { address, label, pages } from '../lib/docs';
 
-const [first, ...others] = await pages();
+const [first, ...others] = (await pages()).filter((page) => page.data.summary);
 ---
 
 <section id="docs">
@@ -20,7 +20,7 @@ const [first, ...others] = await pages();
 				others.map((page) => (
 					<li>
 						<a href={address(page)}>
-							<h3>{page.data.title}</h3>
+							<h3>{label(page)}</h3>
 							<p>{page.data.summary}</p>
 						</a>
 					</li>

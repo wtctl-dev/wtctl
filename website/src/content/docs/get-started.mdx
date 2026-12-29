@@ -5,6 +5,7 @@ summary: From install to two running worktrees, one step at a time.
 group: Start here
 order: 1
 steps: true
+next: coding-agents
 ---
 
 import InstallBox from '../../components/InstallBox.astro';
@@ -52,7 +53,7 @@ your user there a superuser. Your app has to read `PORT` and `DATABASE_URL` from
 > **Two things to do before you go on**
 >
 > Add `.env` to `.gitignore`. wtctl replaces the whole file, so move your own values into the config first, and secrets
-> into the [vault](https://github.com/wtctl-dev/wtctl#env-files).
+> into the [vault](/docs/env-files/#put-secrets-in-the-vault).
 >
 > Commit `wtctl.yaml` on your main branch. Other worktrees only see it once it is committed.
 
@@ -75,7 +76,7 @@ $ wtctl exec npm run dev
 ```
 
 The new database is empty. If your app needs tables, run its migrations before you start it, as in `wtctl exec npm run
-migrate`. [Hooks](https://github.com/wtctl-dev/wtctl#hooks) can do that in every new worktree.
+migrate`. [Hooks](/docs/hooks/) can do that in every new worktree.
 
 Do the same on another branch, and both run side by side. To see the port and the database of a worktree, ask for its
 variables:

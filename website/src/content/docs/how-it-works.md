@@ -1,7 +1,6 @@
 ---
 title: How it works
 description: What an environment is, what the server does, and which config counts.
-summary: Environments, the server and the config
 group: Start here
 order: 2
 ---

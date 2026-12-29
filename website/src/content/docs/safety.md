@@ -43,7 +43,7 @@ When a step fails, the next `wtctl attach` starts again with the first one. When
 steps of the app run, also those for its other databases. A step that empties a table first can delete work that way.
 
 **What you can do:** write every step so that it [does no harm the second
-time](https://github.com/wtctl-dev/wtctl#every-step-has-to-be-safe-to-run-twice).
+time](/docs/hooks/#make-every-step-safe-to-run-twice).
 
 ## What a hook made can stay behind
 

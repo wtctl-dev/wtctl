@@ -1,6 +1,6 @@
 ---
 // The list of all pages. A narrow screen shows it as a menu above the text, which names the current page.
-import { GROUPS, type Page, address, pages } from '../lib/docs';
+import { GROUPS, type Page, address, label, pages } from '../lib/docs';
 
 interface Props {
 	current: Page;
@@ -12,7 +12,7 @@ const all = await pages();
 
 <div class="list">
 	<button class="toggle" type="button" popovertarget="pages">
-		<span>Docs <strong>{current.data.title}</strong></span>
+		<span>Docs <strong>{label(current)}</strong></span>
 		<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
 			<path
 				d="M5 8L10 13L15 8"
@@ -34,7 +34,7 @@ const all = await pages();
 							.map((page) => (
 								<li>
 									<a href={address(page)} aria-current={page.id === current.id ? 'page' : undefined}>
-										{page.data.title}
+										{label(page)}
 									</a>
 								</li>
 							))}

@@ -167,7 +167,7 @@
 	margin: 0;
 	outline-offset: -4px;
 	position: absolute;
-	right: 2px;
+	right: 0;
 	top: 6px;
 }
 
@@ -226,7 +226,7 @@
 	}
 
 	.prose .code > .copy {
-		right: 12px;
+		padding-right: 24px;
 		top: 10px;
 	}
 

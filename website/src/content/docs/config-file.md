@@ -1,7 +1,6 @@
 ---
 title: Config file
 description: Every setting of wtctl.yaml, with examples.
-summary: Every setting of wtctl.yaml
 group: Reference
 order: 2
 ---
@@ -104,7 +103,7 @@ Files such as `.env` that `wtctl attach` and `wtctl rotate` write all variables 
 the app. Without this setting, wtctl writes none.
 
 **They replace the whole file, also one that you wrote.** Move what you need into `variables` or the vault first, and
-add the file to `.gitignore`. [More about env files](https://github.com/wtctl-dev/wtctl#env-files)
+add the file to `.gitignore`. [More about env files](/docs/env-files/)
 
 ### `variants`
 
@@ -124,11 +123,14 @@ variants:
 ```
 
 A generated value is shared, unless the variant has a generator too. Without its own `PORT`, the tests here would use
-the port of the app. [More about tests](https://github.com/wtctl-dev/wtctl#other-values-for-tests)
+the port of the app. [More about tests](/docs/tests/)
 
 ### `resources`
 
 The databases and containers that each environment gets, by a name of your choice. `kind` says which it is.
+
+**When you change the settings of a resource, the next `wtctl attach` creates it again, without its data.** One that you
+remove from the config is deleted.
 
 ### `copy`
 
@@ -165,7 +167,7 @@ Where the server is: `host`, `port`, `user` and `password`. What you leave out i
 user has to be a superuser, and the server Postgres 13 or newer.
 
 The database gives you `URL`, `HOST`, `PORT`, `NAME`, `USER` and `PASSWORD`, as in `${resource.dev.HOST}`. [More about
-databases](https://github.com/wtctl-dev/wtctl#a-database-for-each-worktree)
+databases](/docs/databases/)
 
 ## Compose
 
@@ -206,7 +208,7 @@ The services to start, with those that they depend on. Without it, all of them s
 ### `environment`
 
 Values for the variables that the Compose file uses, such as `${API_KEY}`. They count more than those of your shell.
-[More about Docker Compose](https://github.com/wtctl-dev/wtctl#services-from-your-compose-file)
+[More about Docker Compose](/docs/docker-compose/)
 
 ## Several apps in one repo
 
@@ -275,4 +277,5 @@ pool:
   max_size: 5
 ```
 
-`max_size` is how many worktrees `wtctl lease` may create in each repo.
+`max_size` is how many worktrees `wtctl lease` may create in each repo. [More about reusing
+worktrees](/docs/reuse-worktrees/#set-a-maximum)

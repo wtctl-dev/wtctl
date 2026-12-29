@@ -16,7 +16,11 @@ const { title, description, steps } = page.data;
 const sections = headings.filter(({ depth }) => depth === 2);
 
 const all = await pages();
-const next = all[all.findIndex(({ id }) => id === page.id) + 1];
+const named = page.data.next?.id;
+const next = named
+	? all.find(({ id }) => id === named)
+	: all[all.findIndex(({ id }) => id === page.id) + 1];
+if (named && !next) throw new Error(`The page \`${page.id}\` names \`${named}\` as the next one, which does not exist.`);
 ---
 
 <Layout title={`${title} | wtctl docs`} description={description} content="text">

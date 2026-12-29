@@ -65,6 +65,10 @@ this worktree.
   run every command for it there.
 - A new branch starts from the base branch, and `wtctl lease BRANCH --from OTHER` starts it from
   another one.
+- When `wtctl lease BRANCH` fails with `pool_full`, the user has set how many worktrees there may be.
+  Stop, show the user what `wtctl status --all` lists, and ask which one can be given back. Do not create
+  one in another way, such as with `git worktree add`. Do not run `wtctl detach` in the worktree of another
+  session on your own, because it deletes the databases there. Do not change the settings of the user.
 
 ## Change the config
 

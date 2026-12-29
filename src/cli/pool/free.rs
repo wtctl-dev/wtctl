@@ -29,19 +29,29 @@ impl Free {
         if !git::is_repository(root) {
             return None;
         }
-        // Without this, the file for the lock would be made in the worktrees of other tools.
-        Pooled::find(root).ok()??;
+        // Without this look, the file for the lock would be made in the worktrees of other tools.
+        // And one that is not free would seem to be taken for as long as this looks at it.
+        Self::find(root).await?;
         let lock = lock(&folder::locate(root).ok()?).ok()??;
         // Another command can have had it until now.
-        let worktree = Pooled::find(root).ok()??;
-        if worktree.is_leased().ok()? || worktree.unfinished().await.ok()?.is_some() {
-            return None;
-        }
+        let worktree = Self::find(root).await?;
         Some(Self {
             worktree,
             is_new: false,
             _lock: lock,
         })
+    }
+
+    async fn find(root: &Path) -> Option<Pooled> {
+        let worktree = Pooled::find(root).ok()??;
+        let is_free = !worktree.is_leased().ok()? && worktree.unfinished().await.ok()?.is_none();
+        is_free.then_some(worktree)
+    }
+
+    /// Whether another command has this worktree of the pool in its hands. It has no environment
+    /// yet then, and is about to get one.
+    pub(super) fn is_taken(root: &Path) -> Result<bool, Error> {
+        Ok(lock(&folder::locate(root)?)?.is_none())
     }
 
     /// Creates a worktree at a commit, without a branch. `folder` is where the config wants it,

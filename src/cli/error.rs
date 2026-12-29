@@ -10,6 +10,7 @@ use wtctl_platform::NoDirectories;
 
 use super::hooks::FailedStep;
 use super::output::Warning;
+use super::pool::PoolFull;
 use crate::orchestrator::Missing;
 
 /// Any failure a command can report.
@@ -89,6 +90,9 @@ pub(super) enum Error {
         is_gone: bool,
     },
 
+    #[error("{0}")]
+    PoolFull(PoolFull),
+
     #[error(
         "the repository has no main checkout to create worktrees in; create one with `git \
          worktree add`, and run `wtctl attach` in it"
@@ -107,6 +111,10 @@ pub(super) enum Error {
     /// There is at least one problem.
     #[error("{}", summary(.0))]
     ConfigInvalid(Vec<Problem>),
+
+    /// There is at least one problem, and all of them are in one file.
+    #[error("{}", settings_summary(.0))]
+    SettingsInvalid(Vec<Problem>),
 
     #[error("{0}")]
     NamespaceNotFound(String),
@@ -343,7 +351,7 @@ impl Error {
             _ => self,
         };
         // A single one is in the message.
-        if let Self::ConfigInvalid(problems) = failure
+        if let Self::ConfigInvalid(problems) | Self::SettingsInvalid(problems) = failure
             && problems.len() > 1
         {
             lines.extend(problems.iter().map(ToString::to_string));
@@ -366,11 +374,13 @@ impl Error {
             Self::BranchNotFound(_) | Self::BranchNotCheckedOut(_) => ErrorCode::BranchNotFound,
             Self::BranchExists(_) | Self::BranchOfRemote { .. } => ErrorCode::BranchExists,
             Self::BranchInUse { .. } => ErrorCode::BranchInUse,
+            Self::PoolFull(_) => ErrorCode::PoolFull,
             Self::NoMainCheckout => ErrorCode::NoMainCheckout,
             Self::ConfigExists(_) => ErrorCode::ConfigExists,
             Self::ConfigWriteFailed { .. } => ErrorCode::ConfigWriteFailed,
             Self::ConfigNotFound(_) => ErrorCode::ConfigNotFound,
             Self::ConfigInvalid(_) => ErrorCode::ConfigInvalid,
+            Self::SettingsInvalid(_) => ErrorCode::SettingsInvalid,
             Self::NamespaceNotFound(_) => ErrorCode::NamespaceNotFound,
             Self::VariantNotFound(_) => ErrorCode::VariantNotFound,
             Self::NotAttached { .. } | Self::EnvironmentGone => ErrorCode::NotAttached,
@@ -443,7 +453,9 @@ impl Serialize for Error {
             _ => self,
         };
         match failure {
-            Self::ConfigInvalid(problems) | Self::HookInvalid(problems) => {
+            Self::ConfigInvalid(problems)
+            | Self::SettingsInvalid(problems)
+            | Self::HookInvalid(problems) => {
                 fields.problems = Some(problems);
             }
             Self::EnvironmentNotFound { not_found, removed } => {
@@ -470,6 +482,17 @@ fn summary(problems: &[Problem]) -> String {
     };
     let files = files.join(" and ");
     format!("the {configs} {files} {have} {} problems", problems.len())
+}
+
+fn settings_summary(problems: &[Problem]) -> String {
+    match problems {
+        [first, _, ..] => format!(
+            "your settings in {} have {} problems",
+            first.file,
+            problems.len()
+        ),
+        problems => problems.iter().map(ToString::to_string).collect(),
+    }
 }
 
 /// It lists all of them, because a script can read the message alone.

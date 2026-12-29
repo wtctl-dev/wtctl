@@ -1,5 +1,5 @@
-//! What is in the files of a config: each setting, the rules for it, and the
-//! place that a problem with it has.
+//! What is in the files of a config and in that of the user: each setting, the rules for it,
+//! and the place that a problem with it has.
 
 mod copy;
 mod env_files;
@@ -12,6 +12,7 @@ mod resources;
 mod root;
 mod section;
 mod shape;
+mod user;
 mod variables;
 mod variants;
 mod worktree_folder;
@@ -32,6 +33,7 @@ pub(crate) use env_files::{DeclaredEnvFile, named_twice};
 pub(crate) use namespaces::{DeclaredNamespace, DeclaredSet};
 pub(crate) use report::Place;
 pub(crate) use resources::DeclaredResource;
+pub use user::{PoolSettings, UserSettings};
 pub(crate) use variables::DeclaredVariable;
 pub(crate) use variants::DeclaredVariant;
 pub use worktree_folder::{WorktreeFolder, WorktreeFolderError};

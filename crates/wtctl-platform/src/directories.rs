@@ -101,6 +101,21 @@ pub fn home() -> Option<PathBuf> {
     absolute(std::env::var_os("HOME"))
 }
 
+/// The file with the user's own settings, whether or not it is there. The rule is the same on
+/// Linux and macOS. There is nothing when no folder for it is known.
+#[must_use]
+pub fn user_settings() -> Option<PathBuf> {
+    user_settings_in(
+        std::env::var_os("XDG_CONFIG_HOME"),
+        std::env::var_os("HOME"),
+    )
+}
+
+fn user_settings_in(config_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
+    let folder = absolute(config_home).or_else(|| absolute(home).map(|home| home.join(".config")));
+    folder.map(|folder| folder.join("wtctl/settings.yaml"))
+}
+
 /// A variable that does not hold an absolute path counts as unset.
 pub(crate) fn absolute(value: Option<OsString>) -> Option<PathBuf> {
     value.map(PathBuf::from).filter(|path| path.is_absolute())
@@ -173,6 +188,24 @@ mod tests {
             resolve("", "/run/user/1000", "/home/ada"),
             Ok(at(default, "/run/user/1000/wtctl"))
         );
+    }
+
+    #[test]
+    fn the_settings_of_the_user_are_in_the_folder_for_settings() {
+        let default = Some("/home/ada/.config/wtctl/settings.yaml");
+        for (config_home, home, expected) in [
+            (
+                Some("/data/config"),
+                Some("/home/ada"),
+                Some("/data/config/wtctl/settings.yaml"),
+            ),
+            (None, Some("/home/ada"), default),
+            (Some("config"), Some("/home/ada"), default),
+            (None, None, None),
+        ] {
+            let file = user_settings_in(config_home.map(Into::into), home.map(Into::into));
+            assert_eq!(file.as_deref(), expected.map(Path::new));
+        }
     }
 
     #[test]

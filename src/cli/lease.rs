@@ -2,6 +2,7 @@ use std::fmt;
 use std::path::Path;
 
 use serde::Serialize;
+use wtctl_config::WorktreeFolder;
 
 use super::args;
 use super::attach::{self, Attach, Failed};
@@ -13,7 +14,7 @@ use super::folder::{self, Claim};
 use super::git::{self, Branch, Checkout, Listed, MainCheckout};
 use super::hooks;
 use super::output::{self, Warning};
-use super::pool::{Free, Pooled};
+use super::pool::{Free, GrowthLock, Maximum, Pooled};
 use super::state::State;
 
 #[derive(Serialize)]
@@ -53,25 +54,28 @@ pub(super) async fn lease(
     client::require_server().await?;
     let committed = config::committed(&current).await?;
     let source = Source::find(branch, from, &committed.branch).await?;
+    let maximum = Maximum::read()?;
 
     // Nothing was changed until here.
     let listed = git::listed_worktrees().await?;
-    let holder = listed.iter().find(|l| l.branch.as_deref() == Some(branch));
-    let free = if let Some(holder) = holder {
+    let free = if let Some(holder) = holder(&listed, branch) {
         let free = take_holder(holder, branch, &current).await?;
         check_out(&free, branch, &source).await?;
         free
     } else if let Some(free) = check_out_in_free(&listed, &current, branch, &source).await {
         free
     } else {
-        let folder = committed.config.worktree_folder.as_ref();
-        let free = Free::create(&main_checkout, folder, &listed, source.commit()).await?;
-        if let Err(error) = check_out(&free, branch, &source).await {
-            // No worktree can have the branch. Each attempt would leave one more behind.
-            free.discard().await;
-            return Err(error);
+        let new = New {
+            main_checkout: &main_checkout,
+            folder: committed.config.worktree_folder.as_ref(),
+            current: &current,
+            branch,
+            source: &source,
+        };
+        match maximum {
+            Some(maximum) => new.create_within(maximum).await?,
+            None => new.create(&listed).await?,
         }
-        free
     };
 
     let attach = match set_up(&free, branch, committed, hooks).await {
@@ -145,18 +149,28 @@ impl Source {
     }
 }
 
-/// Takes the one worktree that has the branch. Git checks it out in no other.
+/// The one worktree that has the branch. Git checks it out in no other.
+fn holder<'a>(listed: &'a [Listed], branch: &str) -> Option<&'a Listed> {
+    let mut listed = listed.iter();
+    listed.find(|listed| listed.branch.as_deref() == Some(branch))
+}
+
+fn in_use(holder: &Listed, branch: &str) -> Error {
+    Error::BranchInUse {
+        branch: branch.to_owned(),
+        worktree: holder.path.clone(),
+        is_gone: !holder.path.exists(),
+    }
+}
+
+/// Takes the worktree that has the branch.
 async fn take_holder(holder: &Listed, branch: &str, current: &Path) -> Result<Free, Error> {
     let free = if folder::is_same(&holder.path, current) {
         None
     } else {
         Free::take(&holder.path).await
     };
-    free.ok_or_else(|| Error::BranchInUse {
-        branch: branch.to_owned(),
-        worktree: holder.path.clone(),
-        is_gone: !holder.path.exists(),
-    })
+    free.ok_or_else(|| in_use(holder, branch))
 }
 
 /// Takes the first free worktree in which git can check the branch out. The one that the command
@@ -177,6 +191,63 @@ async fn check_out_in_free(
         }
     }
     None
+}
+
+/// What it takes to add a worktree with the branch to the pool.
+struct New<'a> {
+    main_checkout: &'a Path,
+    folder: Option<&'a WorktreeFolder>,
+    /// The worktree that the command runs in.
+    current: &'a Path,
+    branch: &'a str,
+    source: &'a Source,
+}
+
+impl New<'_> {
+    async fn create(&self, listed: &[Listed]) -> Result<Free, Error> {
+        self.check_out(self.add(listed).await?).await
+    }
+
+    /// Creates it only when the pool may grow. It can have to wait for that, and then takes one
+    /// that has been given back since.
+    async fn create_within(&self, maximum: Maximum) -> Result<Free, Error> {
+        let lock = GrowthLock::take(self.main_checkout).await?;
+        let listed = git::listed_worktrees().await?;
+        if let Some(holder) = holder(&listed, self.branch) {
+            return Err(in_use(holder, self.branch));
+        }
+        let free = check_out_in_free(&listed, self.current, self.branch, self.source);
+        if let Some(free) = free.await {
+            return Ok(free);
+        }
+        maximum.require_room(&lock, &listed).await?;
+        let free = self.add(&listed).await?;
+        // It counts from now on.
+        drop(lock);
+        self.check_out(free).await
+    }
+
+    async fn add(&self, listed: &[Listed]) -> Result<Free, Error> {
+        Free::create(
+            self.main_checkout,
+            self.folder,
+            listed,
+            self.source.commit(),
+        )
+        .await
+    }
+
+    async fn check_out(&self, free: Free) -> Result<Free, Error> {
+        if let Err(error) = check_out(&free, self.branch, self.source).await {
+            // No worktree can have the branch. Each attempt would leave one more behind.
+            free.discard().await;
+            // Another `lease` can have got the branch since. Git only says that it is there.
+            let listed = git::listed_worktrees().await.unwrap_or_default();
+            let holder = holder(&listed, self.branch);
+            return Err(holder.map_or(error, |holder| in_use(holder, self.branch)));
+        }
+        Ok(free)
+    }
 }
 
 /// Checks the branch out. When that fails, the worktree is as free as before.

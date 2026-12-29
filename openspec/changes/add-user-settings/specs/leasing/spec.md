@@ -22,7 +22,8 @@ Without it, there SHALL be no maximum. wtctl SHALL NOT remove a worktree because
 ### Requirement: A full pool
 When `lease` would have to create a worktree beyond the maximum, it SHALL fail with the error code `pool_full`, and SHALL change
 nothing. The message SHALL name the maximum and the file that it is from, say how many worktrees are leased, free and unfinished, and
-name `wtctl detach` and `wtctl status --all`.
+name `wtctl status --all`. It SHALL say how to make room: with `wtctl detach` when one is leased, by committing or removing the work
+when one is unfinished, and with its path when one cannot be read.
 
 #### Scenario: All are leased
 - **WHEN** the maximum is 2, both worktrees of the pool are leased, and `wtctl lease fix-search` is run
@@ -36,7 +37,11 @@ name `wtctl detach` and `wtctl status --all`.
 #### Scenario: Unfinished work
 - **WHEN** the maximum is 1, the only worktree of the pool has uncommitted changes and no environment, and `wtctl lease fix-search`
   is run
-- **THEN** the command fails, and says that 1 has unfinished work
+- **THEN** the command fails, and says that 1 has unfinished work, and that it has to be committed or removed
+
+#### Scenario: No worktree any more
+- **WHEN** the maximum is 1, the file `.git` of the only worktree of the pool was deleted, and `wtctl lease fix-search` is run
+- **THEN** the command fails, and names the folder of that worktree
 
 ## MODIFIED Requirements
 
@@ -48,6 +53,10 @@ on standard error, and SHALL then take a worktree that has become free meanwhile
 #### Scenario: One free worktree
 - **WHEN** one worktree is free, and `wtctl lease a` and `wtctl lease b` are run at the same time
 - **THEN** both succeed, with two different worktrees
+
+#### Scenario: The same branch
+- **WHEN** there is no branch `a`, and `wtctl lease a` is run twice at the same time
+- **THEN** one succeeds, and the other fails with the error code `branch_in_use` and names the worktree of the first
 
 #### Scenario: A lease was killed
 - **WHEN** `wtctl lease a` is killed before the worktree has an environment, and `wtctl lease a` is run again

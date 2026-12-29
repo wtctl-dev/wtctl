@@ -357,7 +357,8 @@ and may change until 1.0.
   each hook, with a file that explains it.
 - **CFG-10** (phase 4). Settings that belong to the machine, such as the
   pool's maximum size, come from the user's own settings and never from a
-  branch.
+  branch. They are in `settings.yaml`, in `$XDG_CONFIG_HOME/wtctl` or
+  `~/.config/wtctl`, and wtctl only reads them.
 
 ### Namespaces
 

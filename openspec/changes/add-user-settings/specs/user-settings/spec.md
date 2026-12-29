@@ -40,6 +40,11 @@ the line and the key. A command that needs no setting SHALL work as before.
 - **WHEN** the file holds `pool.max_sise`, and `wtctl lease login-page` is run
 - **THEN** the command fails with the error code `settings_invalid`, and names the file, the line and the key
 - **AND** there is no new worktree
+- **AND** with `--json`, `error.problems` holds one object with `file`, `line`, `key` and `message`, as for `config_invalid`
+
+#### Scenario: A link that leads nowhere
+- **WHEN** `settings.yaml` is a symbolic link to a file that is not there, and `wtctl lease login-page` is run
+- **THEN** the command fails with the error code `settings_invalid`
 
 #### Scenario: A command without settings
 - **WHEN** the file is not valid YAML, and `wtctl exec` is run

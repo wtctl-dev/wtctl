@@ -1,10 +1,11 @@
-//! The worktrees that `lease` has created: which they are, how each one stands, and handing one
-//! out without another command getting the same.
+//! The worktrees that `lease` has created: which they are, how each one stands, how many there may
+//! be, and handing one out without another command getting the same.
 //!
 //! One is leased as long as its folder names an environment. Nothing else records a lease.
 
 mod free;
 mod mark;
+mod maximum;
 mod unfinished;
 
 use std::path::{Path, PathBuf};
@@ -14,6 +15,7 @@ use super::folder::{self, Claim};
 use super::git;
 pub(super) use free::Free;
 use mark::Mark;
+pub(super) use maximum::{GrowthLock, Maximum, PoolFull};
 pub(super) use unfinished::Unfinished;
 
 /// A worktree of the pool.

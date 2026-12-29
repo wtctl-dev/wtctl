@@ -457,6 +457,20 @@ wtctl does not fetch, so run `git fetch` first for the newest state.
 stays, and the next `wtctl lease` uses it again. What git ignores is still there,
 such as `node_modules` and build caches, so an install has little left to do.
 
+The pool grows with every `wtctl lease` that finds no free worktree. To set a maximum
+for this machine, write it into your own settings, `~/.config/wtctl/settings.yaml`, or
+`wtctl/settings.yaml` in `$XDG_CONFIG_HOME`:
+
+```yaml
+pool:
+  max_size: 5
+```
+
+It counts for each repository on its own. When the pool is full, `wtctl lease` fails
+and says how many worktrees are leased and how many have unfinished work. It removes
+none. wtctl only reads this file, and a mistake in it stops `wtctl lease` and no other
+command.
+
 wtctl never deletes your work. A worktree with uncommitted changes, or with
 commits that are on no branch, is not handed out until you have dealt with them.
 To delete a free worktree, use `git worktree remove`.

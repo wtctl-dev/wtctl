@@ -27,7 +27,8 @@ means looking at each worktree that git lists.
 rule is the same on macOS, as for the state directory. It has another name than `wtctl.yaml`, so that nobody takes one for the
 other.
 
-wtctl never creates or changes it. It may be a symbolic link, as dotfiles often are.
+wtctl never creates or changes it. It may be a symbolic link, as dotfiles often are. One that leads nowhere is an error, because the
+user has settings that would otherwise silently be missing.
 
 *Alternative:* the state directory. It holds the database and the key of the vault, which nobody should keep with dotfiles.
 
@@ -68,7 +69,11 @@ Whoever has the lock looks for a free worktree once more before it counts. One c
 command would otherwise fail beside it.
 
 A worktree that another `lease` is about to hand out has no environment yet, and looks free. It counts as leased in the error, which
-the lock on the worktree itself tells. Otherwise the error would say that one is free, and nobody could get it.
+the lock on the worktree itself tells. Otherwise the error would say that one is free, and nobody could get it, or that there is
+unfinished work, while git is checking the branch out. So `lease` locks only a worktree that looks free, and then looks again.
+
+Two commands can also ask for the same new branch. Git refuses the second one, and says only that the branch is there. `lease` then
+looks which worktree has it, and names that one, as it does when the branch was there from the start.
 
 The file stays when the main checkout is detached, as the pool itself does.
 

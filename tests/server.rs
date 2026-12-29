@@ -897,7 +897,7 @@ fn turning_auto_start_off_from_another_shell_keeps_the_server() {
         &["XDG_STATE_HOME", "XDG_RUNTIME_DIR"],
     ] {
         let sandbox = Sandbox::new();
-        let [_, _, (_, state), (_, runtime)] = sandbox.env();
+        let [_, _, _, (_, state), (_, runtime)] = sandbox.env();
         // The service manager stops its server when the registration goes.
         sandbox.service_manager(&format!(
             r#"case "$*" in *disable*|*bootout*)

@@ -61,6 +61,13 @@ impl WorktreeLock {
         Ok(try_lock(&file)?.then_some(Self { file }))
     }
 
+    /// Blocks until no other command holds it.
+    pub fn acquire(path: &Path) -> io::Result<Self> {
+        let file = open(path)?;
+        file.lock()?;
+        Ok(Self { file })
+    }
+
     /// Makes every program that this process starts from now on hold the lock too. It is free
     /// once all of them have ended, and not already when this process has.
     pub fn make_inheritable(&self) -> io::Result<()> {

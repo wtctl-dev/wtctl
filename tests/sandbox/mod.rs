@@ -49,12 +49,13 @@ impl Sandbox {
         self.path.join("bin")
     }
 
-    pub(crate) fn env(&self) -> [(&'static str, PathBuf); 4] {
+    pub(crate) fn env(&self) -> [(&'static str, PathBuf); 5] {
         [
             // Without the system's programs, no test can reach the service
             // manager of the person who runs it.
             ("PATH", self.bin()),
             ("HOME", self.path.join("home")),
+            ("XDG_CONFIG_HOME", self.path.join("config")),
             ("XDG_STATE_HOME", self.path.join("state")),
             ("XDG_RUNTIME_DIR", self.runtime.clone()),
         ]

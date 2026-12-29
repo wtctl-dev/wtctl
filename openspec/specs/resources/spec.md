@@ -245,7 +245,8 @@ created SHALL stay, and the next `attach` SHALL go on from there.
 
 ### Requirement: Detach and cleanup remove resources
 `detach` and `cleanup` SHALL remove every resource of an environment, and SHALL then
-drop the environment. They SHALL NOT need the config of the project for it.
+drop the environment. They SHALL NOT need the config of the project for it. Only the destroy
+hooks, which `detach` runs, need it.
 
 #### Scenario: Detach
 - **WHEN** `wtctl detach` is run in a worktree whose environment has a resource

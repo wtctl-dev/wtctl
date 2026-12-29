@@ -155,8 +155,8 @@ SHALL NOT count as attached, and `attach` SHALL give it a new environment.
 
 ### Requirement: The detach command
 `wtctl detach` SHALL remove the environment of the current worktree and then
-the folder `.wtctl/local`, apart from what belongs to the pool. It SHALL change no
-other file, and SHALL NOT affect another environment. It SHALL ask first, and
+the folder `.wtctl/local`, apart from what belongs to the pool. Only the destroy hooks SHALL
+change other files, and no other environment SHALL be affected. It SHALL ask first, and
 SHALL list the resources of the environment and the values of the vault that
 are stored for it. When the worktree has another environment by the time of the
 answer, it SHALL change nothing and fail with the error code `not_confirmed`.

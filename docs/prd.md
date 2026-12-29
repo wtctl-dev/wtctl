@@ -179,7 +179,7 @@ same for a pooled worktree and for any other.
 | State | Meaning |
 | --- | --- |
 | Ready | The environment can be used. |
-| Suspended | Containers are stopped. Data and port numbers are kept. |
+| Suspended | Containers are stopped, because somebody asked for it. Data and port numbers are kept. |
 | Released | Resources have been removed after a long idle period. The record is kept, and `attach` sets the environment up again. |
 
 A command that is setting an environment up, or that stopped part-way, is no
@@ -210,8 +210,8 @@ them by hand: the same `PATH`, the same toolchain versions.
   to people. Folders are moved, copied and deleted without the server
   knowing, so it never uses the path to find a worktree or to decide
   anything.
-- It runs the jobs nobody is present for: suspending and releasing idle
-  environments, and reclaiming leases held by dead sessions.
+- It runs the jobs nobody is present for: releasing environments and
+  reclaiming leases held by dead sessions, if these are built.
 
 **The server takes away but never creates.** It never creates a worktree, a
 database or any other resource, never starts a container, and never copies
@@ -270,9 +270,10 @@ and may change until 1.0.
 - **SRV-12** (phase 4). For unattended work, the server uses the shell
   environment that the CLI recorded when the environment was last attached,
   so the same tools are found.
-- **SRV-13** (phase 4). Unattended removal runs the project's destroy hooks.
-  A removal that fails is not tried again. How a person learns what was left
-  behind is settled in phase 4.
+- **SRV-13** (phase 4). The server never runs a project's hooks. An environment
+  with destroy hooks is therefore never removed on its own. A removal that
+  fails is not tried again. How a person learns what was left behind is settled
+  in phase 4.
 - **SRV-14** (phase 1). `wtctl server auto-start on` registers the server to
   start at login, as a launchd agent on macOS or a systemd user service on
   Linux, and `wtctl server auto-start off` removes the registration. Without
@@ -355,8 +356,8 @@ and may change until 1.0.
   new project ID and the base branch. From phase 2, it also creates a folder for
   each hook, with a file that explains it.
 - **CFG-10** (phase 4). Settings that belong to the machine, such as the
-  pool's maximum size and the idle periods, come from the user's own settings
-  and never from a branch.
+  pool's maximum size, come from the user's own settings and never from a
+  branch.
 
 ### Namespaces
 
@@ -503,8 +504,8 @@ Postgres is the first adapter, because it exercises create, renew and remove.
   and volumes. Only the ports that the config names are published.
 - **DKR-2** (phase 3). wtctl does this without editing the developer's
   Compose file.
-- **DKR-5** (phase 3). Containers are started by the CLI. The server may stop
-  them when it suspends an environment, and never starts them.
+- **DKR-5** (phase 3). Containers are started and stopped by the CLI. The server
+  never starts them.
 
 ### Caches and files
 
@@ -594,16 +595,10 @@ up to the scripts.
 
 ### Idle environments
 
-- **IDL-1** (phase 4). The server checks regularly whether each environment
-  is in use, and treats one as idle only when every signal says so.
-- **IDL-2** (phase 4). The signals, cheapest first: a process whose working
-  directory is inside the worktree; the last wtctl command run there; recent
-  changes to files, the git index or `HEAD`; and what adapters report, such
-  as open connections to the environment's database.
-- **IDL-3** (phase 4). Containers wtctl started do not count as activity.
-- **IDL-4** (phase 4). After an idle period measured in hours, the server
-  suspends an environment. Its containers stop, and its data and port numbers
-  stay. The next wtctl command in the worktree resumes it.
+- **IDL-4** (phase 4). A person can suspend an environment. Its containers stop,
+  and its data and port numbers stay. `attach`, `exec`, `shell` and `rotate`
+  resume it. The server never suspends one on its own, because nothing tells
+  reliably whether somebody still needs it.
 - **IDL-5** (phase 4). After a longer idle period measured in days, the
   server releases an environment. Its resources are removed, the worktree
   keeps its record, and `wtctl attach` sets it up again.
@@ -631,6 +626,9 @@ up to the scripts.
 - **CLI-5** (phase 1). Agents use a small set of commands: `status`,
   `attach`, `detach`, `env`, `exec`, `rotate`, `schema` and `validate`.
 - **CLI-6** (phase 2). `lease` joins the agent commands.
+- **CLI-7** (phase 4). `wtctl suspend` suspends the environment of the current
+  worktree, of the worktree with a given branch, or of all other worktrees.
+  `wtctl status --all` shows when each was last used.
 
 ### Agents
 
@@ -749,7 +747,7 @@ order of the work, which is under
 | 1. Core | The server with its registry and encrypted vault, starting the server at login, attaching environments to worktrees, the main checkout's environment, the project config with namespaces, variables and their delivery, ports and names, cache and file copying, the CLI, the agent skill, and the Postgres adapter on an existing server. |
 | 2. Leasing, hooks and namespace subsets | Pooled worktrees with `wtctl lease`. Hooks. Attaching only some namespaces. `wtctl check`. |
 | 3. Docker Compose | A Compose project per environment, and a Postgres server per environment. |
-| 4. Unattended work | Reclaiming leases, suspending and releasing idle environments, and harness worktree hooks. |
+| 4. Saving resources | Suspending environments on request, the user's own settings, and harness worktree hooks. Perhaps releasing environments and reclaiming leases. |
 
 More adapters are added after phase 1 as demand shows, not as a phase of
 their own.
@@ -758,14 +756,13 @@ their own.
 
 1. Phase 3, Docker Compose. It is built, apart from PG-5.
 2. Hooks, from phase 2. They are built.
-3. Phase 4, up to suspending idle environments. See
+3. Phase 4, up to the user's own settings. See
    [Phase 4 in detail](#phase-4-in-detail).
 4. What is left of phase 1: the example apps with the test of two agents, the
    snippet for setup hooks, macOS, and the first release.
 5. The rest of phase 2: `wtctl check`, then attaching only some namespaces.
 
-The rest of phase 4 comes once idle detection has been in use for a while. Its place
-among the others is not decided.
+The place of the rest of phase 4 among the others is not decided.
 
 ### Phase 1 in detail
 
@@ -785,35 +782,32 @@ among the others is not decided.
 - Leasing and hooks are built. The rest comes after the first release.
 - The create hooks migrate and seed the databases of a leased worktree in every
   lease, as after `attach`.
-- A lease ends only with `wtctl detach`. The server reclaims the leases of dead
-  sessions from phase 4.
+- A lease ends only with `wtctl detach`. Whether the server ever reclaims one is an
+  open question.
 
 ### Phase 4 in detail
 
-Phase 4 is built as eight OpenSpec changes, in two parts. The first part deletes no
-data. The second does, and relies on how well the first tells which environments are
-idle.
+These OpenSpec changes are planned:
 
 | # | Change | What it delivers | Depends on |
 | --- | --- | --- | --- |
-| 1 | `add-suspend` | `wtctl suspend`, which stops the containers of an environment. `attach`, `exec` and `shell` start them again. | None |
-| 2 | `add-tool-environment` | The server can call `docker` and `psql` as the developer's shell would (SRV-12). | None |
-| 3 | `add-idle-detection` | `wtctl status` shows how long an environment has been idle. Nothing acts on it yet (IDL-1 to IDL-3). | None |
-| 4 | `add-user-settings` | The user's own settings, with the maximum size of the pool (CFG-10, POOL-3). | None |
-| 5 | `add-auto-suspend` | The server suspends idle environments (IDL-4, IDL-8). | 1, 2, 3, 4 |
-| 6 | `add-release` | The server releases environments that stay idle (IDL-5 to IDL-7, SRV-13). | 5 |
-| 7 | `add-lease-reclaim` | An abandoned lease goes back to the pool (POOL-6). | 6 |
-| 8 | `add-claude-worktree-hooks` | Claude Code gets its worktrees from the pool (POOL-10). | 7 |
+| 1 | `add-suspend` | `wtctl suspend`, which stops the containers of environments. `attach`, `exec`, `shell` and `rotate` start them again (IDL-4, IDL-8, CLI-7). | None |
+| 2 | `add-user-settings` | The user's own settings, with the maximum size of the pool (CFG-10, POOL-3). | None |
+| 3 | `add-claude-worktree-hooks` | Claude Code gets its worktrees from the pool (POOL-10). | None |
+
+The server was also to suspend idle environments. This was dropped, because nothing
+tells reliably whether an environment is idle: a dev server that is needed looks like
+one that was forgotten, and an app can keep its connections to a database open for as
+long as it runs. Releasing environments (IDL-5 to IDL-7, SRV-12, SRV-13) and reclaiming
+leases (POOL-6) were to rely on the same, and are not planned until there is an answer.
 
 How the work goes:
 
-1. The proposals of changes 1 to 5 are written together on one branch, because they
-   shape each other.
+1. The proposals of changes 1 and 2 are written together on one branch.
 2. The maintainer goes through them one by one. A decision that affects another
    proposal is carried into that one too.
 3. Once they are approved, they are committed on their own.
 4. They are implemented one at a time, in this order, with a review after each.
-5. Changes 6 to 8 are written once changes 1 to 5 have been in use for a while.
 
 The questions to settle first are under [Open questions](#13-open-questions).
 
@@ -869,12 +863,6 @@ Each is settled in the OpenSpec change named, not before.
 | --- | --- |
 | How are release binaries built and published? | Phase 1 |
 | How does a namespace isolate a service such as a cache or a broker: its own instance, or a name prefix on a shared one? | The adapter's own change |
-| Is suspending idle environments on by default? Proposed: yes, because it keeps data and ports. | Before changes 1 to 5 of phase 4 |
-| Does the server ever run a project's hooks (SRV-13)? Proposed: no. An environment with destroy hooks is then never released on its own, and the server keeps only what `docker` and `psql` need of the shell (SRV-12). | Before changes 1 to 5 of phase 4 |
-| How does the server tell whether a worktree is in use, when the path it records may be out of date? Proposed: it looks for the file that names the environment, upwards from the working folder of each process. | `add-idle-detection` |
-| Does an agent session that is left open count as a use? | `add-idle-detection` |
-| What are the default idle periods before an environment is suspended and released? | `add-auto-suspend` and `add-release` |
+| Does the server ever release an environment (IDL-5) or reclaim a lease (POOL-6)? Nothing tells reliably whether somebody still needs one. The end of a session, which a harness can report, is a clearer sign than a guess. | Before `add-release` and `add-lease-reclaim` are planned |
 | May the server delete data without being asked (IDL-5)? The constitution wants a confirmation or an explicit flag. Proposed: only once the user has set a period for it in their settings, and the constitution says so. | `add-release` |
-| Where does a destroy hook run in an unattended removal, when its worktree no longer exists? It falls away if the server runs no hooks. | `add-release` |
-| POOL-6 has the server reclaim a lease, while POOL-7 and IDL-6 say that it never removes the environment of a pooled worktree. Which one holds? Proposed: a reclaim is the release of an idle leased worktree, under the same setting. | `add-lease-reclaim` |
-| How does the server decide that a session holding a lease is dead? Proposed: it does not follow sessions. A lease that has been idle for long enough is abandoned. | `add-lease-reclaim` |
+| POOL-6 has the server reclaim a lease, while POOL-7 and IDL-6 say that it never removes the environment of a pooled worktree. Which one holds? | `add-lease-reclaim` |

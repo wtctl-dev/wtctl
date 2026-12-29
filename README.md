@@ -495,7 +495,7 @@ The order is planned and may change. The
 | 1. Core | The server with its registry and encrypted vault, environments attached to worktrees, the project config with namespaces, managed variables, ports and names, cache copying, the CLI, the agent skill, and a Postgres adapter. |
 | 2. Leasing, hooks and namespace subsets | Reusable worktrees with `wtctl lease`. Your own scripts when an environment is created and destroyed. Attaching only some of a monorepo's namespaces. |
 | 3. Docker and Compose | Per-environment containers and Docker Compose projects. |
-| 4. Unattended work | Taking back worktrees whose session ended, and suspending and releasing idle environments. |
+| 4. Saving resources | Stopping the containers of worktrees that you do not need right now, and starting them again with their data. |
 
 More adapters are added after phase 1 as demand shows.
 

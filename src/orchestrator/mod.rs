@@ -6,6 +6,7 @@
 
 mod copying;
 mod env_files;
+mod hooks;
 mod kinds;
 mod resources;
 mod rotate;
@@ -19,6 +20,10 @@ mod workshop;
 
 pub(crate) use copying::{Copied, Finished, copy, remove_copies};
 pub(crate) use env_files::{EnvFileContent, EnvFileWritten, NotWritten, write_env_files};
+pub(crate) use hooks::{
+    FoundHooks, Hook, Mistake, NamespaceHooks, NotCreated, Step, create_hook_folders,
+    has_destroy_hooks, hook_files, steps_of,
+};
 pub(crate) use kinds::AdapterKinds;
 pub(crate) use resources::{
     Action, Folders, Leftover, NotSetUp, Outcome, Prepared, Reason, Records, Removed, Report,

@@ -86,13 +86,13 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use tempfile::TempDir;
-    use wtctl_model::WORKTREE_FOLDER;
+    use wtctl_model::{LOCAL_FOLDER, WORKTREE_FOLDER};
 
     use super::*;
 
     fn worktree() -> TempDir {
         let worktree = tempfile::tempdir().unwrap();
-        fs::create_dir(worktree.path().join(WORKTREE_FOLDER)).unwrap();
+        fs::create_dir_all(worktree.path().join(LOCAL_FOLDER)).unwrap();
         worktree
     }
 
@@ -101,7 +101,7 @@ mod tests {
         let files = vec![(path.into(), "A=1\n".to_owned())];
         let written = write_env_files(worktree.path().to_owned(), files).await;
         // Whatever has happened, no draft with secrets is left.
-        let mut left = fs::read_dir(worktree.path().join(WORKTREE_FOLDER)).unwrap();
+        let mut left = fs::read_dir(worktree.path().join(LOCAL_FOLDER)).unwrap();
         assert!(left.next().is_none());
         let written = written.map_err(|NotWritten { path, source }| {
             let path = path.strip_prefix(worktree.path()).unwrap();
@@ -145,7 +145,7 @@ mod tests {
         };
         assert_eq!(write(".env").await.unwrap(), [EnvFileWritten::Kept]);
         let NotWritten { path, .. } = write(".env.local").await.unwrap_err();
-        assert_eq!(path, worktree.path().join(".wtctl/copies"));
+        assert_eq!(path, worktree.path().join(".wtctl/local/copies"));
     }
 
     #[tokio::test]

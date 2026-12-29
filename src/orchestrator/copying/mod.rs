@@ -247,6 +247,7 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use tempfile::TempDir;
+    use wtctl_model::LOCAL_FOLDER;
 
     use super::*;
 
@@ -262,7 +263,7 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let [main, worktree] = ["main", "worktree"].map(|name| dir.path().join(name));
             fs::create_dir(&main).unwrap();
-            fs::create_dir_all(worktree.join(WORKTREE_FOLDER)).unwrap();
+            fs::create_dir_all(worktree.join(LOCAL_FOLDER)).unwrap();
             Self {
                 _dir: dir,
                 main,
@@ -287,9 +288,7 @@ mod tests {
                 .await
                 .unwrap();
             // Whatever has happened, nothing is left there.
-            assert!(!is_there(
-                &self.worktree.join(WORKTREE_FOLDER).join("copies")
-            ));
+            assert!(!is_there(&self.worktree.join(LOCAL_FOLDER).join("copies")));
             let finished = finished.into_iter().map(|Finished { item, result }| {
                 let item = item.to_str().unwrap().to_owned();
                 (item, result.map_err(|error| error.to_string()))
@@ -426,13 +425,13 @@ mod tests {
     async fn some_things_are_never_copied() {
         let checkouts = Checkouts::new();
         let main = &checkouts.main;
-        write(&main.join(WORKTREE_FOLDER).join("environment.json"), "{}");
+        write(&main.join(LOCAL_FOLDER).join("environment.json"), "{}");
         write(&main.join("other/.git"), "gitdir: elsewhere");
         write(&main.join("other/config/.env"), "");
         // The last one was deleted after it was found.
         let items = [
             ".wtctl",
-            ".wtctl/environment.json",
+            ".wtctl/local/environment.json",
             "other",
             "other/config/.env",
             "gone",
@@ -525,7 +524,7 @@ mod tests {
     #[test]
     fn what_an_earlier_run_has_left_is_removed() {
         let checkouts = Checkouts::new();
-        let left = checkouts.worktree.join(WORKTREE_FOLDER).join("copies/0");
+        let left = checkouts.worktree.join(LOCAL_FOLDER).join("copies/0");
         write(&left.join("closed/file"), "");
         set_mode(&left.join("closed"), 0o555);
         set_mode(&left, 0o000);

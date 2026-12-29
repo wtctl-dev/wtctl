@@ -5,6 +5,7 @@ use serde::Serialize;
 
 use super::error::Error;
 use super::{config, git, skill};
+use crate::orchestrator::{NotCreated, create_hook_folders};
 
 #[derive(Serialize)]
 pub(super) struct Init {
@@ -21,6 +22,8 @@ pub(super) struct Init {
 struct Settings {
     project: String,
     base_branch: String,
+    /// They are in the order in which the hooks run.
+    hook_folders: Vec<String>,
     #[serde(skip)]
     reason: &'static str,
 }
@@ -52,6 +55,8 @@ pub(super) async fn init(base_branch: Option<String>) -> Result<Init, Error> {
         return Err(Error::BaseBranchNotFound { name });
     }
 
+    // The config comes last. With one, the next `init` would not create a folder that is missing.
+    let hook_folders = create_hook_folders(&root)?;
     let config = root.join(wtctl_config::NAME);
     match wtctl_config::create(&config, &name) {
         Ok(project) => Ok(Init {
@@ -60,6 +65,10 @@ pub(super) async fn init(base_branch: Option<String>) -> Result<Init, Error> {
             settings: Some(Settings {
                 project: project.to_string(),
                 base_branch: name,
+                hook_folders: hook_folders
+                    .iter()
+                    .map(|folder| folder.display().to_string())
+                    .collect(),
                 reason,
             }),
             has_skill: skill::is_installed(),
@@ -72,6 +81,12 @@ pub(super) async fn init(base_branch: Option<String>) -> Result<Init, Error> {
             path: config,
             source,
         }),
+    }
+}
+
+impl From<NotCreated> for Error {
+    fn from(NotCreated { path, source }: NotCreated) -> Self {
+        Self::ConfigWriteFailed { path, source }
     }
 }
 
@@ -96,15 +111,18 @@ impl fmt::Display for Init {
             Some(Settings {
                 project,
                 base_branch,
+                hook_folders,
                 reason,
             }) => write!(
                 f,
                 "created {}\n\
                  its project ID is {project}\n\
                  its base branch is {base_branch}, {reason}\n\
-                 commit the file; every worktree follows the version that is committed on \
-                 {base_branch}",
-                self.config
+                 the folders of its hooks are:\n  {}\n\
+                 commit the config and these folders; every worktree follows the config that is \
+                 committed on {base_branch}",
+                self.config,
+                hook_folders.join("\n  ")
             ),
         }?;
         if !self.has_skill {

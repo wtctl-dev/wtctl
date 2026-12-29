@@ -7,6 +7,7 @@
     reason = "snapbox writes every snapshot in this form"
 )]
 
+#[expect(dead_code, reason = "each test file uses only a part of it")]
 mod sandbox;
 mod terminal;
 
@@ -22,10 +23,11 @@ use sandbox::Sandbox;
 use terminal::{STDERR, STDOUT, Terminal};
 
 impl Sandbox {
-    /// Creates a repository with a committed config.
+    /// Creates a repository with a committed config, and without a folder `.wtctl`.
     fn project(&self, name: &str) -> PathBuf {
         let repository = self.repository(name, "main");
         self.wtctl_in(&repository, &["init"]).code(0);
+        fs::remove_dir_all(repository.join(".wtctl")).unwrap();
         self.commit(&repository);
         repository
     }
@@ -154,7 +156,7 @@ attached [DIR]/app to new environment [..]
         .wtctl_in(&linked, &["attach", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktree":"[DIR]/linked","environment":"[..]","created":true,"config":null,"warnings":[],"resources":[],"copies":[],"env_files":[]}}
+{"schema_version":1,"data":{"worktree":"[DIR]/linked","environment":"[..]","created":true,"config":null,"warnings":[],"resources":[],"copies":[],"env_files":[],"hooks":[]}}
 
 "#]]);
     let (_, environment) = sandbox.state(&linked);
@@ -251,14 +253,14 @@ fn a_copy_is_told_how_to_attach() {
         .code(1)
         .stdout_eq(str![""])
         .stderr_eq(str![[r#"
-error[worktree_copied]: [DIR]/app.copy counts as a copy: its `.wtctl` folder was copied from another worktree, or was recreated, as by `git stash --all`; run `wtctl attach --override` to give it an environment of its own
+error[worktree_copied]: [DIR]/app.copy counts as a copy: its `.wtctl/local` folder was copied from another worktree, or was recreated, as by `git stash --all`; run `wtctl attach --override` to give it an environment of its own
 
 "#]]);
     sandbox
         .wtctl_in(&copy, &["status"])
         .code(0)
         .stdout_eq(str![[r#"
-[DIR]/app.copy (main) counts as a copy: its `.wtctl` folder was copied or recreated
+[DIR]/app.copy (main) counts as a copy: its `.wtctl/local` folder was copied or recreated
 run `wtctl attach --override` to give it an environment of its own
 
 "#]]);
@@ -348,14 +350,57 @@ fn a_link_in_the_repository_is_not_followed() {
     let project = sandbox.project("app");
     let mine = sandbox.path.join("mine");
     fs::write(&mine, "mine").unwrap();
-    fs::create_dir(project.join(".wtctl")).unwrap();
-    symlink(&mine, project.join(".wtctl/.gitignore")).unwrap();
+    fs::create_dir_all(project.join(".wtctl/local")).unwrap();
+    symlink(&mine, project.join(".wtctl/local/.gitignore")).unwrap();
     sandbox.commit(&project);
     sandbox.git(&sandbox.path, &["clone", "--quiet", "app", "clone"]);
     let clone = sandbox.path.join("clone");
 
     sandbox.attach(&clone, &[]);
     assert_eq!(fs::read_to_string(&mine).unwrap(), "mine");
+
+    let outside = sandbox.path.join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::remove_dir_all(project.join(".wtctl/local")).unwrap();
+    symlink(&outside, project.join(".wtctl/local")).unwrap();
+    sandbox.commit(&project);
+    sandbox.git(&sandbox.path, &["clone", "--quiet", "app", "second"]);
+    let second = sandbox.path.join("second");
+    assert_eq!(
+        sandbox.error(&second, &["attach"]),
+        "environment_file_failed"
+    );
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+}
+
+#[test]
+fn what_the_project_has_in_the_folder_stays() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project("app");
+    let status = || sandbox.git(&project, &["status", "--porcelain", "-uall"]);
+    let hook = project.join(".wtctl/hooks/README.md");
+
+    sandbox.attach(&project, &[]);
+    fs::create_dir(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, "mine").unwrap();
+    assert_eq!(status(), "?? .wtctl/hooks/README.md\n");
+    sandbox.commit(&project);
+
+    sandbox.wtctl_in(&project, &["detach", "--yes"]).code(0);
+    assert!(!project.join(".wtctl/local").exists());
+    assert_eq!(status(), "");
+
+    // The check of the database fails, so `attach` takes back what it did.
+    let psql = sandbox.bin().join("psql");
+    fs::write(&psql, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&psql, Permissions::from_mode(0o755)).unwrap();
+    let config = "project: w8n3r6ty\nnamespace: root\nresources: {dev: {kind: postgres}}\n";
+    fs::write(project.join("wtctl.yaml"), config).unwrap();
+    sandbox.commit(&project);
+    assert_eq!(sandbox.error(&project, &["attach"]), "resource_failed");
+    assert!(!project.join(".wtctl/local").exists());
+    assert_eq!(status(), "");
 }
 
 #[test]
@@ -487,7 +532,7 @@ detached [DIR]/app and removed its environment [..]
         .wtctl_in(&project, &["detach", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktree":"[DIR]/app","environment":null,"warnings":[],"pool":null}}
+{"schema_version":1,"data":{"worktree":"[DIR]/app","environment":null,"warnings":[],"pool":null,"hooks":[]}}
 
 "#]]);
 
@@ -505,7 +550,7 @@ fn a_detach_that_was_cut_short_is_finished() {
 
     // Moving the folder away and back makes it look as if only the server had
     // done its part.
-    let [folder, aside] = [project.join(".wtctl"), sandbox.path.join("aside")];
+    let [folder, aside] = [project.join(".wtctl/local"), sandbox.path.join("aside")];
     fs::rename(&folder, &aside).unwrap();
     let copy = fs::read(aside.join("environment.json")).unwrap();
     let id = serde_json::from_slice::<Value>(&copy).unwrap()["id"].take();
@@ -565,7 +610,7 @@ run `wtctl attach` to give it an environment
         .wtctl_in(&project, &["status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktree":"[DIR]/app","branch":null,"environment":"[..]","state":"attached","current":true,"config":null,"pool":null,"ports":[],"leftovers":[],"resources":[]}}
+{"schema_version":1,"data":{"worktree":"[DIR]/app","branch":null,"environment":"[..]","state":"attached","current":true,"config":null,"pool":null,"ports":[],"leftovers":[],"resources":[],"hooks_due":[]}}
 
 "#]]);
 }
@@ -579,8 +624,8 @@ fn the_status_of_a_project() {
         ["free", "copied", "deleted"].map(|name| sandbox.linked_worktree(&project, name));
     let id = sandbox.attach(&project, &[]);
     let lost = sandbox.attach(&deleted, &[]);
-    fs::create_dir(copied.join(".wtctl")).unwrap();
-    let file = ".wtctl/environment.json";
+    fs::create_dir_all(copied.join(".wtctl/local")).unwrap();
+    let file = ".wtctl/local/environment.json";
     fs::copy(project.join(file), copied.join(file)).unwrap();
     // Git does this without `--force`, because it ignores the folder of wtctl.
     let args = ["worktree", "remove", deleted.to_str().unwrap()];

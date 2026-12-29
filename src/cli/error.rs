@@ -8,6 +8,7 @@ use wtctl_config::Problem;
 use wtctl_model::{ErrorCode, VaultName};
 use wtctl_platform::NoDirectories;
 
+use super::hooks::FailedStep;
 use super::output::Warning;
 use crate::orchestrator::Missing;
 
@@ -121,12 +122,19 @@ pub(super) enum Error {
     EnvironmentGone,
 
     #[error(
-        "{} counts as a copy: its `.wtctl` folder was copied from another worktree, or was \
-         recreated, as by `git stash --all`; run `wtctl attach --override` to give it an \
+        "{} counts as a copy: its `.wtctl/local` folder was copied from another worktree, or \
+         was recreated, as by `git stash --all`; run `wtctl attach --override` to give it an \
          environment of its own",
         worktree.display()
     )]
     WorktreeCopied { worktree: PathBuf },
+
+    #[error(
+        "`wtctl detach` is at work in {}, and its hooks may still change files there; run this \
+         command again when it has ended",
+        worktree.display()
+    )]
+    DetachRunning { worktree: PathBuf },
 
     #[error(
         "{} is attached to environment {environment}; run `wtctl detach` there to remove it",
@@ -186,6 +194,23 @@ pub(super) enum Error {
 
     #[error("{0}")]
     ResourceFailed(String),
+
+    #[error("{0}")]
+    HookFailed(FailedStep),
+
+    /// There is at least one problem.
+    #[error("{}", hooks_message(.0))]
+    HookInvalid(Vec<Problem>),
+
+    /// `wtctl detach` has failed over the hooks alone, and has removed nothing.
+    #[error("{0}; `wtctl detach --no-hooks` removes the environment without running a step")]
+    OrWithoutHooks(Box<Error>),
+
+    #[error(
+        "this command cannot run in a step of a hook, and the variable {variable} says that this \
+         is one; if it is not, unset the variable"
+    )]
+    InsideHook { variable: &'static str },
 
     /// There is at least one.
     #[error("{}", missing_message(.0))]
@@ -276,6 +301,11 @@ impl Error {
         Self::AfterWarnings { warnings, source }
     }
 
+    /// The same failure of `wtctl detach`, with how to go on without the hooks.
+    pub(super) fn or_without_hooks(self) -> Self {
+        Self::OrWithoutHooks(Box::new(self))
+    }
+
     pub(super) fn warnings(&self) -> &[Warning] {
         match self {
             Self::AfterWarnings { warnings, .. } => warnings,
@@ -287,8 +317,12 @@ impl Error {
     /// The message, and every problem on a line of its own.
     pub(super) fn in_full(&self) -> String {
         let mut lines = vec![self.to_string()];
+        let failure = match self {
+            Self::OrWithoutHooks(source) => source,
+            _ => self,
+        };
         // A single one is in the message.
-        if let Self::ConfigInvalid(problems) = self
+        if let Self::ConfigInvalid(problems) = failure
             && problems.len() > 1
         {
             lines.extend(problems.iter().map(ToString::to_string));
@@ -320,12 +354,16 @@ impl Error {
             Self::VariantNotFound(_) => ErrorCode::VariantNotFound,
             Self::NotAttached { .. } | Self::EnvironmentGone => ErrorCode::NotAttached,
             Self::WorktreeCopied { .. } => ErrorCode::WorktreeCopied,
+            Self::DetachRunning { .. } => ErrorCode::DetachRunning,
             Self::EnvironmentAttached { .. } => ErrorCode::EnvironmentAttached,
             Self::EnvironmentNotFound { .. } => ErrorCode::EnvironmentNotFound,
             Self::EnvironmentFileFailed { .. } => ErrorCode::EnvironmentFileFailed,
             Self::DatabaseFailed { .. } => ErrorCode::DatabaseFailed,
             Self::NoFreePort => ErrorCode::NoFreePort,
             Self::ResourceFailed(_) => ErrorCode::ResourceFailed,
+            Self::HookFailed(_) => ErrorCode::HookFailed,
+            Self::HookInvalid(_) => ErrorCode::HookInvalid,
+            Self::InsideHook { .. } => ErrorCode::InsideHook,
             Self::ValueMissing(_) => ErrorCode::ValueMissing,
             Self::NotGenerated(_) => ErrorCode::NotGenerated,
             Self::VariableTooLong(_) => ErrorCode::VariableTooLong,
@@ -339,6 +377,7 @@ impl Error {
             | Self::NoHome => ErrorCode::SkillFailed,
             Self::Server { code, .. } => *code,
             Self::RotatedOnly(source)
+            | Self::OrWithoutHooks(source)
             | Self::LeasedOnly { source, .. }
             | Self::CutShort { source, .. }
             | Self::AfterWarnings { source, .. } => source.code(),
@@ -376,10 +415,13 @@ impl Serialize for Error {
                 fields.removed = Some(removed);
                 source
             }
+            Self::OrWithoutHooks(source) => source,
             _ => self,
         };
         match failure {
-            Self::ConfigInvalid(problems) => fields.problems = Some(problems),
+            Self::ConfigInvalid(problems) | Self::HookInvalid(problems) => {
+                fields.problems = Some(problems);
+            }
             Self::EnvironmentNotFound { not_found, removed } => {
                 fields.removed = Some(removed);
                 fields.not_found = Some(not_found);
@@ -404,6 +446,12 @@ fn summary(problems: &[Problem]) -> String {
     };
     let files = files.join(" and ");
     format!("the {configs} {files} {have} {} problems", problems.len())
+}
+
+/// It lists all of them, because a script can read the message alone.
+fn hooks_message(problems: &[Problem]) -> String {
+    let problems: Vec<_> = problems.iter().map(ToString::to_string).collect();
+    format!("the hooks cannot run: {}", problems.join("; "))
 }
 
 /// The command that leases the branch `name` of a remote under its own name.

@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use snapbox::cmd::cargo_bin;
 use snapbox::str;
 
-use sandbox::Sandbox;
+use sandbox::{Sandbox, write_program};
 use terminal::Terminal;
 
 const CONFIG: &str = "project: w8n3r6ty\nbase_branch: main\nnamespace: root\n";
@@ -106,10 +106,10 @@ fn a_worktree_is_created_with_a_branch_and_an_environment() {
         .wtctl_in(&main, &["lease", "login-page", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktree":"[DIR]/shop/.wtctl/worktrees/shop-1","environment":"[..]","created":true,"config":null,"warnings":[],"resources":[],"copies":[],"env_files":[],"branch":"login-page","new_branch":true,"from":"main","new_worktree":true}}
+{"schema_version":1,"data":{"worktree":"[DIR]/shop/.wtctl/local/worktrees/shop-1","environment":"[..]","created":true,"config":null,"warnings":[],"resources":[],"copies":[],"env_files":[],"hooks":[],"branch":"login-page","new_branch":true,"from":"main","new_worktree":true}}
 
 "#]]);
-    let first = main.join(".wtctl/worktrees/shop-1");
+    let first = main.join(".wtctl/local/worktrees/shop-1");
     assert_eq!(sandbox.branch(&first), "login-page");
     assert_eq!(sandbox.data(&first, &["status"])["state"], "attached");
     assert_eq!(sandbox.branch(&main), "main");
@@ -122,12 +122,12 @@ fn a_worktree_is_created_with_a_branch_and_an_environment() {
         .wtctl_in(&first, &["lease", "fix-search"])
         .code(0)
         .stdout_eq(str![[r#"
-leased the new worktree [DIR]/shop/.wtctl/worktrees/shop-2 on the new branch fix-search, which starts from main
-attached [DIR]/shop/.wtctl/worktrees/shop-2 to new environment [..]
+leased the new worktree [DIR]/shop/.wtctl/local/worktrees/shop-2 on the new branch fix-search, which starts from main
+attached [DIR]/shop/.wtctl/local/worktrees/shop-2 to new environment [..]
 
 "#]])
         .stderr_eq(str![[r#"
-creating the worktree [DIR]/shop/.wtctl/worktrees/shop-2
+creating the worktree [DIR]/shop/.wtctl/local/worktrees/shop-2
 
 "#]]);
     assert_eq!(sandbox.branch(&first), "login-page");
@@ -152,7 +152,7 @@ fn a_worktree_is_used_again() {
         .wtctl_in(worktree, &["detach", "--yes"])
         .code(0)
         .stdout_eq(str![[r#"
-detached [DIR]/shop/.wtctl/worktrees/shop-1 and removed its environment [..]
+detached [DIR]/shop/.wtctl/local/worktrees/shop-1 and removed its environment [..]
 it is free for the next `wtctl lease`
 
 "#]])
@@ -166,7 +166,7 @@ it is free for the next `wtctl lease`
         .wtctl_in(worktree, &["status"])
         .code(0)
         .stdout_eq(str![[r#"
-[DIR]/shop/.wtctl/worktrees/shop-1 (no branch) is not attached
+[DIR]/shop/.wtctl/local/worktrees/shop-1 (no branch) is not attached
 run `wtctl attach` to give it an environment
 it is free, and the next `wtctl lease` can take it
 
@@ -175,15 +175,15 @@ it is free, and the next `wtctl lease` can take it
     // The worktree that git has created is detached too, and does not belong to the pool. The
     // one that the command runs in stays as it is.
     let other = sandbox.lease(worktree, &["fix-cart"]);
-    assert_eq!(other, main.join(".wtctl/worktrees/shop-2"));
+    assert_eq!(other, main.join(".wtctl/local/worktrees/shop-2"));
     assert_eq!(sandbox.branch(worktree), "");
 
     sandbox
         .wtctl_in(&main, &["lease", "fix-search"])
         .code(0)
         .stdout_eq(str![[r#"
-leased [DIR]/shop/.wtctl/worktrees/shop-1 on the new branch fix-search, which starts from main
-attached [DIR]/shop/.wtctl/worktrees/shop-1 to new environment [..]
+leased [DIR]/shop/.wtctl/local/worktrees/shop-1 on the new branch fix-search, which starts from main
+attached [DIR]/shop/.wtctl/local/worktrees/shop-1 to new environment [..]
 
 "#]]);
     assert_eq!(sandbox.branch(worktree), "fix-search");
@@ -339,7 +339,7 @@ fn the_config_has_to_be_on_the_base_branch() {
     assert_eq!(lease["config"], Value::Null);
     assert_eq!(
         lease["worktree"],
-        json!(main.join(".wtctl/worktrees/shop-1"))
+        json!(main.join(".wtctl/local/worktrees/shop-1"))
     );
 }
 
@@ -465,7 +465,10 @@ fn a_lease_that_fails_early_leaves_a_free_worktree() {
         assert!(!message.contains("wtctl attach"), "{message}");
         let pool = json!({"shop": null, "shop-1": "free"});
         assert_eq!(sandbox.pool(&main), pool);
-        assert_eq!(sandbox.branch(&main.join(".wtctl/worktrees/shop-1")), "");
+        assert_eq!(
+            sandbox.branch(&main.join(".wtctl/local/worktrees/shop-1")),
+            ""
+        );
     }
     let branches = sandbox.git(&main, &["branch", "--format=%(refname:short)"]);
     assert!(!branches.contains("login-page"), "{branches}");
@@ -486,7 +489,7 @@ fn a_hook_of_the_repository_that_fails_leaves_no_worktree() {
     let (code, _) = sandbox.error(&main, &["lease", "login-page"]);
     assert_eq!(code, "git_failed");
     assert_eq!(sandbox.everything(&main), before);
-    assert!(!main.join(".wtctl/worktrees/shop-1").exists());
+    assert!(!main.join(".wtctl/local/worktrees/shop-1").exists());
 
     // In a worktree that is there already, git has created the branch by then.
     let hook_aside = main.join("hook");
@@ -517,10 +520,10 @@ fn a_lease_that_fails_late_can_be_gone_on_with() {
         .wtctl_in(&main, &["lease", "login-page", "--json"])
         .code(1)
         .stdout_eq(str![[r#"
-{"schema_version":1,"error":{"code":"resource_failed","message":"the resource root.dev cannot be created: `psql` failed: no more; [DIR]/shop/.wtctl/worktrees/shop-1 is leased and on the branch `login-page`, and `wtctl attach` there goes on"}}
+{"schema_version":1,"error":{"code":"resource_failed","message":"the resource root.dev cannot be created: `psql` failed: no more; [DIR]/shop/.wtctl/local/worktrees/shop-1 is leased and on the branch `login-page`, and `wtctl attach` there goes on"}}
 
 "#]]);
-    let status = sandbox.data(&main.join(".wtctl/worktrees/shop-1"), &["status"]);
+    let status = sandbox.data(&main.join(".wtctl/local/worktrees/shop-1"), &["status"]);
     assert_eq!(status["pool"], "leased");
     assert_eq!(status["branch"], "login-page");
 }
@@ -546,7 +549,7 @@ fn a_lease_that_gives_the_worktree_back_removes_only_what_it_has_copied() {
     );
     fs::write(&psql, script).unwrap();
     fs::set_permissions(&psql, Permissions::from_mode(0o755)).unwrap();
-    let worktree = main.join(".wtctl/worktrees/shop-1");
+    let worktree = main.join(".wtctl/local/worktrees/shop-1");
     let fail = |branch: &str| {
         let (code, message) = sandbox.error(&main, &["lease", branch]);
         assert_eq!(code, "resource_failed");
@@ -613,7 +616,7 @@ fn unfinished_work_is_named_and_stays() {
         .wtctl_in(&worktree, &["detach", "--yes", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktree":"[DIR]/shop/.wtctl/worktrees/shop-1","environment":"[..]","warnings":[{"name":"worktree","message":"[DIR]/shop/.wtctl/worktrees/shop-1 has unfinished work: uncommitted changes, such as `notes.txt`; it stays there, and `wtctl lease` does not hand the worktree out until it is committed or removed"}],"pool":"unfinished"}}
+{"schema_version":1,"data":{"worktree":"[DIR]/shop/.wtctl/local/worktrees/shop-1","environment":"[..]","warnings":[{"name":"worktree","message":"[DIR]/shop/.wtctl/local/worktrees/shop-1 has unfinished work: uncommitted changes, such as `notes.txt`; it stays there, and `wtctl lease` does not hand the worktree out until it is committed or removed"}],"pool":"unfinished","hooks":[]}}
 
 "#]]);
     assert_eq!(sandbox.branch(&worktree), "login-page");
@@ -657,10 +660,44 @@ fn nothing_is_removed_when_git_cannot_tell_what_there_is() {
 }
 
 #[test]
+fn what_a_destroy_hook_does_counts_for_the_pool() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let main = sandbox.project("");
+    let remove = "/bin/rm -rf node_modules notes.txt";
+    write_program(&main.join(".wtctl/hooks/after-destroy/10-remove"), remove);
+    sandbox.commit(&main);
+    let worktree = sandbox.lease(&main, &["a"]);
+    fs::create_dir(worktree.join("node_modules")).unwrap();
+    fs::write(worktree.join("notes.txt"), "of an app").unwrap();
+
+    let detached = sandbox.detach(&worktree);
+    assert_eq!(detached["pool"], "free");
+    assert_eq!(detached["warnings"], json!([]));
+    assert_eq!(sandbox.lease(&main, &["b"]), worktree);
+    assert!(!worktree.join("node_modules").exists());
+
+    write_program(
+        &worktree.join(".wtctl/hooks/before-destroy/10-write"),
+        "echo > left.txt",
+    );
+    sandbox.commit(&worktree);
+    let detached = sandbox.detach(&worktree);
+    assert_eq!(detached["pool"], "unfinished");
+    let message = detached["warnings"][0]["message"].as_str().unwrap();
+    assert!(message.contains("`left.txt`"), "{message}");
+    assert_eq!(sandbox.branch(&worktree), "b");
+}
+
+#[test]
 fn detach_in_another_worktree_leaves_the_pool_and_the_branch() {
     let sandbox = Sandbox::new();
     let _server = sandbox.serve(&[]);
     let main = sandbox.project("");
+    let hook = main.join(".wtctl/hooks/README.md");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, "mine").unwrap();
+    sandbox.commit(&main);
     let worktree = sandbox.lease(&main, &["login-page"]);
     let environment = sandbox.data(&worktree, &["status"])["environment"].take();
     fs::write(worktree.join("notes.txt"), "mine").unwrap();
@@ -675,7 +712,8 @@ fn detach_in_another_worktree_leaves_the_pool_and_the_branch() {
         assert_eq!(status["branch"], branch);
         assert_eq!(sandbox.git(other, &["status", "--porcelain"]), "");
     }
-    assert!(!linked.join(".wtctl").exists());
+    assert!(!linked.join(".wtctl/local").exists());
+    assert!(hook.exists());
     let status = sandbox.data(&worktree, &["status"]);
     assert_eq!(status["environment"], environment);
     assert_eq!(
@@ -701,16 +739,16 @@ fn status_says_how_each_worktree_stands_in_the_pool() {
         .stdout_eq(str![[r#"
   WORKTREE [..]  BRANCH  ENVIRONMENT   POOL
 * [DIR]/shop [..]  main    not attached  -
-  [DIR]/shop/.wtctl/worktrees/shop-1  a       [..]      leased
-  [DIR]/shop/.wtctl/worktrees/shop-2  -       not attached  free
-  [DIR]/shop/.wtctl/worktrees/shop-3  c       not attached  unfinished
+  [DIR]/shop/.wtctl/local/worktrees/shop-1  a       [..]      leased
+  [DIR]/shop/.wtctl/local/worktrees/shop-2  -       not attached  free
+  [DIR]/shop/.wtctl/local/worktrees/shop-3  c       not attached  unfinished
 
 "#]]);
     sandbox
         .wtctl_in(&main, &["status", "--all", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktrees":[{"worktree":"[DIR]/shop","branch":"main","environment":null,"state":"not_attached","current":true,"config":null,"pool":null},{"worktree":"[DIR]/shop/.wtctl/worktrees/shop-1","branch":"a","environment":"[..]","state":"attached","current":false,"config":null,"pool":"leased"},{"worktree":"[DIR]/shop/.wtctl/worktrees/shop-2","branch":null,"environment":null,"state":"not_attached","current":false,"config":null,"pool":"free"},{"worktree":"[DIR]/shop/.wtctl/worktrees/shop-3","branch":"c","environment":null,"state":"not_attached","current":false,"config":null,"pool":"unfinished"}],"unmatched":[]}}
+{"schema_version":1,"data":{"worktrees":[{"worktree":"[DIR]/shop","branch":"main","environment":null,"state":"not_attached","current":true,"config":null,"pool":null},{"worktree":"[DIR]/shop/.wtctl/local/worktrees/shop-1","branch":"a","environment":"[..]","state":"attached","current":false,"config":null,"pool":"leased"},{"worktree":"[DIR]/shop/.wtctl/local/worktrees/shop-2","branch":null,"environment":null,"state":"not_attached","current":false,"config":null,"pool":"free"},{"worktree":"[DIR]/shop/.wtctl/local/worktrees/shop-3","branch":"c","environment":null,"state":"not_attached","current":false,"config":null,"pool":"unfinished"}],"unmatched":[]}}
 
 "#]]);
 

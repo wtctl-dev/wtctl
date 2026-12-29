@@ -237,6 +237,38 @@ fn a_database_lives_as_long_as_its_environment() {
     world.assert_nothing_is_left();
 }
 
+/// A script that is not safe to run twice would fail the second `attach`.
+#[test]
+fn a_hook_fills_the_database_of_each_worktree() {
+    let world = World::new(DEV);
+    let hook = world.project.join(".wtctl/hooks/after-create");
+    fs::create_dir_all(&hook).unwrap();
+    for (name, sql) in [
+        ("10-migrate.sh", "CREATE TABLE visits (branch text)"),
+        ("20-seed.sh", "INSERT INTO visits VALUES ('$WTCTL_BRANCH')"),
+    ] {
+        let psql = world.sandbox.bin().join("psql");
+        let run = format!(
+            "exec {} -Xqw \"$DATABASE_URL\" -c \"{sql}\"",
+            psql.display()
+        );
+        fs::write(hook.join(name), format!("#!/bin/sh\n{run}\n")).unwrap();
+        fs::set_permissions(hook.join(name), Permissions::from_mode(0o755)).unwrap();
+    }
+    world.sandbox.commit(&world.project);
+    let linked = world.sandbox.path.join("linked");
+    let args = ["worktree", "add", "--quiet", linked.to_str().unwrap()];
+    world.sandbox.git(&world.project, &args);
+
+    for (worktree, branch) in [(&world.project, "main\n"), (&linked, "linked\n")] {
+        for _ in 0..2 {
+            world.command(worktree, &["attach"]).assert().code(0);
+        }
+        let rows = world.app(worktree, "SELECT branch FROM visits").code(0);
+        assert_eq!(stdout(&rows), branch);
+    }
+}
+
 #[test]
 fn a_database_that_is_gone_is_named_although_an_env_file_fails() {
     let world = World::new(DEV);

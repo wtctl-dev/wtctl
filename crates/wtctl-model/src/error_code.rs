@@ -50,6 +50,8 @@ pub enum ErrorCode {
     NotAttached,
     /// The worktree is a copy of one that has an environment.
     WorktreeCopied,
+    /// `wtctl detach` is at work in the worktree, and no other command may change it meanwhile.
+    DetachRunning,
     /// A worktree still has the environment that the command was to remove.
     EnvironmentAttached,
     /// The server does not know one or more of the environments the command was
@@ -63,6 +65,12 @@ pub enum ErrorCode {
     NoFreePort,
     /// A resource cannot be created or removed, or what it needs is missing.
     ResourceFailed,
+    /// A step of a hook cannot be started, or has failed.
+    HookFailed,
+    /// Something in the folder of the hooks would make a step silently not run.
+    HookInvalid,
+    /// The command would run hooks, and was run by a step of one.
+    InsideHook,
     /// A resource needs a value that the shell or the vault does not have, or that cannot
     /// be decrypted.
     ValueMissing,
@@ -113,12 +121,16 @@ impl ErrorCode {
             Self::VariantNotFound => "variant_not_found",
             Self::NotAttached => "not_attached",
             Self::WorktreeCopied => "worktree_copied",
+            Self::DetachRunning => "detach_running",
             Self::EnvironmentAttached => "environment_attached",
             Self::EnvironmentNotFound => "environment_not_found",
             Self::EnvironmentFileFailed => "environment_file_failed",
             Self::DatabaseFailed => "database_failed",
             Self::NoFreePort => "no_free_port",
             Self::ResourceFailed => "resource_failed",
+            Self::HookFailed => "hook_failed",
+            Self::HookInvalid => "hook_invalid",
+            Self::InsideHook => "inside_hook",
             Self::ValueMissing => "value_missing",
             Self::NotGenerated => "not_generated",
             Self::VariableTooLong => "variable_too_long",
@@ -161,12 +173,16 @@ impl ErrorCode {
             | Self::VariantNotFound
             | Self::NotAttached
             | Self::WorktreeCopied
+            | Self::DetachRunning
             | Self::EnvironmentAttached
             | Self::EnvironmentNotFound
             | Self::EnvironmentFileFailed
             | Self::DatabaseFailed
             | Self::NoFreePort
             | Self::ResourceFailed
+            | Self::HookFailed
+            | Self::HookInvalid
+            | Self::InsideHook
             | Self::ValueMissing
             | Self::NotGenerated
             | Self::VariableTooLong

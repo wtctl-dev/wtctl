@@ -4,7 +4,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use wtctl_config::WorktreeFolder;
-use wtctl_model::WORKTREE_FOLDER as FOLDER;
 use wtctl_platform::WorktreeLock;
 
 use super::super::error::Error;
@@ -32,7 +31,7 @@ impl Free {
         }
         // Without this, the file for the lock would be made in the worktrees of other tools.
         Pooled::find(root).ok()??;
-        let lock = lock(&root.join(FOLDER)).ok()??;
+        let lock = lock(&folder::locate(root).ok()?).ok()??;
         // Another command can have had it until now.
         let worktree = Pooled::find(root).ok()??;
         if worktree.is_leased().ok()? || worktree.unfinished().await.ok()?.is_some() {

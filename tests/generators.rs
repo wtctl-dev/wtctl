@@ -5,6 +5,7 @@
     reason = "snapbox writes every snapshot in this form"
 )]
 
+#[expect(dead_code, reason = "each test file uses only a part of it")]
 mod sandbox;
 
 use std::fs::{self, Permissions};
@@ -247,7 +248,7 @@ fn a_config_that_cannot_be_recorded_replaces_nothing() {
     sandbox.wtctl_in(&project, &["attach"]).code(0);
     let before = sandbox.data(&project, &["status"]);
 
-    let folder = project.join(".wtctl");
+    let folder = project.join(".wtctl/local");
     fs::set_permissions(&folder, Permissions::from_mode(0o555)).unwrap();
     let failed = sandbox.wtctl_in(&project, &["attach", "--config", "other.yaml"]);
     // Otherwise the folder could not be removed.
@@ -645,7 +646,7 @@ fn status_works_with_a_config_that_cannot_be_used() {
         .wtctl_in(&project, &["status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktree":"[DIR]/app","branch":"main","environment":"[..]","state":"attached","current":true,"config":null,"pool":null,"ports":[{"namespace":"app","variant":null,"name":"PORT","port":[..]}],"leftovers":null,"resources":[]}}
+{"schema_version":1,"data":{"worktree":"[DIR]/app","branch":"main","environment":"[..]","state":"attached","current":true,"config":null,"pool":null,"ports":[{"namespace":"app","variant":null,"name":"PORT","port":[..]}],"leftovers":null,"resources":[],"hooks_due":null}}
 
 "#]]);
     sandbox

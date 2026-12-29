@@ -76,7 +76,7 @@
       "examples": ["main", "develop"]
     },
     "worktree_folder": {
-      "description": "The folder in which `wtctl lease` creates worktrees, relative to the root of the main checkout, with `/` between its parts. It may start with one or more `..`, and cannot be absolute, start with `~`, be the main checkout itself, or be in `.git` or `.wtctl`. Without this setting, it is `.wtctl/worktrees`, which git ignores. A folder in the repository belongs in `.gitignore`. After a change, the worktrees that are there stay where they are, and are used again. It belongs only in the root config.",
+      "description": "The folder in which `wtctl lease` creates worktrees, relative to the root of the main checkout, with `/` between its parts. It may start with one or more `..`, and cannot be absolute, start with `~`, be the main checkout itself, or be in `.git` or `.wtctl`. Without this setting, it is `.wtctl/local/worktrees`, which git ignores. A folder in the repository belongs in `.gitignore`. After a change, the worktrees that are there stay where they are, and are used again. It belongs only in the root config.",
       "type": ["string", "number", "boolean"],
       "minLength": 1,
       "not": {

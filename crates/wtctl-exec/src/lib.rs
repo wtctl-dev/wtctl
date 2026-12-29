@@ -93,6 +93,31 @@ pub async fn run_in(
         .await
 }
 
+/// Runs a program in `directory`, and waits for it to end. It has no input, and all that it
+/// prints goes to the standard error of this process. It gets the environment of this process,
+/// changed as `variables` says.
+pub async fn run_on_stderr<'a>(
+    program: &Path,
+    directory: &Path,
+    variables: impl IntoIterator<Item = (&'a str, Option<&'a OsStr>)>,
+) -> io::Result<ExitStatus> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this crate is where programs are started"
+    )]
+    let mut command = tokio::process::Command::new(program);
+    // A shell sets it when somebody changes the folder, and programs rely on it.
+    command.env("PWD", directory);
+    change_environment(command.as_std_mut(), variables);
+    command
+        .current_dir(directory)
+        .stdin(Stdio::null())
+        .stdout(io::stderr())
+        .stderr(Stdio::inherit())
+        .status()
+        .await
+}
+
 /// Runs a program that reads `input`, and waits for it to end. It gets the environment of
 /// this process, changed as `variables` says.
 pub async fn run_with_input(
@@ -137,7 +162,7 @@ pub async fn run_with_input(
 pub fn replace_with<'a>(
     program: &OsStr,
     args: &[OsString],
-    variables: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
+    variables: impl IntoIterator<Item = (&'a str, Option<&'a OsStr>)>,
 ) -> io::Error {
     #[expect(
         clippy::disallowed_methods,
@@ -152,7 +177,7 @@ pub fn replace_with<'a>(
 /// Sets each variable to its value, or removes it when it has none.
 fn change_environment<'a>(
     command: &mut Command,
-    variables: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
+    variables: impl IntoIterator<Item = (&'a str, Option<impl AsRef<OsStr>>)>,
 ) {
     for (name, value) in variables {
         match value {
@@ -166,6 +191,7 @@ fn change_environment<'a>(
 mod tests {
     use std::fs::File;
     use std::os::fd::AsRawFd;
+    use std::os::unix::process::ExitStatusExt;
 
     use rustix::io::{FdFlags, fcntl_setfd};
     use rustix::process::{Pid, getpgid};
@@ -235,6 +261,42 @@ mod tests {
         assert_eq!(output.status.code(), Some(3));
         assert_eq!(output.stdout, b"here\nadded removed\n");
         assert_eq!(output.stderr, b"wrong\n");
+    }
+
+    #[tokio::test]
+    async fn the_ways_in_which_a_program_file_can_end_differ() {
+        let directory = tempfile::tempdir().unwrap();
+        let run = async |name: &str, text: &str| {
+            let program = directory.path().join(name);
+            // If this process wrote the file, a test that starts a program at that moment could
+            // keep it open, and it could not be run.
+            let write = [
+                "-c",
+                "printf %s \"$1\" > \"$2\"; chmod +x \"$2\"",
+                "sh",
+                text,
+                name,
+            ];
+            let written = run_in(directory.path(), "sh", &write, &[]).await.unwrap();
+            assert!(written.status.success());
+            let variables = [("ADDED", Some(OsStr::new("added")))];
+            run_on_stderr(&program, directory.path(), variables).await
+        };
+
+        // It would wait here for good if it could read what this process can.
+        let script = "#!/bin/sh\ncat; test \"$ADDED $PWD\" = \"added $(pwd)\" && exit 3";
+        let ended = run("exit", script).await.unwrap();
+        assert_eq!((ended.code(), ended.signal()), (Some(3), None));
+        let ended = run("signal", "#!/bin/sh\nkill -9 $$").await.unwrap();
+        assert_eq!((ended.code(), ended.signal()), (None, Some(9)));
+
+        let failed = run("interpreter", "#!/no/such/program\n").await;
+        let failed = failed.unwrap_err();
+        assert!(!wtctl_platform::is_unknown_program(&failed), "{failed}");
+        if cfg!(target_os = "linux") {
+            let failed = run("text", "exit 0\n").await.unwrap_err();
+            assert!(wtctl_platform::is_unknown_program(&failed), "{failed}");
+        }
     }
 
     #[tokio::test]

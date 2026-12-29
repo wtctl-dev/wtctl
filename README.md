@@ -6,8 +6,8 @@ in parallel without colliding.
 
 > **Status: early development.** There is no release yet, and anything may
 > still change. The commands that this README shows work today in a wtctl that
-> you [build from source](#building-from-source). The list of what wtctl will
-> do also holds what is planned, such as hooks and golden copies.
+> you [build from source](#building-from-source). The [roadmap](#roadmap) also
+> holds what is planned.
 
 Website: [wtctl.dev](https://wtctl.dev)
 
@@ -33,17 +33,19 @@ stack.
   CLI never starts it for you. The CLI does the work you ask for, in your own
   shell. The environment of a deleted worktree stays listed until you remove it,
   because the server cannot tell a deleted worktree from one that was moved.
-- **Built-in adapters.** Each kind of resource has an adapter that can create,
-  clone and remove it. There is one for Postgres and one for Docker Compose.
+- **Built-in adapters.** Each kind of resource has an adapter that can create
+  and remove it. There is one for Postgres and one for Docker Compose.
 - **One project config.** A committed `wtctl.toml` or `wtctl.yaml` declares
-  resources, variables and hooks. In a monorepo, each app is a namespace with
+  resources and variables. In a monorepo, each app is a namespace with
   its own resources and variables, and can keep them in a config in its own
   folder.
 - **Managed variables.** wtctl owns every environment variable the app reads,
   so nothing is hard-coded. `wtctl exec` and `wtctl shell` supply them, and
   wtctl writes them into a file such as `.env` for tools that read one.
-- **Hooks.** Your own scripts run before and after wtctl creates an environment,
-  and before and after it destroys one.
+- **Hooks.** [Your own scripts](#hooks) run before and after wtctl creates an
+  environment, and before and after it destroys one. They migrate and seed a new database,
+  restore a saved copy of one, or do whatever else your project needs. They are
+  files in `.wtctl/hooks`, committed with your code.
 - **Leasing.** [`wtctl lease`](#worktrees-that-stay-warm) hands you a worktree
   from a pool, and creates one when none is free. Worktrees are reused, so
   dependencies and build caches stay warm.
@@ -99,9 +101,10 @@ wtctl rotate                                  # new passwords, same data
 wtctl detach                                  # removes the databases
 ```
 
-A database starts empty, so run your migrations with `wtctl exec`. Your app has
-to take the address from its variables. Besides `URL`, a database has `HOST`,
-`PORT`, `NAME`, `USER` and `PASSWORD`. If a framework names its test database
+A database starts empty. Migrate and seed it with `wtctl exec`, or let
+[hooks](#hooks) do it in every new worktree. Your app has to take the address from
+its variables. Besides `URL`, a database has `HOST`, `PORT`, `NAME`, `USER` and
+`PASSWORD`. If a framework names its test database
 itself, point it at the one that wtctl made. wtctl never deletes a database that
 your app created. It then leaves the role there too, and says so.
 
@@ -235,6 +238,181 @@ that is used. `${root.PORT}` is the default value everywhere, and
 its own `PORT`, the tests would run on the port of the app. `wtctl rotate`
 replaces the values of the app and of all its variants.
 
+## Hooks
+
+A new environment has empty databases. Hooks are scripts of your project that
+wtctl runs at the right moment, so that every worktree is ready to use. They are
+in `.wtctl/hooks`, in the folder of the app, and `wtctl init` creates a folder for
+each hook at the root:
+
+```
+.wtctl/hooks/
+  before-create/
+  after-create/
+    10-migrate.sh
+    20-seed.sh
+  before-destroy/
+  after-destroy/
+```
+
+| Hook | When it runs | What it is for |
+| --- | --- | --- |
+| `before-create` | Before `wtctl attach` or `wtctl lease` creates the resources | Writing a file that a container needs |
+| `after-create` | When the resources are ready and the env files are written | Migrating and seeding a database |
+| `before-destroy` | Before `wtctl detach` removes anything | Deleting what your steps have made elsewhere, such as a storage bucket |
+| `after-destroy` | When the environment is gone | Deleting files that a container has left in the worktree |
+
+Each file whose name starts with two digits and a hyphen is a step. The steps of a
+hook run one at a time, in the order of their names. A step can be in any
+language: its first line names the interpreter, and it has to be executable.
+wtctl ignores other files, such as a `lib.sh` that several steps use.
+
+```sh
+#!/bin/sh
+set -eu
+npm run migrate
+```
+
+```sh
+chmod +x .wtctl/hooks/after-create/10-migrate.sh
+wtctl validate                                          # lists the steps, and finds mistakes
+wtctl attach                                            # runs them, if they are due
+wtctl exec .wtctl/hooks/after-create/10-migrate.sh      # runs one step by hand
+```
+
+A new worktree has no installed dependencies, such as `node_modules`. If a step needs
+them, name their folder under `copy` in the config, as in `copy: [node_modules/]`, or
+install them in an earlier step, such as `05-install.sh`.
+
+Commit the steps. Every worktree runs those of its own branch, while the config
+is that of the base branch.
+
+A step runs in the folder of its app, with the variables that `wtctl exec` gives a
+program. For those of a variant, call `wtctl exec` in the step, as in
+`wtctl exec --variant test npm run migrate` for the database of the tests.
+
+**In a repository with several apps, name the app.** Without `--namespace`,
+`wtctl exec` uses the variables of the root namespace, also in the folder of another
+app and in a step of it. The step would then work on the database of the wrong app.
+For an app `api` in `apps/api`, this is right:
+
+```sh
+wtctl exec --namespace api --variant test npm run migrate            # in a step of api
+
+cd apps/api                                                          # to run a step by hand
+wtctl exec --namespace api .wtctl/hooks/after-create/10-migrate.sh
+```
+
+A step also has these variables:
+
+| Variable | Value |
+| --- | --- |
+| `WTCTL_HOOK` | The name of the hook, such as `after-create` |
+| `WTCTL_NEW_RESOURCES` | Only in `after-create`: the resources of the app that are new since the hooks last succeeded, such as `dev test` |
+| `WTCTL_ENVIRONMENT` | The ID of the environment |
+| `WTCTL_WORKTREE` | The folder of the worktree |
+| `WTCTL_MAIN_CHECKOUT` | The folder of the main checkout |
+| `WTCTL_BRANCH` | The branch, if the worktree is on one |
+
+In `before-create`, a variable that needs a resource which is not there yet is not
+set. In `after-destroy`, wtctl gives a step none of the app's variables, because
+the environment is gone.
+
+### When hooks run again
+
+The create hooks of an app are due until all of their steps have succeeded in one
+`wtctl attach`, also in a worktree that was attached before the app had hooks. They
+run again, from the first step, when wtctl creates or rebuilds a resource of that
+app, and in every new lease. A step that you add later does not run by itself
+where the hooks have already succeeded. Run it there with `wtctl exec`.
+
+What a step that fails does depends on the hook:
+
+- **`before-create` and `after-create`:** `wtctl attach` stops and fails. The
+  environment stays. Correct the step and run `wtctl attach` again, which starts
+  from the first step.
+- **`before-destroy`:** `wtctl detach` stops, and removes nothing. The next one
+  starts from the first step.
+- **`after-destroy`:** there is only a warning, because the environment is gone.
+
+`--no-hooks` makes `wtctl attach`, `wtctl lease` or `wtctl detach` run no hooks this
+once. Create hooks stay due, and the next `wtctl attach` runs them. What a destroy
+hook would have deleted stays behind. `wtctl cleanup` never runs hooks, because the
+worktree is gone.
+
+### Every step has to be safe to run twice
+
+This means two things: **the second run succeeds, and it does not destroy data that
+somebody has worked with.** wtctl cannot check it, and a step that breaks the rule
+does harm in two cases:
+
+- A later step fails. The next `wtctl attach` runs the earlier ones again, on a
+  database that they have already changed.
+- One of two databases is rebuilt. All steps of the app run, also those for the
+  other database, which may hold weeks of work.
+
+| What a step does | How it stays safe |
+| --- | --- |
+| Migrates | The migration tool records what it has run. Do not use a command that resets the database |
+| Seeds | It inserts only what is missing, as with `ON CONFLICT (email) DO NOTHING`, and deletes nothing first. A seed that cannot do this runs only while its tables are empty, and in one transaction |
+| Restores a dump | Only into an empty database, and in one transaction |
+| Creates something | It looks first, or uses a command such as `mkdir -p` |
+| Deletes something | It succeeds when that is gone already, as `rm -f` does |
+
+Run each new step twice with `wtctl exec` before you commit it. A step of a destroy
+hook really deletes, so run the step that creates the thing again afterwards.
+
+A seed, as `after-create/20-seed.sh`. The column in `ON CONFLICT` has to be unique,
+so that the database can tell which rows are there. Without `ON_ERROR_STOP`, `psql`
+would report success even when a statement fails:
+
+```sh
+#!/bin/sh
+set -eu
+psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 <<'SQL'
+INSERT INTO users (email, name) VALUES
+  ('ada@example.com', 'Ada'),
+  ('grace@example.com', 'Grace')
+ON CONFLICT (email) DO NOTHING;
+SQL
+```
+
+A dump that all worktrees share, as `after-create/05-restore.sh`. It comes before
+the migrations, because the database is no longer empty after them:
+
+```sh
+#!/bin/sh
+set -eu
+tables=$(psql "$DATABASE_URL" -XAtc \
+  "select count(*) from pg_tables where schemaname = 'public'")
+if [ "$tables" = 0 ]; then
+  pg_restore --single-transaction --no-owner \
+    -d "$DATABASE_URL" "$HOME/.cache/shop/golden.dump"
+fi
+```
+
+With one transaction, a restore that is cut short leaves no tables, and the next
+run starts over. Without it, the next run would take a part of the dump for all of
+it. If your app keeps its tables in another schema than `public`, change the
+condition. Do not delete the dump in a destroy hook, because other worktrees need
+it.
+
+A folder that the app needs, as `before-create/10-folders.sh`:
+
+```sh
+#!/bin/sh
+set -eu
+mkdir -p data/uploads
+```
+
+And its counterpart, as `after-destroy/10-folders.sh`:
+
+```sh
+#!/bin/sh
+set -eu
+rm -rf data
+```
+
 ## Worktrees that stay warm
 
 `wtctl attach` works in a worktree that you or a tool created. With
@@ -259,7 +437,7 @@ wtctl never deletes your work. A worktree with uncommitted changes, or with
 commits that are on no branch, is not handed out until you have dealt with them.
 To delete a free worktree, use `git worktree remove`.
 
-The worktrees are in `.wtctl/worktrees` in the main checkout. This has two
+The worktrees are in `.wtctl/local/worktrees` in the main checkout. This has two
 consequences:
 
 - **`git clean -ffdx` in the main checkout deletes all of them, with their
@@ -315,7 +493,7 @@ The order is planned and may change. The
 | Phase | What it delivers |
 | --- | --- |
 | 1. Core | The server with its registry and encrypted vault, environments attached to worktrees, the project config with namespaces, managed variables, ports and names, cache copying, the CLI, the agent skill, and a Postgres adapter. |
-| 2. Leasing, hooks, golden copies and namespace subsets | Reusable worktrees with `wtctl lease`. Your own scripts when an environment is created and destroyed. Cloning a database from a saved copy, and attaching only some of a monorepo's namespaces. |
+| 2. Leasing, hooks and namespace subsets | Reusable worktrees with `wtctl lease`. Your own scripts when an environment is created and destroyed. Attaching only some of a monorepo's namespaces. |
 | 3. Docker and Compose | Per-environment containers and Docker Compose projects. |
 | 4. Unattended work | Taking back worktrees whose session ended, and suspending and releasing idle environments. |
 

@@ -3,7 +3,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use wtctl_model::{Id, WORKTREE_FOLDER as FOLDER};
+use wtctl_model::{Id, LOCAL_FOLDER, WORKTREE_FOLDER};
 
 use super::error::Error;
 
@@ -57,9 +57,7 @@ impl Claim {
 }
 
 pub(super) fn read(root: &Path) -> Result<Claim, Error> {
-    let folder = root.join(FOLDER);
-    let path = folder.join(FILE);
-    refuse_link(&folder)?;
+    let path = locate(root)?.join(FILE);
     refuse_link(&path)?;
     let (text, number) = match read_numbered(&path) {
         Ok(read) => read,
@@ -75,6 +73,14 @@ pub(super) fn read(root: &Path) -> Result<Claim, Error> {
         },
         Err(_) => Claim::NoEnvironment,
     })
+}
+
+/// The path of the folder, whether or not it is there. Neither it nor the one around it is a link.
+pub(super) fn locate(root: &Path) -> Result<PathBuf, Error> {
+    refuse_link(&root.join(WORKTREE_FOLDER))?;
+    let folder = root.join(LOCAL_FOLDER);
+    refuse_link(&folder)?;
+    Ok(folder)
 }
 
 /// A repository can hold links, and can come from anybody. Through one, wtctl
@@ -100,34 +106,80 @@ pub(super) fn read_numbered(path: &Path) -> io::Result<(Vec<u8>, u64)> {
 
 /// Makes sure that the folder is there and that git ignores it, and returns its path.
 pub(super) fn open(root: &Path) -> Result<PathBuf, Error> {
-    let (folder, is_new) = create(root)?;
-    match new_attempt().and_then(|attempt| ignore(&folder, &attempt)) {
-        Ok(()) => Ok(folder),
+    let folder = Folder::create(root)?;
+    match new_attempt().and_then(|attempt| ignore(&folder.path, &attempt)) {
+        Ok(()) => Ok(folder.path),
         Err(error) => {
-            if is_new {
-                remove_unused(&folder);
-            }
-            Err(failed("write to", folder, error))
+            folder.take_back();
+            Err(failed("write to", folder.path, error))
         }
     }
 }
 
-/// Creates the folder if it is missing, and returns its path and whether it was.
-fn create(root: &Path) -> Result<(PathBuf, bool), Error> {
-    let folder = root.join(FOLDER);
-    refuse_link(&folder)?;
-    match fs::create_dir(&folder) {
-        Ok(()) => Ok((folder, true)),
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok((folder, false)),
-        Err(error) => Err(failed("create", folder, error)),
+/// The folder, and what this command has created of it.
+struct Folder {
+    path: PathBuf,
+    is_new: bool,
+    /// The one around it, in which the project can have files.
+    outer: PathBuf,
+    is_new_outer: bool,
+}
+
+impl Folder {
+    /// Creates what is missing.
+    fn create(root: &Path) -> Result<Self, Error> {
+        let path = locate(root)?;
+        let outer = root.join(WORKTREE_FOLDER);
+        let is_new_outer = create_if_missing(&outer)?;
+        match create_if_missing(&path) {
+            Ok(is_new) => Ok(Self {
+                path,
+                is_new,
+                outer,
+                is_new_outer,
+            }),
+            Err(error) => {
+                if is_new_outer {
+                    remove_empty(&outer);
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// Removes what this command has created, unless another one has put something in it since.
+    fn take_back(&self) {
+        if self.is_new {
+            remove_unused(&self.path);
+        }
+        if self.is_new_outer {
+            remove_empty(&self.outer);
+        }
+    }
+}
+
+/// Returns whether the folder was missing.
+fn create_if_missing(folder: &Path) -> Result<bool, Error> {
+    match fs::create_dir(folder) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(failed("create", folder.to_owned(), error)),
     }
 }
 
 /// Removes the folder, if it is there. What belongs to the pool stays, and git goes on ignoring
-/// it.
+/// it. What belongs to the project stays too.
 pub(super) fn remove(root: &Path) -> Result<(), Error> {
-    let folder = root.join(FOLDER);
-    remove_all_but_the_pool(&folder).map_err(|error| failed("remove", folder, error))
+    let folder = locate(root)?;
+    remove_all_but_the_pool(&folder).map_err(|error| failed("remove", folder, error))?;
+    remove_empty(&root.join(WORKTREE_FOLDER));
+    Ok(())
+}
+
+/// Removes the folder around that of wtctl, unless something is in it. It does not look first,
+/// so a file that the project gets in the meantime is safe.
+fn remove_empty(outer: &Path) {
+    let _ = fs::remove_dir(outer);
 }
 
 fn remove_all_but_the_pool(folder: &Path) -> io::Result<()> {
@@ -155,9 +207,7 @@ fn remove_all_but_the_pool(folder: &Path) -> io::Result<()> {
 /// finished, it has another name, so that nobody reads half of it.
 pub(super) struct Draft {
     root: PathBuf,
-    folder: PathBuf,
-    /// The folder was not there before.
-    is_new_folder: bool,
+    folder: Folder,
     file: File,
     path: PathBuf,
     attempt: String,
@@ -165,27 +215,24 @@ pub(super) struct Draft {
 
 impl Draft {
     pub(super) fn create(root: &Path) -> Result<Self, Error> {
-        let (folder, is_new_folder) = create(root)?;
+        let folder = Folder::create(root)?;
         let start = || {
             let attempt = new_attempt()?;
-            ignore(&folder, &attempt)?;
-            let path = folder.join(format!("{FILE}.{attempt}"));
+            ignore(&folder.path, &attempt)?;
+            let path = folder.path.join(format!("{FILE}.{attempt}"));
             Ok((File::create_new(&path)?, path, attempt))
         };
         match start() {
             Ok((file, path, attempt)) => Ok(Self {
                 root: root.to_owned(),
                 folder,
-                is_new_folder,
                 file,
                 path,
                 attempt,
             }),
             Err(error) => {
-                if is_new_folder {
-                    remove_unused(&folder);
-                }
-                Err(failed("write to", folder, error))
+                folder.take_back();
+                Err(failed("write to", folder.path, error))
             }
         }
     }
@@ -199,7 +246,7 @@ impl Draft {
     pub(super) fn finish(mut self, environment: &str, config: Option<&Path>) -> Result<(), Error> {
         self.write(environment, config).map_err(|error| {
             self.discard();
-            failed("write", self.folder.join(FILE), error)
+            failed("write", self.folder.path.join(FILE), error)
         })
     }
 
@@ -213,15 +260,13 @@ impl Draft {
         self.file.write_all(&serde_json::to_vec(&content)?)?;
         // Some file systems report a full disk only now.
         self.file.sync_all()?;
-        fs::rename(&self.path, self.folder.join(FILE))
+        fs::rename(&self.path, self.folder.path.join(FILE))
     }
 
     /// Leaves the worktree as it was.
     pub(super) fn discard(&self) {
         let _ = fs::remove_file(&self.path);
-        if self.is_new_folder {
-            remove_unused(&self.folder);
-        }
+        self.folder.take_back();
     }
 }
 
@@ -292,7 +337,7 @@ mod tests {
         let claim = read(root.path()).unwrap();
         assert_eq!(claim, environment(None));
 
-        let names = fs::read_dir(root.path().join(FOLDER)).unwrap();
+        let names = fs::read_dir(root.path().join(LOCAL_FOLDER)).unwrap();
         assert_eq!(names.count(), 2, "the draft is still there");
     }
 
@@ -320,8 +365,8 @@ mod tests {
     fn a_copied_folder_is_told_from_the_original() {
         let root = attached();
         let copy = tempfile::tempdir().unwrap();
-        fs::create_dir(copy.path().join(FOLDER)).unwrap();
-        let [from, to] = [&root, &copy].map(|r| r.path().join(FOLDER).join(FILE));
+        fs::create_dir_all(copy.path().join(LOCAL_FOLDER)).unwrap();
+        let [from, to] = [&root, &copy].map(|r| r.path().join(LOCAL_FOLDER).join(FILE));
         fs::copy(from, to).unwrap();
 
         assert_eq!(read(copy.path()).unwrap(), Claim::Copied);
@@ -337,29 +382,29 @@ mod tests {
         second.finish(ID, None).unwrap();
         let claim = read(root.path()).unwrap();
         assert_eq!(claim, environment(None));
-        assert!(root.path().join(FOLDER).join(IGNORE).exists());
+        assert!(root.path().join(LOCAL_FOLDER).join(IGNORE).exists());
 
         remove(root.path()).unwrap();
         Draft::create(root.path()).unwrap().discard();
-        assert!(!root.path().join(FOLDER).exists());
+        assert!(!root.path().join(WORKTREE_FOLDER).exists());
     }
 
     #[test]
     fn what_an_interrupted_copy_has_left_does_not_keep_the_folder() {
         let root = attached();
-        let closed = root.path().join(FOLDER).join("copies/0");
+        let closed = root.path().join(LOCAL_FOLDER).join("copies/0");
         fs::create_dir_all(&closed).unwrap();
         fs::write(closed.join("file"), "").unwrap();
         fs::set_permissions(&closed, fs::Permissions::from_mode(0o555)).unwrap();
 
         remove(root.path()).unwrap();
-        assert!(!root.path().join(FOLDER).exists());
+        assert!(!root.path().join(WORKTREE_FOLDER).exists());
     }
 
     #[test]
     fn what_belongs_to_the_pool_stays() {
         let names = |root: &Path| {
-            let entries = fs::read_dir(root.join(FOLDER)).unwrap();
+            let entries = fs::read_dir(root.join(LOCAL_FOLDER)).unwrap();
             let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
             let mut names: Vec<_> = names.collect();
             names.sort();
@@ -367,7 +412,7 @@ mod tests {
         };
         for kept in OF_THE_POOL {
             let root = attached();
-            let folder = root.path().join(FOLDER);
+            let folder = root.path().join(LOCAL_FOLDER);
             fs::create_dir_all(folder.join("copies/0")).unwrap();
             fs::create_dir(folder.join(kept)).unwrap();
             fs::write(folder.join(kept).join("file"), "mine").unwrap();
@@ -384,14 +429,40 @@ mod tests {
     }
 
     #[test]
+    fn what_belongs_to_the_project_stays() {
+        let root = tempfile::tempdir().unwrap();
+        let outer = root.path().join(WORKTREE_FOLDER);
+        // Only the project decides what git ignores there.
+        let files = ["hooks/README.md", ".gitignore"].map(|name| outer.join(name));
+        fs::create_dir_all(outer.join("hooks")).unwrap();
+        for file in &files {
+            fs::write(file, "mine").unwrap();
+        }
+        let assert_only_they_are_left = || {
+            assert!(!root.path().join(LOCAL_FOLDER).exists());
+            for file in &files {
+                assert_eq!(fs::read_to_string(file).unwrap(), "mine");
+            }
+        };
+
+        let draft = Draft::create(root.path()).unwrap();
+        draft.finish(ID, None).unwrap();
+        remove(root.path()).unwrap();
+        assert_only_they_are_left();
+
+        Draft::create(root.path()).unwrap().discard();
+        assert_only_they_are_left();
+    }
+
+    #[test]
     fn nothing_is_written_through_a_link() {
         let root = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
         let mine = outside.path().join("mine");
         fs::write(&mine, "mine").unwrap();
-        let folder = root.path().join(FOLDER);
+        let folder = root.path().join(LOCAL_FOLDER);
 
-        fs::create_dir(&folder).unwrap();
+        fs::create_dir_all(&folder).unwrap();
         symlink(&mine, folder.join(IGNORE)).unwrap();
         let draft = Draft::create(root.path()).unwrap();
         draft.finish(ID, None).unwrap();
@@ -402,11 +473,17 @@ mod tests {
         symlink(&mine, folder.join(FILE)).unwrap();
         assert!(read(root.path()).is_err());
 
-        fs::remove_dir_all(&folder).unwrap();
-        symlink(outside.path(), &folder).unwrap();
-        assert!(read(root.path()).is_err());
-        assert!(Draft::create(root.path()).is_err());
-        assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 1);
+        for linked in [LOCAL_FOLDER, WORKTREE_FOLDER] {
+            let linked = root.path().join(linked);
+            fs::remove_dir_all(&linked).unwrap();
+            symlink(outside.path(), &linked).unwrap();
+            assert!(read(root.path()).is_err());
+            assert!(Draft::create(root.path()).is_err());
+            assert!(remove(root.path()).is_err());
+            assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 1);
+            fs::remove_file(&linked).unwrap();
+            fs::create_dir(&linked).unwrap();
+        }
     }
 
     #[test]
@@ -414,9 +491,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         assert_eq!(read(root.path()).unwrap(), Claim::NoEnvironment);
 
-        fs::create_dir(root.path().join(FOLDER)).unwrap();
+        fs::create_dir_all(root.path().join(LOCAL_FOLDER)).unwrap();
         for text in ["", "{\"id\":", "{\"id\":\"../../x\",\"inode\":1}"] {
-            fs::write(root.path().join(FOLDER).join(FILE), text).unwrap();
+            fs::write(root.path().join(LOCAL_FOLDER).join(FILE), text).unwrap();
             assert_eq!(read(root.path()).unwrap(), Claim::NoEnvironment, "{text}");
         }
     }

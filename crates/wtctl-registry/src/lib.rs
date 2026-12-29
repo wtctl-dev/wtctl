@@ -6,6 +6,7 @@
 
 mod environment;
 mod generated_value;
+mod hooks;
 mod layout;
 mod renewal;
 mod resource;
@@ -254,7 +255,7 @@ mod tests {
         let created = fs::read(&path).unwrap();
 
         let registry = testing::open(dir.path()).await;
-        assert_eq!(registry.layout(), 8);
+        assert_eq!(registry.layout(), 9);
         assert_eq!(fs::read(&path).unwrap(), created);
     }
 

@@ -3,6 +3,7 @@
 //! All printing happens here, in `output`. This module never uses `server`:
 //! what the two share lives in `orchestrator` and `protocol`.
 
+mod about;
 mod args;
 mod attach;
 mod auto_start;
@@ -12,6 +13,7 @@ mod config;
 mod confirm;
 mod copies;
 mod detach;
+mod detach_lock;
 mod env;
 mod env_files;
 mod environments;
@@ -19,6 +21,7 @@ mod error;
 mod exec;
 mod folder;
 mod git;
+mod hooks;
 mod init;
 mod lease;
 mod output;
@@ -81,16 +84,24 @@ pub(crate) async fn run(args: &[OsString]) -> Outcome {
             even_a_copy,
             config,
             default_config,
+            hooks,
         } => {
-            let attached = attach::attach(even_a_copy, config.as_deref(), default_config);
+            let attached = attach::attach(even_a_copy, config.as_deref(), default_config, hooks);
             report_with_warnings(attached.await, Attach::warnings, format)
         }
-        Command::Lease { branch, from } => {
-            let leased = lease::lease(&branch, from.as_deref());
+        Command::Lease {
+            branch,
+            from,
+            hooks,
+        } => {
+            let leased = lease::lease(&branch, from.as_deref(), hooks);
             report_with_warnings(leased.await, Lease::warnings, format)
         }
-        Command::Detach { confirmation } => {
-            let detached = detach::detach(confirmation);
+        Command::Detach {
+            confirmation,
+            no_hooks,
+        } => {
+            let detached = detach::detach(confirmation, args::Hooks { no_hooks });
             report_with_warnings(detached.await, Detach::warnings, format)
         }
         Command::Cleanup {

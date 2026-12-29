@@ -35,11 +35,11 @@ it is the config in force for this worktree
         .wtctl_in(&project, &["validate", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"config":"[DIR]/app/wtctl.yaml","namespaces":[{"name":"root","path":"."}],"in_force":"[DIR]/app/wtctl.yaml","in_force_error":null}}
+{"schema_version":1,"data":{"config":"[DIR]/app/wtctl.yaml","namespaces":[{"name":"root","path":"."}],"in_force":"[DIR]/app/wtctl.yaml","in_force_error":null,"hooks":[]}}
 
 "#]]);
     let changes = sandbox.git(&project, &["status", "--porcelain"]);
-    assert_eq!(changes, "?? wtctl.yaml\n");
+    assert_eq!(changes, "?? .wtctl/\n?? wtctl.yaml\n");
 }
 
 /// Rules that are broken, settings that wtctl does not know and folders that

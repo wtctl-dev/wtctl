@@ -89,6 +89,59 @@ hello
         .stderr_eq(str![""]);
 }
 
+/// What the program is told about the worktree is not for `env`, and not for env files.
+#[test]
+fn a_program_knows_its_worktree() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.repository("shop", "main");
+    fs::write(
+        project.join("wtctl.yaml"),
+        "project: w8n3r6ty\nbase_branch: main\nnamespace: root\nvariables: {A: 1}\n\
+         env_files: [.env]\n",
+    )
+    .unwrap();
+    sandbox.commit(&project);
+    let bare = ["clone", "--quiet", "--bare", "shop", "bare"];
+    sandbox.git(&sandbox.path, &bare);
+    let bare = sandbox.path.join("bare");
+    for (repository, args) in [
+        (&project, ["-b", "login-page", "../linked"].as_slice()),
+        (&project, &["--detach", "../detached"]),
+        (&bare, &["-b", "of-bare", "../of-bare"]),
+    ] {
+        let args = [&["worktree", "add", "--quiet"], args].concat();
+        sandbox.git(repository, &args);
+    }
+
+    let shown = |folder: &str| {
+        let worktree = sandbox.path.join(folder);
+        sandbox.wtctl_in(&worktree, &["attach"]).code(0);
+        let file = fs::read_to_string(worktree.join(".env")).unwrap();
+        assert!(!file.contains("WTCTL_"), "{file}");
+        let printed = sandbox.wtctl_in(&worktree, &["env"]).code(0);
+        printed.stdout_eq("A=1\n");
+
+        let script = "echo \"${#WTCTL_ENVIRONMENT} ${WTCTL_WORKTREE-none} \
+                      ${WTCTL_MAIN_CHECKOUT-none} ${WTCTL_BRANCH-none}\"";
+        let args = ["exec", "/bin/sh", "-c", script];
+        let exec = sandbox.wtctl_command(&worktree, &args);
+        // Those of the worktree that the caller is in do not count here.
+        let exec = exec.env("WTCTL_BRANCH", "stray");
+        let exec = exec.env("WTCTL_MAIN_CHECKOUT", "stray").assert().code(0);
+        String::from_utf8(exec.get_output().stdout.clone()).unwrap()
+    };
+    let path = |folder: &str| sandbox.path.join(folder).display().to_string();
+    let main = path("shop");
+    assert_eq!(shown("shop"), format!("8 {main} {main} main\n"));
+    let linked = path("linked");
+    assert_eq!(shown("linked"), format!("8 {linked} {main} login-page\n"));
+    let detached = path("detached");
+    assert_eq!(shown("detached"), format!("8 {detached} {main} none\n"));
+    let of_bare = path("of-bare");
+    assert_eq!(shown("of-bare"), format!("8 {of_bare} none of-bare\n"));
+}
+
 #[test]
 fn flags_after_the_program_are_not_those_of_wtctl() {
     let sandbox = Sandbox::new();

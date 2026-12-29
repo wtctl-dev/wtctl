@@ -180,6 +180,23 @@ async fn carry_out(request: Request, registry: &Registry) -> Result<Found, Chang
         Request::ReadResources { environment } => {
             found.resources = registry.read_resources(environment).await?;
         }
+        Request::ReadHooks { environment } => {
+            found.finished_hooks = registry.finished_hooks(environment).await?;
+        }
+        Request::BeginHooks {
+            environment,
+            namespace,
+        } => {
+            registry.begin_hooks(environment, namespace).await?;
+        }
+        Request::FinishHooks {
+            environment,
+            namespace,
+            resources,
+        } => {
+            let finished = registry.finish_hooks(environment, namespace, resources);
+            finished.await?;
+        }
     }
     Ok(found)
 }

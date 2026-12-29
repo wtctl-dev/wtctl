@@ -3,6 +3,7 @@ use std::fmt;
 use serde::Serialize;
 
 use super::error::Error;
+use super::hooks::{self, ListedStep};
 use super::{config, folder, git};
 
 #[derive(Serialize)]
@@ -15,6 +16,8 @@ pub(super) struct Valid {
     /// Why the commands cannot use it. It does not concern the config that was
     /// checked, which may be the correction.
     in_force_error: Option<Error>,
+    /// They are in the order in which they run.
+    hooks: Vec<ListedStep>,
     #[serde(skip)]
     differs: bool,
 }
@@ -31,6 +34,8 @@ pub(super) async fn validate() -> Result<Valid, Error> {
     let chosen = claim.config();
     let config = wtctl_config::validate(&root, chosen, git::is_repository, &config::kinds())
         .map_err(|error| config::not_on_disk(error, chosen))?;
+
+    let hooks = hooks::validate(&root, &config).await?;
 
     let on_branch = match chosen {
         Some(_) => Ok(None),
@@ -51,6 +56,7 @@ pub(super) async fn validate() -> Result<Valid, Error> {
         in_force,
         differs: matches!(read, Ok(false)),
         in_force_error: read.err(),
+        hooks,
         config: config.file,
         namespaces: config
             .namespaces
@@ -68,6 +74,9 @@ impl fmt::Display for Valid {
         write!(f, "{} is valid", self.config)?;
         for Namespace { name, path } in &self.namespaces {
             write!(f, "\nnamespace {name} has the folder {path}")?;
+        }
+        for step in &self.hooks {
+            write!(f, "\n{step}")?;
         }
         let in_force = self.in_force.as_deref();
         let name = in_force.unwrap_or("the config on the base branch");

@@ -551,8 +551,8 @@ fn a_value_for_the_environment_needs_one_and_a_name() {
     fails(&project, "not_attached");
     sandbox.attach(&project);
     // The number of the file tells a copy from the original.
-    fs::create_dir(linked.join(".wtctl")).unwrap();
-    let file = ".wtctl/environment.json";
+    fs::create_dir_all(linked.join(".wtctl/local")).unwrap();
+    let file = ".wtctl/local/environment.json";
     fs::copy(project.join(file), linked.join(file)).unwrap();
     fails(&linked, "worktree_copied");
 
@@ -599,7 +599,7 @@ warning: the vault has no value STRIPE_KEY; store it with `wtctl vault set STRIP
         .wtctl_in(&linked, &["attach", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktree":"[DIR]/linked","environment":"[..]","created":true,"config":null,"warnings":[{"name":"MAIL_TOKEN","message":"the vault has no value MAIL_TOKEN; store it with `wtctl vault set MAIL_TOKEN`"},{"name":"STRIPE_KEY","message":"the vault has no value STRIPE_KEY; store it with `wtctl vault set STRIPE_KEY`"}],"resources":[],"copies":[],"env_files":[]}}
+{"schema_version":1,"data":{"worktree":"[DIR]/linked","environment":"[..]","created":true,"config":null,"warnings":[{"name":"MAIL_TOKEN","message":"the vault has no value MAIL_TOKEN; store it with `wtctl vault set MAIL_TOKEN`"},{"name":"STRIPE_KEY","message":"the vault has no value STRIPE_KEY; store it with `wtctl vault set STRIPE_KEY`"}],"resources":[],"copies":[],"env_files":[],"hooks":[]}}
 
 "#]])
         .stderr_eq(str![""]);
@@ -620,7 +620,7 @@ warning: the vault has no value MAIL_TOKEN; store it with `wtctl vault set MAIL_
         .wtctl_in(&linked, &["attach", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktree":"[DIR]/linked","environment":"[..]","created":false,"config":null,"warnings":[{"name":"MAIL_TOKEN","message":"the vault has no value MAIL_TOKEN; store it with `wtctl vault set MAIL_TOKEN`"}],"resources":[],"copies":[],"env_files":[]}}
+{"schema_version":1,"data":{"worktree":"[DIR]/linked","environment":"[..]","created":false,"config":null,"warnings":[{"name":"MAIL_TOKEN","message":"the vault has no value MAIL_TOKEN; store it with `wtctl vault set MAIL_TOKEN`"}],"resources":[],"copies":[],"env_files":[],"hooks":[]}}
 
 "#]]);
 }

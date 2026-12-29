@@ -55,7 +55,8 @@ pub(super) enum Command {
     /// Print the version of wtctl
     Version,
 
-    /// Create the project config, `wtctl.yaml`, at the root of the worktree
+    /// Create the project config, `wtctl.yaml`, and the folders of the hooks, at
+    /// the root of the worktree
     Init {
         /// The branch that new work starts from. Without it, this is the
         /// default branch of `origin`, or `main` when git knows none
@@ -78,6 +79,9 @@ pub(super) enum Command {
         /// Make this worktree use the config on the base branch again
         #[arg(long, conflicts_with = "config")]
         default_config: bool,
+
+        #[command(flatten)]
+        hooks: Hooks,
     },
 
     /// Get another worktree, on a branch and with an environment
@@ -97,6 +101,9 @@ pub(super) enum Command {
         /// it, that is the base branch
         #[arg(long, value_name = "BRANCH")]
         from: Option<String>,
+
+        #[command(flatten)]
+        hooks: Hooks,
     },
 
     /// Remove the environment of the current worktree
@@ -104,12 +111,21 @@ pub(super) enum Command {
     /// It lists what goes with the environment, and asks first. Without a terminal to ask
     /// on, it needs `--yes`.
     ///
+    /// It runs the `before-destroy` hooks of the project while everything is still there, and
+    /// removes nothing when one of them fails. When the environment is gone, it runs the
+    /// `after-destroy` hooks.
+    ///
     /// A worktree that `wtctl lease` has created is then free for the next lease, without a
     /// branch. With unfinished work in it, such as uncommitted changes, it stays as it is, and
     /// is not handed out.
     Detach {
         #[command(flatten)]
         confirmation: Confirmation,
+
+        /// Run no hooks, such as when one of them is broken. What they would have cleaned up
+        /// stays behind
+        #[arg(long)]
+        no_hooks: bool,
     },
 
     /// Remove environments by their IDs, such as those of deleted worktrees
@@ -215,6 +231,15 @@ pub(super) struct Confirmation {
     /// Do not ask, and go on
     #[arg(short, long)]
     pub(super) yes: bool,
+}
+
+// Every command that runs create hooks has it.
+#[derive(Clone, Copy, Args)]
+pub(super) struct Hooks {
+    /// Run no hooks this time. Those that are due stay so, and the next `wtctl attach` runs
+    /// them
+    #[arg(long)]
+    pub(super) no_hooks: bool,
 }
 
 // Whose variables a command gives to somebody.

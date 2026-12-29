@@ -17,7 +17,7 @@ use serde_json::Value;
 use snapbox::cmd::{Command, OutputAssert, cargo_bin};
 use wtctl_model::Id;
 
-use sandbox::{Sandbox, Server};
+use sandbox::{Sandbox, Server, write_program};
 
 const IMAGE: &str = "busybox:1.37";
 const OLDER_IMAGE: &str = "busybox:1.36";
@@ -349,6 +349,40 @@ fn services_live_as_long_as_their_environment() {
     }
     world.assert_nothing_is_left();
     assert_eq!(of_developer(), before);
+}
+
+#[test]
+fn the_containers_are_gone_when_a_step_of_after_destroy_runs() {
+    let compose = format!(
+        "services:\n  app: {}\n",
+        sleeper(", volumes: ['./data:/data']")
+    );
+    let world = World::new("", "", &compose);
+    fs::create_dir(world.project.join("data")).unwrap();
+    // The sandbox has only `git` and `docker` on its `PATH`.
+    let script = format!(
+        "set -e\n\
+         docker container ls --all --quiet --filter 'label={LABEL}' \\\n  \
+         --filter \"volume=$PWD/data\" > \"../$WTCTL_HOOK\"\n\
+         [ \"$WTCTL_HOOK\" = before-destroy ] || /bin/rm -r data\n"
+    );
+    for hook in ["before-destroy", "after-destroy"] {
+        let step = format!(".wtctl/hooks/{hook}/10-look");
+        write_program(&world.project.join(step), &script);
+    }
+
+    world.wtctl(&["attach"]).code(0);
+    let detached = world.wtctl(&["detach", "--yes"]).code(0);
+    assert!(
+        !stderr(&detached).contains("warning"),
+        "{}",
+        stderr(&detached)
+    );
+    let seen = |hook: &str| fs::read_to_string(world.sandbox.path.join(hook)).unwrap();
+    assert_eq!(seen("before-destroy").lines().count(), 1);
+    assert_eq!(seen("after-destroy"), "");
+    assert!(!world.project.join("data").exists());
+    world.assert_nothing_is_left();
 }
 
 #[test]

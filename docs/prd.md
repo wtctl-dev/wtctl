@@ -80,10 +80,10 @@ Out of scope, in addition to the list in
 - **Adopting existing resources.** wtctl never takes over a database or
   container it did not create, including the ones a developer already uses in
   the main checkout.
-- **Moving data.** wtctl does not copy a developer's existing data into a new
-  environment. The documentation shows how to do it.
-- **Replicating a broker or a cache.** wtctl does not copy the data of a
-  message broker or a cache between environments (see RES-9).
+- **Moving data.** wtctl does not copy data into a new environment: not that of
+  a developer, not a saved "golden" copy of a database, and not that of a
+  message broker or a cache. What a new environment needs differs from project
+  to project, so the project's hooks do it. The documentation shows how.
 - **Usage reporting.** wtctl sends nothing to anyone (see section 8).
 
 ## 4. How wtctl is used
@@ -91,17 +91,19 @@ Out of scope, in addition to the list in
 ### Setting up a project
 
 1. The developer runs `wtctl init`. It writes a starter project config, with
-   the ID of the project.
-2. The developer edits the config: which resources the project needs, which
-   variables the app reads, and, from phase 2, which hooks to run.
+   the ID of the project. From phase 2, it also creates a folder for each hook
+   in `.wtctl/hooks`.
+2. The developer edits the config: which resources the project needs, and which
+   variables the app reads. From phase 2, they also put the scripts that fill a
+   new environment into the folders of the hooks.
 3. The developer changes the app's own configuration to read those variables
    and nothing else. No port, database name or password stays hard-coded.
 4. The developer stores any values only they have, such as a third-party API
    key, in the vault.
 5. The developer runs `wtctl attach` in the main checkout. The main checkout
    gets its own environment, with new resources.
-6. The config is committed. A teammate who clones the repository runs step 4
-   and step 5 only.
+6. The config and the hooks are committed. A teammate who clones the repository
+   runs step 4 and step 5 only.
 
 Each developer also runs `wtctl skill install` once on a machine. It teaches
 the coding agents there to use wtctl, in every project.
@@ -147,26 +149,26 @@ A worktree that another tool created is not leased. It gets its environment with
 | Base branch | The branch that new work starts from, named in the project config. |
 | Environment | Everything wtctl sets up for one worktree: its resources, ports and variables. A worktree has at most one. |
 | Resource | Something that an environment owns and that an adapter creates and removes, such as a database or a container. A port is a generated value, and a cache directory is a copied folder. |
-| Adapter | A built-in module that creates, clones and removes one kind of resource. |
+| Adapter | A built-in module that creates, renews and removes one kind of resource. |
 | Namespace | A named group of resources and variables inside an environment, usually one per app in the repository. |
 | Generator | What makes up the value of a variable for an environment, such as a port. The server keeps the value. |
-| Start state | How a resource begins in a new environment: empty, or cloned from a golden copy. |
-| Golden copy | A saved copy of one resource's data, taken from an existing environment by a command. |
 | Pool | The set of worktrees that `wtctl lease` created. They are kept and reused, so dependencies and build caches stay warm. |
 | Lease | The use of a pooled worktree. It lasts as long as the worktree has an environment. |
-| Hook | A script the project supplies, which wtctl runs at a lifecycle point. |
-| Project config | The committed file, or files, that declare namespaces, resources, variables and hooks. |
+| Hook | What a project has wtctl run before or after a lifecycle point. It is a folder in `.wtctl/hooks` with the name of that moment, such as `after-create`. |
+| Step | One executable file of a hook, such as `10-migrate.sh`. |
+| Project config | The committed file, or files, that declare namespaces, resources and variables. |
 | Server | wtctl running in the background. It keeps the registry and the vault, and does unattended work. |
 | Registry | The server's record of every project, worktree, environment, resource, and port. |
 | Vault | The server's store of secret values: the credentials wtctl generates, and the values a developer supplies. |
 
 ### Lifecycle points
 
-An environment moves through two points. Hooks can run before and after each.
+An environment moves through two points. Hooks can run before and after each:
+`before-create`, `after-create`, `before-destroy` and `after-destroy`.
 
 | Point | What happens |
 | --- | --- |
-| Create | The environment is set up for the first time. |
+| Create | The environment is set up for the first time, or a resource of it is created or rebuilt later. |
 | Destroy | The environment is removed for good. |
 
 `attach` and `lease` create an environment, and `detach` destroys it. This is the
@@ -311,16 +313,20 @@ and may change until 1.0.
   then `wtctl attach`. The worktree gets a new environment, with new
   resources.
 - **ENV-14** (phase 2). The project config can set where `wtctl lease` creates
-  worktrees. Without the setting, they are in `.wtctl/worktrees` in the main
-  checkout.
+  worktrees. Without the setting, they are in `.wtctl/local/worktrees` in the
+  main checkout.
+- **ENV-15** (phase 2). What wtctl keeps in a worktree is in `.wtctl/local`, and
+  git ignores it without a change to any file of the project. Everything else in
+  `.wtctl` belongs to the project and is committed, such as its hooks. wtctl
+  never changes or removes it.
 
 ### Project config
 
 - **CFG-1** (phase 1). The committed config declares a project's namespaces,
   resources, variables, variants, env files, files to copy and cache
-  directories, and from phase 2 its hooks. Files to copy can also be listed in
-  `.worktreeinclude` (see CAC-5). The config is one file at the root, or is
-  split as CFG-3 says. A file can be TOML (`wtctl.toml`) or YAML (`wtctl.yaml`
+  directories. It does not declare hooks (see HK-3). Files to copy can also be
+  listed in `.worktreeinclude` (see CAC-5). The config is one file at the root, or
+  is split as CFG-3 says. A file can be TOML (`wtctl.toml`) or YAML (`wtctl.yaml`
   or `wtctl.yml`), with one schema for both.
 - **CFG-2** (phase 1). A flag of `attach` can point a worktree at another
   config file, such as the one it has checked out. wtctl records that choice,
@@ -346,7 +352,8 @@ and may change until 1.0.
   folder that does not exist or references in a circle, stays with
   `wtctl validate`. The two never disagree about the structure.
 - **CFG-9** (phase 1). `wtctl init` writes a commented starter config, with a
-  new project ID and the base branch.
+  new project ID and the base branch. From phase 2, it also creates a folder for
+  each hook, with a file that explains it.
 - **CFG-10** (phase 4). Settings that belong to the machine, such as the
   pool's maximum size and the idle periods, come from the user's own settings
   and never from a branch.
@@ -455,14 +462,12 @@ and may change until 1.0.
   core.
 - **RES-2** (phase 1). Every adapter offers the same operations: check whether
   a resource can be created, create it, give it new values, and remove it. All
-  of these can be repeated, and finish what was cut short. From phase 2, an
-  adapter can also clone a resource from a golden copy. From phase 3, it can
-  also start a resource that has stopped, which keeps the data. `wtctl attach`
-  does this for every resource that is ready.
+  of these can be repeated, and finish what was cut short. From phase 3, an
+  adapter can also start a resource that has stopped, which keeps the data.
+  `wtctl attach` does this for every resource that is ready.
 - **RES-3** (phase 1). wtctl, and not the adapter, records what an environment
   owns and decides what happens to it. When the settings of a resource change,
-  it is removed and created. From phase 2, a resource whose adapter cannot
-  clone is created instead.
+  it is removed and created.
 - **RES-4** (phase 1). An adapter calls the tool's own command-line program,
   such as `psql` or `docker`. A client library is linked only where the
   command-line program cannot do the job.
@@ -473,15 +478,12 @@ and may change until 1.0.
 - **RES-7** (phase 1). The developer declares in the config where a service
   runs. How environments are isolated on it is declared only where an adapter
   offers a choice. Postgres offers none.
-- **RES-8** (phase 2). Each resource declares its start state. The default is
-  empty, and the project's hooks fill it.
-- **RES-9** (phase 2). A resource can start as a clone of a golden copy,
-  where its adapter supports cloning. Where it does not, the resource starts
-  empty. The data of a cache or a message broker is not copied.
+- **RES-10** (phase 1). A resource starts empty. From phase 2, the project's
+  hooks fill it (see HK-2).
 
 ### Postgres
 
-Postgres is the first adapter, because it exercises create, clone and remove.
+Postgres is the first adapter, because it exercises create, renew and remove.
 
 - **PG-1** (phase 1). The adapter works against a Postgres server at an
   address the developer configures. The server can run natively or in a
@@ -491,19 +493,8 @@ Postgres is the first adapter, because it exercises create, clone and remove.
 - **PG-3** (phase 1). To administer the server, the adapter uses the
   connection `psql` would use in the caller's shell, unless the config and
   the vault say otherwise.
-- **PG-4** (phase 2). A Postgres database can start as a clone of a golden
-  copy.
 - **PG-5** (phase 3). An environment can have a Postgres server of its own,
   which Docker Compose runs.
-
-### Golden copies
-
-- **GC-1** (phase 2). A command saves a golden copy of one resource from an
-  existing environment, such as the main checkout's database.
-- **GC-2** (phase 2). Refreshing a golden copy means running that command
-  again. wtctl never rebuilds one on its own.
-- **GC-3** (phase 2). After a resource is cloned, the project's hooks bring
-  it up to date with the branch, for example by running migrations.
 
 ### Docker and Compose
 
@@ -534,21 +525,44 @@ Postgres is the first adapter, because it exercises create, clone and remove.
 
 ### Hooks
 
-- **HK-1** (phase 2). Hooks run before and after each lifecycle point:
-  create and destroy.
-- **HK-2** (phase 2). `attach` and `lease` run the create hooks when they create
-  an environment, and `detach` runs the destroy hooks. A project's hooks need
-  no change when it starts using the pool.
-- **HK-3** (phase 2). A hook is any executable committed in the repository
-  and declared in the config.
+Hooks are how a project does what only it can know, such as migrating and
+seeding a database, or restoring a saved copy of one. wtctl calls them at the
+right time, gives them what they need, and is clear about failures. The rest is
+up to the scripts.
+
+- **HK-1** (phase 2). There are four hooks: `before-create`, `after-create`,
+  `before-destroy` and `after-destroy`.
+- **HK-2** (phase 2). `attach` and `lease` run the create hooks of a namespace
+  when its environment is new, and when a resource of the namespace is created or
+  rebuilt. The hooks stay due until they have succeeded. `detach` runs the destroy
+  hooks. A project's hooks need no change when it starts using the pool.
+- **HK-3** (phase 2). A hook is a folder, `.wtctl/hooks/<hook>`, that is
+  committed in the folder of its namespace. The executable files in it whose names
+  start with two digits and a hyphen are its steps. They run one at a time, in the
+  order of their names. Every worktree runs those of its own branch.
 - **HK-4** (phase 2). Hooks run automatically, with no approval prompt.
-- **HK-5** (phase 2). A hook receives the worktree path, the branch and the
-  environment's variables. It cannot return values to wtctl.
+- **HK-5** (phase 2). A step runs as `wtctl exec` would run it, in the folder of
+  its namespace: with the variables of the namespace, the paths of the worktree and
+  of the main checkout, the branch, and the ID of the environment. `after-create` also
+  gets the names of the resources that are new. At `after-destroy`, the environment
+  is gone, so its steps do not get the variables of the namespace. A step
+  cannot return values to wtctl.
 - **HK-6** (phase 2). wtctl does not track what a hook does. Undoing it
-  belongs in the destroy hook.
-- **HK-7** (phase 2). A failing before-hook stops the operation. A failing
-  after-hook is reported and the operation continues.
-- **HK-8** (phase 2). One switch disables all hooks for a single run.
+  belongs in a destroy hook.
+- **HK-7** (phase 2). A step that fails stops the hook and the command. When a
+  create hook fails, `attach` keeps the environment, and the next `attach` starts the
+  hooks again from the first step. When `before-destroy` fails, `detach` removes nothing.
+  When `after-destroy` fails, there is only a warning, because the environment is gone.
+- **HK-8** (phase 2). One flag, `--no-hooks`, disables all hooks for a single run.
+- **HK-9** (phase 2). Every step has to be safe to run twice. This means that the
+  second run succeeds, and that it does not destroy data that somebody has worked
+  with. wtctl cannot check it. So the README and the agent skill state the rule with
+  its reason and with examples, and the error of a failed create hook says that the next
+  `attach` starts from the first step.
+- **HK-10** (phase 2). A mistake in the folder of a hook is an error, and never a step
+  that silently does not run: a step that is not executable, a number that is not of
+  two digits, or an unknown hook. `wtctl validate` finds these, and lists the
+  steps.
 
 ### Pool
 
@@ -635,6 +649,9 @@ Postgres is the first adapter, because it exercises create, clone and remove.
   of the skill up to date, so that the skill matches wtctl after an upgrade.
 - **AGT-5** (phase 1). For harnesses with a worktree setup hook, the
   documentation gives a one-line snippet that runs `wtctl attach`.
+- **AGT-7** (phase 2). The skill teaches the agent to write hooks: when each one
+  runs, what it gets, which one to use for what, and that every step has to be safe to
+  run twice (see HK-9).
 
 ## 8. Qualities
 
@@ -665,7 +682,7 @@ what is specific to the requirements above.
 ### Speed
 
 - Setting up an environment needs no full dependency install when a warm
-  cache exists, and no database rebuild when a golden copy exists.
+  cache exists.
 - Numeric targets are set once each phase can be measured.
 
 ### Compatibility
@@ -696,6 +713,12 @@ The documentation must state each of these plainly.
   prompt. Running wtctl in an unfamiliar repository runs its scripts. An
   agent that edits a hook can run code outside its own restrictions, and the
   server runs destroy hooks with nobody watching.
+- **Hooks run more than once.** After a failure, the next `wtctl attach` starts the
+  create hooks again from the first step, and a rebuilt database runs all of those of its
+  namespace. A step that is not safe to run twice then fails, or destroys data.
+- **What a hook made can stay behind.** `wtctl cleanup` runs no hooks, because
+  the worktree is gone. It removes what wtctl created, and not what a hook created
+  elsewhere, such as a storage bucket.
 - **Secrets are not hidden from agents.** wtctl keeps secrets out of git,
   apart between environments, and away from other users. It does not hide an
   environment's secrets from the agent working in it, or from any process
@@ -724,7 +747,7 @@ order of the work, which is under
 | Phase | What it delivers |
 | --- | --- |
 | 1. Core | The server with its registry and encrypted vault, starting the server at login, attaching environments to worktrees, the main checkout's environment, the project config with namespaces, variables and their delivery, ports and names, cache and file copying, the CLI, the agent skill, and the Postgres adapter on an existing server. |
-| 2. Leasing, hooks, golden copies and namespace subsets | Pooled worktrees with `wtctl lease`. Hooks. Saving a golden copy and cloning from it, for Postgres. Attaching only some namespaces. `wtctl check`. |
+| 2. Leasing, hooks and namespace subsets | Pooled worktrees with `wtctl lease`. Hooks. Attaching only some namespaces. `wtctl check`. |
 | 3. Docker Compose | A Compose project per environment, and a Postgres server per environment. |
 | 4. Unattended work | Reclaiming leases, suspending and releasing idle environments, and harness worktree hooks. |
 
@@ -733,17 +756,16 @@ their own.
 
 ### The order of the work
 
-1. Phase 3, Docker Compose.
-2. Hooks, from phase 2.
+1. Phase 3, Docker Compose. It is built, apart from PG-5.
+2. Hooks, from phase 2. They are built.
 3. What is left of phase 1: the example apps with the test of two agents, the
    snippet for setup hooks, macOS, and the first release.
-4. The rest of phase 2: golden copies, then `wtctl check`, then attaching only
-   some namespaces.
+4. The rest of phase 2: `wtctl check`, then attaching only some namespaces.
 5. Phase 4.
 
 ### Phase 1 in detail
 
-- A new environment's databases start empty. Until there are hooks, the
+- A new environment's databases start empty. In a project without hooks, the
   developer or the agent migrates and seeds them with `wtctl exec` after
   `attach`.
 - The server has no unattended job yet.
@@ -756,10 +778,9 @@ their own.
 
 ### Phase 2 in detail
 
-- Leasing is built. Hooks come after Docker Compose, and the rest after the
-  first release.
-- Until there are hooks, a leased worktree's databases are migrated and seeded
-  with `wtctl exec`, as after `attach`.
+- Leasing and hooks are built. The rest comes after the first release.
+- The create hooks migrate and seed the databases of a leased worktree in every
+  lease, as after `attach`.
 - A lease ends only with `wtctl detach`. The server reclaims the leases of dead
   sessions from phase 4.
 
@@ -814,7 +835,7 @@ Each is settled in the OpenSpec change named, not before.
 | Question | Settled in |
 | --- | --- |
 | How are release binaries built and published? | Phase 1 |
-| How does a namespace isolate a service that cannot be cloned, such as a cache or a broker: its own instance, or a name prefix on a shared one? | The adapter's own change |
+| How does a namespace isolate a service such as a cache or a broker: its own instance, or a name prefix on a shared one? | The adapter's own change |
 | How does the server decide that a session holding a lease is dead? | Phase 4 |
 | Where does a destroy hook run in an unattended removal, when its worktree no longer exists? | Phase 4 |
 | How does the server tell whether a worktree is in use, when the path it records may be out of date? | Phase 4 |

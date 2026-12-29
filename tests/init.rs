@@ -18,6 +18,14 @@ use snapbox::str;
 
 use sandbox::Sandbox;
 
+/// The folders of the hooks.
+const HOOKS: [&str; 4] = [
+    ".wtctl/hooks/before-create",
+    ".wtctl/hooks/after-create",
+    ".wtctl/hooks/before-destroy",
+    ".wtctl/hooks/after-destroy",
+];
+
 /// The value of a setting in the config of `repository`, as it is written.
 fn setting(repository: &Path, name: &str) -> String {
     let config = fs::read_to_string(repository.join("wtctl.yaml")).unwrap();
@@ -41,7 +49,12 @@ fn a_config_is_created() {
 created [DIR]/project/wtctl.yaml
 its project ID is [..]
 its base branch is main, because git knows no default branch of origin
-commit the file; every worktree follows the version that is committed on main
+the folders of its hooks are:
+  [DIR]/project/.wtctl/hooks/before-create
+  [DIR]/project/.wtctl/hooks/after-create
+  [DIR]/project/.wtctl/hooks/before-destroy
+  [DIR]/project/.wtctl/hooks/after-destroy
+commit the config and these folders; every worktree follows the config that is committed on main
 run `wtctl skill install` to teach your coding agents to use wtctl
 
 "#]])
@@ -71,8 +84,29 @@ namespace: root
 
 "##]]
     );
-    let changes = sandbox.git(&repository, &["status", "--porcelain"]);
-    assert_eq!(changes, "?? wtctl.yaml\n");
+    let changes = sandbox.git(&repository, &["status", "--porcelain", "-uall"]);
+    assert_eq!(
+        changes,
+        "?? .wtctl/hooks/after-create/README.md\n\
+         ?? .wtctl/hooks/after-destroy/README.md\n\
+         ?? .wtctl/hooks/before-create/README.md\n\
+         ?? .wtctl/hooks/before-destroy/README.md\n\
+         ?? wtctl.yaml\n"
+    );
+}
+
+#[test]
+fn a_clone_has_the_folders_of_the_hooks() {
+    let sandbox = Sandbox::new();
+    let repository = sandbox.repository("project", "main");
+    sandbox.wtctl_in(&repository, &["init"]).code(0);
+    sandbox.commit(&repository);
+
+    sandbox.git(&sandbox.path, &["clone", "--quiet", "project", "clone"]);
+
+    for hook in HOOKS {
+        assert!(sandbox.path.join("clone").join(hook).is_dir(), "{hook}");
+    }
 }
 
 #[test]
@@ -85,7 +119,7 @@ fn a_config_is_created_as_json() {
         .wtctl_in(&repository, &["init", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"config":"[DIR]/project/wtctl.yaml","created":true,"project":"[..]","base_branch":"main"}}
+{"schema_version":1,"data":{"config":"[DIR]/project/wtctl.yaml","created":true,"project":"[..]","base_branch":"main","hook_folders":["[DIR]/project/.wtctl/hooks/before-create","[DIR]/project/.wtctl/hooks/after-create","[DIR]/project/.wtctl/hooks/before-destroy","[DIR]/project/.wtctl/hooks/after-destroy"]}}
 
 "#]]);
 }
@@ -115,7 +149,12 @@ fn the_base_branch_can_be_given() {
 created [DIR]/project/wtctl.yaml
 its project ID is [..]
 its base branch is development, as given
-commit the file; every worktree follows the version that is committed on development
+the folders of its hooks are:
+  [DIR]/project/.wtctl/hooks/before-create
+  [DIR]/project/.wtctl/hooks/after-create
+  [DIR]/project/.wtctl/hooks/before-destroy
+  [DIR]/project/.wtctl/hooks/after-destroy
+commit the config and these folders; every worktree follows the config that is committed on development
 run `wtctl skill install` to teach your coding agents to use wtctl
 
 "#]]);
@@ -144,7 +183,12 @@ fn the_base_branch_is_the_default_branch_of_origin() {
 created [DIR]/clone/wtctl.yaml
 its project ID is [..]
 its base branch is master, the default branch of origin
-commit the file; every worktree follows the version that is committed on master
+the folders of its hooks are:
+  [DIR]/clone/.wtctl/hooks/before-create
+  [DIR]/clone/.wtctl/hooks/after-create
+  [DIR]/clone/.wtctl/hooks/before-destroy
+  [DIR]/clone/.wtctl/hooks/after-destroy
+commit the config and these folders; every worktree follows the config that is committed on master
 run `wtctl skill install` to teach your coding agents to use wtctl
 
 "#]]);
@@ -170,6 +214,7 @@ error[base_branch_not_found]: there is no branch `main`, neither here nor on `or
         .wtctl_in(&repository, &["init", "--base-branch", "Master"])
         .code(1);
     assert!(!repository.join("wtctl.yaml").exists());
+    assert!(!repository.join(".wtctl").exists());
 }
 
 /// The current branch `main` has no commits, as in a new repository. But there
@@ -294,27 +339,68 @@ fn a_config_that_cannot_be_written() {
     // Otherwise the folder could not be removed.
     fs::set_permissions(&repository, Permissions::from_mode(0o755)).unwrap();
     failed.code(1).stdout_eq(str![""]).stderr_eq(str![[r#"
-error[config_write_failed]: cannot create [DIR]/project/wtctl.yaml: Permission denied (os error 13)
+error[config_write_failed]: cannot create [DIR]/project/.wtctl/hooks/before-create: Permission denied (os error 13)
 
 "#]]);
     assert!(!repository.join("wtctl.yaml").exists());
 }
 
 #[test]
-fn no_part_of_a_config_is_left_behind() {
+fn a_file_in_the_way_of_the_hooks() {
+    let sandbox = Sandbox::new();
+    let repository = sandbox.repository("project", "main");
+    let file = repository.join(".wtctl/hooks");
+    fs::create_dir(repository.join(".wtctl")).unwrap();
+    fs::write(&file, "mine").unwrap();
+
+    sandbox
+        .wtctl_in(&repository, &["init"])
+        .code(1)
+        .stdout_eq(str![""])
+        .stderr_eq(str![[r#"
+error[config_write_failed]: cannot create [DIR]/project/.wtctl/hooks: it is not a folder
+
+"#]]);
+    assert!(!repository.join("wtctl.yaml").exists());
+    assert_eq!(fs::read_to_string(&file).unwrap(), "mine");
+
+    fs::remove_file(&file).unwrap();
+    sandbox.wtctl_in(&repository, &["init"]).code(0);
+    assert!(repository.join("wtctl.yaml").exists());
+    for hook in HOOKS {
+        assert!(repository.join(hook).is_dir(), "{hook}");
+    }
+}
+
+#[test]
+fn no_part_of_a_file_is_left_behind() {
     let sandbox = Sandbox::new();
     let repository = sandbox.repository("project", "main");
 
-    // The file can be created, but nothing can be written to it.
+    // A file can be created, but nothing can be written to it.
     let script = "trap '' XFSZ; ulimit -f 0; exec \"$1\" init";
-    sandbox
-        .command("/bin/sh")
-        .current_dir(&repository)
-        .args(["-c", script, "sh"])
-        .arg(cargo_bin!("wtctl"))
-        .assert()
-        .code(1)
-        .stderr_eq(str![[r#"
+    let init = || {
+        sandbox
+            .command("/bin/sh")
+            .current_dir(&repository)
+            .args(["-c", script, "sh"])
+            .arg(cargo_bin!("wtctl"))
+            .assert()
+            .code(1)
+    };
+
+    init().stderr_eq(str![[r#"
+error[config_write_failed]: cannot create [DIR]/project/.wtctl/hooks/before-create/README.md: File too large (os error 27)
+
+"#]]);
+    assert_eq!(sandbox.git(&repository, &["status", "--porcelain"]), "");
+
+    // With these there, the config is the first file to be written.
+    for hook in HOOKS {
+        fs::create_dir_all(repository.join(hook)).unwrap();
+        fs::write(repository.join(hook).join("README.md"), "mine").unwrap();
+    }
+    init().stderr_eq(str![[r#"
 error[config_write_failed]: cannot create [DIR]/project/wtctl.yaml: File too large (os error 27)
 
 "#]]);

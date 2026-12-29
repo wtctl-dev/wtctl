@@ -11,6 +11,7 @@ use super::copies;
 use super::error::Error;
 use super::folder::{self, Claim};
 use super::git::{self, Branch, Checkout, Listed, MainCheckout};
+use super::hooks;
 use super::output::{self, Warning};
 use super::pool::{Free, Pooled};
 use super::state::State;
@@ -34,7 +35,12 @@ impl Lease {
 
 /// Hands out a worktree of the pool with `branch`. A new branch starts from `from`, or from the
 /// base branch.
-pub(super) async fn lease(branch: &str, from: Option<&str>) -> Result<Lease, Error> {
+pub(super) async fn lease(
+    branch: &str,
+    from: Option<&str>,
+    hooks: args::Hooks,
+) -> Result<Lease, Error> {
+    hooks::refuse_inside()?;
     let current = git::root().await?;
     if !git::is_branch_name(branch).await? {
         return Err(args::not_a_branch_name(branch));
@@ -68,7 +74,7 @@ pub(super) async fn lease(branch: &str, from: Option<&str>) -> Result<Lease, Err
         free
     };
 
-    let attach = match set_up(&free, branch, committed).await {
+    let attach = match set_up(&free, branch, committed, hooks).await {
         Ok(attach) => attach,
         Err(failed) => return Err(go_back(&free.worktree, branch, &source, failed).await),
     };
@@ -188,7 +194,12 @@ async fn check_out(free: &Free, branch: &str, source: &Source) -> Result<(), Err
 }
 
 /// Attaches the worktree. This looks at the files in it, so the branch has to be there.
-async fn set_up(free: &Free, branch: &str, committed: Committed) -> Result<Attach, Failed> {
+async fn set_up(
+    free: &Free,
+    branch: &str,
+    committed: Committed,
+    hooks: args::Hooks,
+) -> Result<Attach, Failed> {
     let root = &free.worktree.root;
     config::require_base_branch(root, branch, &committed.branch).await?;
     // What one branch ignores, another one may not.
@@ -205,7 +216,8 @@ async fn set_up(free: &Free, branch: &str, committed: Committed) -> Result<Attac
             output::in_one_line(&path)
         ),
     });
-    match attach::set_up(root, &State::NotAttached, None, &committed.into()).await {
+    let in_force = committed.into();
+    match attach::set_up(root, &State::NotAttached, None, &in_force, hooks).await {
         Ok(mut attach) => {
             attach.warn(warning);
             Ok(attach)

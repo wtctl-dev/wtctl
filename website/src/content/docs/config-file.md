@@ -68,7 +68,8 @@ worktree_folder: ../shop-worktrees
 
 ### `namespace`
 
-The name of the app that the settings below belong to. The app at the root of the repo is called `root`.
+The name of the app that the settings below belong to. The app at the root of the repo is called `root`. Lower-case
+letters, digits and hyphens are allowed. [More about namespaces](/docs/namespaces/)
 
 ### `variables`
 
@@ -234,8 +235,8 @@ Values for the variables that the Compose file uses, such as `${API_KEY}`. They 
 
 ## Several apps in one repo
 
-Each app gets a name, a folder, and variables and resources of its own. There are two ways to write this. The first is
-one file with `namespaces`:
+Each app is a [namespace](/docs/namespaces/), with a name, a folder, and variables and resources of its own. There are
+two ways to write this. The first is one file with `namespaces`:
 
 ```yaml title="wtctl.yaml"
 project: w8n3r6ty

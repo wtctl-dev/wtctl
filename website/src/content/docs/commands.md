@@ -30,8 +30,9 @@ $ wtctl exec --namespace web npm test
 $ wtctl exec sh -c 'psql "$DATABASE_URL"'
 ```
 
-`--variant` uses other values, such as those for tests. `--namespace` names the app in a repo with several. Without it,
-wtctl uses the app at the root, whatever folder you are in. The program runs in the current folder.
+`--variant` uses other values, such as those for tests. `--namespace` names the app in a repo with
+[several](/docs/namespaces/). Without it, wtctl uses the app at the root, whatever folder you are in. The program runs
+in the current folder.
 
 ### `wtctl shell`
 

@@ -40,6 +40,12 @@ $ wtctl exec npm run dev
 For a tool that you start without `wtctl exec`, wtctl can also write the variables into a file such as `.env`. A value
 that wtctl made up, such as a port, stays the same until you replace it with `wtctl rotate`.
 
+## Each app is a namespace
+
+Variables, databases and containers belong to an app, which wtctl calls a **namespace**. A repo with one app has one
+namespace, called `root`. In a repo with several, each has its own name and folder, and an environment holds all of
+them. One app can use the values of another, such as its port. [More about namespaces](/docs/namespaces/)
+
 ## The server remembers, and the command does the work
 
 The server is one small program in the background that belongs to you. It keeps the list of environments, ports and

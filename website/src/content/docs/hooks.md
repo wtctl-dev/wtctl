@@ -3,7 +3,7 @@ title: Hooks
 description: Your own scripts, which migrate and seed every new worktree.
 summary: Migrate and seed new worktrees
 group: Guides
-order: 5
+order: 6
 ---
 
 A new environment has empty databases. With this guide, `wtctl attach` also runs your migrations and adds some data, so

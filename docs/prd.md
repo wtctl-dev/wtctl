@@ -643,7 +643,7 @@ up to the scripts.
   worktrees that run side by side. They describe every command and every setting,
   and state each known risk.
 - **WEB-4** (phase 1). The docs have a guide for each kind of resource, and for env
-  files, tests, hooks, leasing and coding agents.
+  files, tests, several apps in one repository, hooks, leasing and coding agents.
 
 ### Agents
 

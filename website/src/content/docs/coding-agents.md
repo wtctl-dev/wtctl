@@ -4,7 +4,7 @@ label: Coding agents
 description: A skill that teaches your agents to use wtctl on their own.
 summary: Teach your agents to use wtctl
 group: Guides
-order: 7
+order: 8
 ---
 
 With this guide, your coding agents set up their own worktrees. You start several of them on one repo, and each works

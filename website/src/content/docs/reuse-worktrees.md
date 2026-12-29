@@ -3,7 +3,7 @@ title: Reuse worktrees
 description: Worktrees that keep their dependencies and caches from task to task.
 summary: Keep caches from task to task
 group: Guides
-order: 6
+order: 7
 ---
 
 A new worktree has no installed dependencies and no build caches, so every task starts with a long wait. With this

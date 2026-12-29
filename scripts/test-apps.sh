@@ -5,5 +5,12 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-exec scripts/with-postgres.sh \
+
+# A test that is interrupted leaves its folder behind, with the dependencies of
+# its app. The path is short, because that of a socket has a limit.
+TMPDIR="$(mktemp -d /tmp/wtctl-apps.XXXXXX)"
+export TMPDIR
+trap 'rm -rf "$TMPDIR"' EXIT
+
+scripts/with-postgres.sh \
   cargo test --locked --features test-apps --test apps -- "$@"

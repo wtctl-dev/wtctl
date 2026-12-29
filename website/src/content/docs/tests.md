@@ -55,6 +55,36 @@ $ wtctl exec --variant test npm test
 
 `wtctl env` and `wtctl shell` take `--variant` too.
 
+> **Without `--variant`, your tests use the database of your app**
+>
+> `wtctl exec npm test` works too, and if your tests empty their tables, the data that you work with is gone. A person or
+> an agent forgets the flag sooner or later.
+
+## Do without the flag
+
+If your app can read another variable in its tests, give the test database one of its own, and no variant:
+
+```yaml title="wtctl.yaml"
+resources:
+  dev:
+    kind: postgres
+  test:
+    kind: postgres
+variables:
+  DATABASE_URL: ${resource.dev.URL}
+  TEST_DATABASE_URL: ${resource.test.URL}
+```
+
+Let the test settings of your app read `TEST_DATABASE_URL`, and fail when it is missing. In Phoenix, that is
+`config/runtime.exs`:
+
+```elixir title="config/runtime.exs"
+database_url = if config_env() == :test, do: "TEST_DATABASE_URL", else: "DATABASE_URL"
+config :shop, Shop.Repo, url: System.fetch_env!(database_url)
+```
+
+Then `wtctl exec mix test` always uses the right one.
+
 ## An env file for the tests
 
 Some tools read `.env.test` on their own. Name it in the variant, and add it to `.gitignore`. wtctl replaces the whole

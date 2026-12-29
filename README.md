@@ -256,6 +256,10 @@ wtctl exec npm run dev                   # the default values
 wtctl exec --variant test npm test       # the values of the variant `test`
 ```
 
+**Without the flag, the tests use the database of the app, and can empty it.** To be
+safe, give the test database a variable of its own, such as `TEST_DATABASE_URL`, and let
+the test settings of your app read that.
+
 `wtctl env` and `wtctl shell` have the same flag. In the variant, `APP_URL` has
 the port of the variant, because `${PORT}` is always the value of the variant
 that is used. `${root.PORT}` is the default value everywhere, and
@@ -687,7 +691,7 @@ cd wtctl
 cargo build
 cargo test
 scripts/test-postgres.sh    # needs Docker and psql
-scripts/test-apps.sh        # needs Docker, psql and uv
+scripts/test-apps.sh        # needs Docker, psql, uv and Elixir
 cargo test --features test-compose --test compose    # needs Docker with Docker Compose
 ```
 

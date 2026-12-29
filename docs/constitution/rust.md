@@ -177,7 +177,7 @@ its place. This section says where tests go and how they run.
   | --- | --- | --- |
   | `test-postgres` | A Postgres server and `psql` | `scripts/test-postgres.sh`, which starts a server in Docker, or `cargo test --features test-postgres` |
   | `test-compose` | Docker with Docker Compose | `cargo test --features test-compose` |
-  | `test-apps` | A Postgres server, `psql`, and the toolchain of each app: `uv` for Django | `scripts/test-apps.sh`, which starts a server in Docker, or `cargo test --features test-apps --test apps`. The name of an app runs only that one. |
+  | `test-apps` | A Postgres server, `psql`, and the toolchain of each app: `uv` for Django, Elixir with Hex and Rebar for Phoenix | `scripts/test-apps.sh`, which starts a server in Docker, or `cargo test --features test-apps --test apps`. The name of an app runs only that one. |
 
   Features combine, so Postgres tests can run without Compose tests and the
   other way round. A test that needs both services is built only when both

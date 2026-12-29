@@ -51,16 +51,25 @@ again, because git had just written them, and none of the dependencies.
 Mix prints a line that starts with `==>` for each dependency that it compiles. The test fails when the output of `wtctl attach` has
 one. This is exact, where a time limit would depend on the machine.
 
-The app says how it is prepared in the main checkout, which is new in the scenario. For Django, there is nothing to prepare.
+The app says how it is prepared in the main checkout, which is new in the scenario. For Django, there is nothing to prepare. Mix has to
+print such a line there, so that the test notices when a new version prints something else.
+
+The scenario now takes only the files of an app that git tracks or does not ignore. Otherwise, what somebody has built in its folder
+would be there already.
 
 ### 5. Platforms
 
 The copy is a clone on macOS, XFS and Btrfs, and a full copy on ext4. The scenario passes with both, and Mix goes by the times and
 contents of files, which wtctl keeps in both cases. The app has no native code, so it needs no compiler for C.
 
+### 6. Temporary files
+
+Mix leaves a lock file in the folder for temporary files for every folder that it builds in. The toolchains of the apps get the
+sandbox as that folder. `scripts/test-apps.sh` puts the sandbox itself into a folder that it removes, because a test that is
+interrupted does not remove its own, and with copied dependencies that is a lot. The folder is in `/tmp`: on macOS, the usual one has a
+long path, and the socket of the server would not fit into the 104 bytes that a path may have there.
+
 ## Risks / Trade-offs
 
-- [Mix changes what it prints, and the check finds nothing] → The task compares once with the output of a worktree without the copy, and
-  the versions are pinned.
 - [Hex and Rebar have to be installed for Mix] → The person who runs the test has them, as every Elixir developer does. The message of
   Mix says how to get them.

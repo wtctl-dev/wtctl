@@ -13,7 +13,7 @@ mod postgres_server;
 #[expect(dead_code, reason = "each test file uses only a part of it")]
 mod sandbox;
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -35,29 +35,68 @@ const PATIENCE: Duration = Duration::from_secs(60);
 fn django() {
     works_in_two_worktrees(&App {
         folder: "django",
+        prepare: None,
         start: "exec uv run --no-sync manage.py runserver --noreload \"$PORT\"",
         test: "exec uv run --no-sync manage.py test --noinput",
+        variant: None,
+        databases: 1,
         unset: &["PYTHONSAFEPATH", "UV_PROJECT_ENVIRONMENT"],
+    });
+}
+
+#[test]
+fn phoenix() {
+    works_in_two_worktrees(&App {
+        folder: "phoenix",
+        prepare: Some(Prepare {
+            script: "mix deps.get && mix compile && MIX_ENV=test mix compile",
+            shows_work: "==> ",
+        }),
+        start: "exec mix phx.server",
+        test: "exec mix test",
+        variant: Some("test"),
+        databases: 2,
+        unset: &[
+            "MIX_BUILD_PATH",
+            "MIX_BUILD_ROOT",
+            "MIX_DEPS_PATH",
+            "MIX_ENV",
+            "MIX_EXS",
+            "MIX_QUIET",
+            "MIX_TARGET",
+        ],
     });
 }
 
 struct App {
     folder: &'static str,
+    prepare: Option<Prepare>,
     /// Both are run by a shell, with the variables of the worktree.
     start: &'static str,
     test: &'static str,
+    /// The variant that the tests run with.
+    variant: Option<&'static str>,
+    /// How many each worktree gets from wtctl.
+    databases: usize,
     /// Variables of the person who runs the test that would lead the toolchain out of the
-    /// worktree, or keep it from finding the app.
+    /// worktree, keep it from finding the app, or hide what the scenario looks for.
     unset: &'static [&'static str],
+}
+
+/// What brings the dependencies into the main checkout, from where `copy` takes them.
+struct Prepare {
+    script: &'static str,
+    /// The toolchain prints this for each dependency that it compiles.
+    shows_work: &'static str,
 }
 
 fn works_in_two_worktrees(app: &App) {
     let project = Project::new(app);
     let worktrees = ["one", "two"].map(|name| project.worktree(name));
 
-    at_once(&worktrees, |worktree| worktree.wtctl(&["attach"]).code(0));
+    let attached = at_once(&worktrees, |worktree| worktree.wtctl(&["attach"]).code(0));
     let databases = project.on_the_server.databases();
-    assert_eq!(databases.len(), 2, "{databases:?}");
+    assert_eq!(databases.len(), 2 * app.databases, "{databases:?}");
     let [first, second] = at_once(&worktrees, |worktree| worktree.start(app.start));
     assert_eq!(first.notes(), "seeded\n");
     assert_eq!(second.notes(), "seeded\n");
@@ -67,10 +106,19 @@ fn works_in_two_worktrees(app: &App) {
 
     let meeting = project.sandbox.path.join("meeting");
     fs::create_dir(&meeting).unwrap();
-    at_once(&worktrees, |worktree| {
-        let command = worktree.command(&["exec", "/bin/sh", "-c", app.test]);
+    let tested = at_once(&worktrees, |worktree| {
+        let variant = app.variant.map(|variant| ["--variant", variant]);
+        let command = worktree
+            .command(&["exec"])
+            .args(variant.iter().flatten())
+            .args(["/bin/sh", "-c", app.test]);
         command.env("MEETING", &meeting).assert().code(0)
     });
+    if let Some(prepare) = &app.prepare {
+        for output in attached.iter().chain(&tested).map(printed) {
+            assert!(!output.contains(prepare.shows_work), "{output}");
+        }
+    }
     for worktree in ["one", "two"] {
         let came = meeting.join(worktree).exists();
         assert!(came, "the suite of {worktree} did not wait for the other");
@@ -86,6 +134,13 @@ fn works_in_two_worktrees(app: &App) {
     drop(second);
     two.wtctl(&["detach", "--yes"]).code(0).stderr_eq("");
     project.on_the_server.assert_nothing_is_left();
+}
+
+fn printed(output: &OutputAssert) -> String {
+    let output = output.get_output();
+    [&output.stdout, &output.stderr]
+        .map(|stream| String::from_utf8_lossy(stream))
+        .concat()
 }
 
 /// Does the same in both worktrees at the same time.
@@ -117,12 +172,17 @@ impl Project {
         let sandbox = Sandbox::new();
         let checkout = sandbox.repository("main", "main");
         let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/apps");
-        Command::new("cp")
-            .arg("-R")
-            .arg(source.join(app.folder).join("."))
-            .arg(&checkout)
-            .assert()
-            .success();
+        let source = source.join(app.folder);
+        // Without what somebody has built there, because the test would find it done already.
+        let args = ["ls-files", "--cached", "--others", "--exclude-standard"];
+        for file in sandbox.git(&source, &args).lines() {
+            let [from, to] = [&source, &checkout].map(|folder| folder.join(file));
+            // Git also lists a file that is deleted, until the deletion is staged.
+            if from.exists() {
+                fs::create_dir_all(to.parent().unwrap()).unwrap();
+                fs::copy(from, to).unwrap();
+            }
+        }
 
         let file = checkout.join("wtctl.yaml");
         let config = fs::read_to_string(&file).unwrap();
@@ -132,19 +192,30 @@ impl Project {
         fs::write(&file, config).unwrap();
         sandbox.commit(&checkout);
 
-        Self {
+        let project = Self {
             on_the_server,
             _server: sandbox.serve(&[]),
             sandbox,
             checkout,
             unset: app.unset,
+        };
+        if let Some(prepare) = &app.prepare {
+            let main = project.folder(project.checkout.clone());
+            let prepared = main.program("/bin/sh").args(["-c", prepare.script]);
+            let output = printed(&prepared.assert().success());
+            assert!(output.contains(prepare.shows_work), "{output}");
         }
+        project
     }
 
     fn worktree(&self, name: &str) -> Worktree<'_> {
         let folder = self.sandbox.path.join(name);
         let args = ["worktree", "add", "--quiet", folder.to_str().unwrap()];
         self.sandbox.git(&self.checkout, &args);
+        self.folder(folder)
+    }
+
+    fn folder(&self, folder: PathBuf) -> Worktree<'_> {
         Worktree {
             sandbox: &self.sandbox,
             folder,
@@ -161,12 +232,15 @@ struct Worktree<'a> {
 
 impl Worktree<'_> {
     fn command(&self, args: &[&str]) -> Command {
+        self.program(cargo_bin!("wtctl")).args(args)
+    }
+
+    fn program(&self, program: impl AsRef<OsStr>) -> Command {
         let command = self
             .sandbox
-            .command(cargo_bin!("wtctl"))
+            .command(program)
             .envs(self.toolchain())
-            .current_dir(&self.folder)
-            .args(args);
+            .current_dir(&self.folder);
         self.unset.iter().fold(command, Command::env_remove)
     }
 
@@ -176,8 +250,9 @@ impl Worktree<'_> {
 
     /// Version managers find the programs of a toolchain through the home folder, and package
     /// managers keep their caches there. The files of wtctl stay in the sandbox, because
-    /// the other variables name their places. One of these also hides the config of mise.
-    fn toolchain(&self) -> [(&'static str, OsString); 3] {
+    /// the other variables name their places. One of these also hides the config of mise. What a
+    /// toolchain writes into the folder for temporary files goes with the sandbox.
+    fn toolchain(&self) -> [(&'static str, OsString); 4] {
         let [path, home] = ["PATH", "HOME"].map(|name| std::env::var_os(name).unwrap());
         let mise = std::env::var_os("MISE_CONFIG_DIR").unwrap_or_else(|| {
             let config = std::env::var_os("XDG_CONFIG_HOME")
@@ -189,6 +264,7 @@ impl Worktree<'_> {
             ("PATH", std::env::join_paths(folders).unwrap()),
             ("HOME", home),
             ("MISE_CONFIG_DIR", mise),
+            ("TMPDIR", self.sandbox.path.clone().into()),
         ]
     }
 

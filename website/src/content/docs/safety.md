@@ -10,6 +10,8 @@ order: 3
 
 - **It removes only what it created.** Your own databases, containers and worktrees stay. The one exception is an env
   file that your config names, which it [replaces](#an-env-file-is-replaced-as-a-whole).
+- **It leaves your text alone.** `wtctl init` adds a marked block to `AGENTS.md`, and to a `CLAUDE.md` that needs it.
+  The rest of the file stays as it is.
 - **It asks before it deletes data.** `wtctl detach` and `wtctl cleanup` list what goes first. `wtctl attach` does not
   ask when a changed config means that a database or a container is removed or created again, but it says so.
 - **It never deletes your work.** A worktree from `wtctl lease` with changes that you have not committed is not handed

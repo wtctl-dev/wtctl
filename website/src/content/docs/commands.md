@@ -91,6 +91,10 @@ asks first, and runs no hooks.
 Creates `wtctl.yaml` and the folders for hooks at the root of the worktree. `--base-branch <name>` names the base branch
 when wtctl cannot tell.
 
+It also adds an [instruction for coding agents](/docs/coding-agents/#tell-every-agent-in-the-project) to `AGENTS.md`,
+and to a `CLAUDE.md` that does not import it. `--no-agent-instructions` leaves these files alone. If there is a config
+already, wtctl keeps it and only adds the instruction where it is missing.
+
 ### `wtctl validate`
 
 Checks the config and the hooks in the current worktree, and prints every problem with its line. Run it before you

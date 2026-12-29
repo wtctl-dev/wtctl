@@ -39,7 +39,8 @@ Without more settings, wtctl uses the server that `psql` reaches in your shell. 
 > **Do this before you fill the database**
 >
 > When you change the settings of a database that is there already, the next `wtctl attach` creates it again, without
-> its data.
+> its data. If the server is a service of a [Compose resource](/docs/docker-compose/#before-you-change-the-resource) of
+> wtctl, a change there does the same.
 
 ```yaml title="wtctl.yaml"
 resources:
@@ -83,7 +84,7 @@ A [hook](/docs/hooks/) does this for you in every new worktree.
 > **This deletes the data**
 >
 > `wtctl detach` deletes the databases of the worktree. So does `wtctl attach` when you remove a database from the
-> config, or change its settings.
+> config, or change its settings or those of the Compose resource that it is in.
 
 ```console
 $ wtctl detach

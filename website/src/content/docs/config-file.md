@@ -144,8 +144,8 @@ the port of the app. [More about tests](/docs/tests/)
 
 The databases and containers that each environment gets, by a name of your choice. `kind` says which it is.
 
-**When you change the settings of a resource, the next `wtctl attach` creates it again, without its data.** One that you
-remove from the config is deleted.
+**When you change the settings of a resource, the next `wtctl attach` creates it again, without its data.** A database
+on a service of a Compose resource goes with that resource. A resource that you remove from the config is deleted.
 
 ### `copy`
 

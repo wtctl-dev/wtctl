@@ -24,7 +24,8 @@ config, it brings the environment up to date.
 > **A changed resource starts empty**
 >
 > When you change the settings of a database or a Compose resource, the next `wtctl attach` creates it again without its
-> data. A resource that is no longer in the config is removed. It tells you when it does so.
+> data. The same happens to a database on a server in that Compose resource. A resource that is no longer in the config
+> is removed. It tells you when it does so.
 
 An environment stays with its worktree when you rename the folder. A copy of the folder does not get the same one:
 there, `wtctl attach` stops, and `wtctl attach --override` gives the copy an environment of its own.

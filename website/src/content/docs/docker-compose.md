@@ -67,6 +67,8 @@ up` would take the ports in the file, and `down --volumes` can delete a volume o
 >
 > The next `wtctl attach` creates the services again, with empty volumes, when you change one of these in `wtctl.yaml`:
 > `file`, `ports`, `services`, a name under `environment`, or what a value there refers to, such as `${vault.API_KEY}`.
+>
+> A `postgres` resource on one of these services is created again with it, and is empty too.
 
 A worktree that you attach for the first time has nothing to lose. In the others, save what you need before you attach
 again.

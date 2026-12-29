@@ -30,7 +30,9 @@ To start it each time you log in, run `wtctl server auto-start on`.
 
 ## Set up your repo
 
-Run this once, in your main checkout. It creates `wtctl.yaml`, and folders for scripts that you may want later.
+Run this once, in your main checkout. It creates `wtctl.yaml`, and folders for scripts that you may want later. It also
+adds a short [instruction for coding agents](/docs/coding-agents/#tell-every-agent-in-the-project) to `AGENTS.md`, and
+to a `CLAUDE.md` that needs it.
 
 ```console
 $ wtctl init
@@ -63,9 +65,11 @@ your user there a superuser. Your app has to read `PORT` and `DATABASE_URL` from
 
 ```console
 $ wtctl validate
-$ git add wtctl.yaml .wtctl .gitignore
+$ git add wtctl.yaml .wtctl .gitignore AGENTS.md
 $ git commit -m "Set up wtctl"
 ```
+
+If `wtctl init` also changed your `CLAUDE.md`, add that file too.
 
 ## Run your app in a worktree
 

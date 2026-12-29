@@ -15,6 +15,9 @@ export const theme: ThemeRegistration = {
 		{ scope: ['comment', 'source.yaml punctuation'], settings: { foreground: GREY } },
 		{ scope: ['source.yaml string', 'source.yaml constant'], settings: { foreground: RUST } },
 		{ scope: 'source.yaml entity.name.tag', settings: { foreground: INK } },
+		{ scope: 'source.json punctuation', settings: { foreground: GREY } },
+		{ scope: 'source.json string.quoted.double', settings: { foreground: RUST } },
+		{ scope: 'source.json support.type.property-name', settings: { foreground: INK } },
 	],
 };
 

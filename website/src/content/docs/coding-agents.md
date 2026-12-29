@@ -1,7 +1,7 @@
 ---
 title: Teach your coding agents
 label: Coding agents
-description: A skill that teaches your agents to use wtctl on their own.
+description: A skill and an instruction that teach your agents to use wtctl on their own.
 summary: Teach your agents to use wtctl
 group: Guides
 order: 8
@@ -49,15 +49,55 @@ In a project with a `wtctl.yaml`, an agent with the skill:
 You only have to [set up the repo](/docs/get-started/#set-up-your-repo) once, and commit the config. With
 [hooks](/docs/hooks/), new databases are migrated and seeded without the agent.
 
-## An agent without skills
+## Tell every agent in the project
 
-Any agent that can run a command can use wtctl. Write this into the file with your instructions, such as `AGENTS.md`:
+The skill is on your machine only. For everybody else who works on the repo, `wtctl init` adds a short instruction to
+`AGENTS.md`, which most agents read in every session:
 
 ```text title="AGENTS.md"
-Run `wtctl attach` before you start.
-Run the app, its tests and its migrations
-with `wtctl exec`, as in `wtctl exec npm test`.
+<!-- wtctl:start -->
+This project uses wtctl. In every worktree,
+run `wtctl attach` before you run, test or
+migrate the app, and run those commands
+through `wtctl exec`. Use the wtctl skill if
+you have it.
+<!-- wtctl:end -->
 ```
+
+Commit the file with your config. If you set up the repo with an older wtctl, run `wtctl init` once more to get the
+instruction. Your config stays as it is.
+
+You can edit the text between the two marks, and wtctl does not change it again. If you do not want it at all, use
+`wtctl init --no-agent-instructions`.
+
+Some agents need more:
+
+- **Claude Code** reads `AGENTS.md` only when there is no `CLAUDE.md`. If your project has one, `wtctl init` adds the
+  instruction there too, unless it imports `@AGENTS.md` or git ignores it. If you have a `CLAUDE.local.md`, write
+  `@AGENTS.md` into it yourself.
+- **Gemini CLI** reads `GEMINI.md`. The setting below makes it read `AGENTS.md` too.
+- **Codex, Warp and Zed** skip `AGENTS.md` when there is a file that comes first for them: `AGENTS.override.md` for
+  Codex, `WARP.md` for Warp, and older ones such as `.rules` and `.cursorrules` for Zed. Copy the instruction into that
+  file.
+
+```json title=".gemini/settings.json"
+{
+  "context": {
+    "fileName": [
+      "AGENTS.md",
+      "GEMINI.md"
+    ]
+  }
+}
+```
+
+If `AGENTS.md` is a link to a file such as `docs/AGENTS.md`, wtctl does not follow it. Copy the instruction into that
+file.
+
+## Attach before the agent starts
+
+An agent can overlook an instruction. Claude Code, Codex, Cursor, OpenCode and Zed can run `wtctl attach` themselves, so
+that the environment is there first. [Set up automatic attach](/docs/attach-automatically/)
 
 ## Know the limits
 

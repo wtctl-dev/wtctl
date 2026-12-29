@@ -758,10 +758,14 @@ their own.
 
 1. Phase 3, Docker Compose. It is built, apart from PG-5.
 2. Hooks, from phase 2. They are built.
-3. What is left of phase 1: the example apps with the test of two agents, the
+3. Phase 4, up to suspending idle environments. See
+   [Phase 4 in detail](#phase-4-in-detail).
+4. What is left of phase 1: the example apps with the test of two agents, the
    snippet for setup hooks, macOS, and the first release.
-4. The rest of phase 2: `wtctl check`, then attaching only some namespaces.
-5. Phase 4.
+5. The rest of phase 2: `wtctl check`, then attaching only some namespaces.
+
+The rest of phase 4 comes once idle detection has been in use for a while. Its place
+among the others is not decided.
 
 ### Phase 1 in detail
 
@@ -783,6 +787,35 @@ their own.
   lease, as after `attach`.
 - A lease ends only with `wtctl detach`. The server reclaims the leases of dead
   sessions from phase 4.
+
+### Phase 4 in detail
+
+Phase 4 is built as eight OpenSpec changes, in two parts. The first part deletes no
+data. The second does, and relies on how well the first tells which environments are
+idle.
+
+| # | Change | What it delivers | Depends on |
+| --- | --- | --- | --- |
+| 1 | `add-suspend` | `wtctl suspend`, which stops the containers of an environment. `attach`, `exec` and `shell` start them again. | None |
+| 2 | `add-tool-environment` | The server can call `docker` and `psql` as the developer's shell would (SRV-12). | None |
+| 3 | `add-idle-detection` | `wtctl status` shows how long an environment has been idle. Nothing acts on it yet (IDL-1 to IDL-3). | None |
+| 4 | `add-user-settings` | The user's own settings, with the maximum size of the pool (CFG-10, POOL-3). | None |
+| 5 | `add-auto-suspend` | The server suspends idle environments (IDL-4, IDL-8). | 1, 2, 3, 4 |
+| 6 | `add-release` | The server releases environments that stay idle (IDL-5 to IDL-7, SRV-13). | 5 |
+| 7 | `add-lease-reclaim` | An abandoned lease goes back to the pool (POOL-6). | 6 |
+| 8 | `add-claude-worktree-hooks` | Claude Code gets its worktrees from the pool (POOL-10). | 7 |
+
+How the work goes:
+
+1. The proposals of changes 1 to 5 are written together on one branch, because they
+   shape each other.
+2. The maintainer goes through them one by one. A decision that affects another
+   proposal is carried into that one too.
+3. Once they are approved, they are committed on their own.
+4. They are implemented one at a time, in this order, with a review after each.
+5. Changes 6 to 8 are written once changes 1 to 5 have been in use for a while.
+
+The questions to settle first are under [Open questions](#13-open-questions).
 
 ### Direction, not yet committed
 
@@ -836,7 +869,12 @@ Each is settled in the OpenSpec change named, not before.
 | --- | --- |
 | How are release binaries built and published? | Phase 1 |
 | How does a namespace isolate a service such as a cache or a broker: its own instance, or a name prefix on a shared one? | The adapter's own change |
-| How does the server decide that a session holding a lease is dead? | Phase 4 |
-| Where does a destroy hook run in an unattended removal, when its worktree no longer exists? | Phase 4 |
-| How does the server tell whether a worktree is in use, when the path it records may be out of date? | Phase 4 |
-| What are the default idle periods before an environment is suspended and released? | Phase 4 |
+| Is suspending idle environments on by default? Proposed: yes, because it keeps data and ports. | Before changes 1 to 5 of phase 4 |
+| Does the server ever run a project's hooks (SRV-13)? Proposed: no. An environment with destroy hooks is then never released on its own, and the server keeps only what `docker` and `psql` need of the shell (SRV-12). | Before changes 1 to 5 of phase 4 |
+| How does the server tell whether a worktree is in use, when the path it records may be out of date? Proposed: it looks for the file that names the environment, upwards from the working folder of each process. | `add-idle-detection` |
+| Does an agent session that is left open count as a use? | `add-idle-detection` |
+| What are the default idle periods before an environment is suspended and released? | `add-auto-suspend` and `add-release` |
+| May the server delete data without being asked (IDL-5)? The constitution wants a confirmation or an explicit flag. Proposed: only once the user has set a period for it in their settings, and the constitution says so. | `add-release` |
+| Where does a destroy hook run in an unattended removal, when its worktree no longer exists? It falls away if the server runs no hooks. | `add-release` |
+| POOL-6 has the server reclaim a lease, while POOL-7 and IDL-6 say that it never removes the environment of a pooled worktree. Which one holds? Proposed: a reclaim is the release of an idle leased worktree, under the same setting. | `add-lease-reclaim` |
+| How does the server decide that a session holding a lease is dead? Proposed: it does not follow sessions. A lease that has been idle for long enough is abandoned. | `add-lease-reclaim` |

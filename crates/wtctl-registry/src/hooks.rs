@@ -16,7 +16,7 @@ impl Registry {
     /// when there is no such environment, and does not count as a use of it.
     pub async fn finished_hooks(&self, environment: String) -> Result<Vec<String>, ChangeError> {
         self.change(move |transaction| {
-            require(transaction, &environment)?;
+            environment::require(transaction, &environment)?;
             let namespaces = transaction
                 .prepare(
                     "SELECT namespace FROM finished_hooks WHERE environment = ?1
@@ -37,7 +37,7 @@ impl Registry {
         namespace: String,
     ) -> Result<(), ChangeError> {
         self.change(move |transaction| {
-            require(transaction, &environment)?;
+            environment::require(transaction, &environment)?;
             forget(transaction, &environment, &namespace)?;
             Ok::<_, ChangeError>(())
         })
@@ -55,7 +55,7 @@ impl Registry {
     ) -> Result<(), ChangeError> {
         let vault = Arc::clone(&self.vault);
         self.change(move |transaction| {
-            require(transaction, &environment)?;
+            environment::require(transaction, &environment)?;
             transaction.execute(
                 "INSERT INTO finished_hooks (environment, namespace) VALUES (?1, ?2)
                  ON CONFLICT DO NOTHING",
@@ -64,14 +64,6 @@ impl Registry {
             Resources::new(transaction, &vault, &environment).set_known(&resources)
         })
         .await
-    }
-}
-
-fn require(transaction: &Transaction<'_>, environment: &str) -> Result<(), ChangeError> {
-    if environment::exists(transaction, environment)? {
-        Ok(())
-    } else {
-        Err(ChangeError::NoEnvironment)
     }
 }
 

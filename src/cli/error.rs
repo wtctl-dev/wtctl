@@ -10,6 +10,7 @@ use wtctl_platform::NoDirectories;
 
 use super::hooks::FailedStep;
 use super::output::Warning;
+use super::pool::PoolFull;
 use crate::orchestrator::Missing;
 
 /// Any failure a command can report.
@@ -64,6 +65,12 @@ pub(super) enum Error {
     BranchNotFound(String),
 
     #[error(
+        "no worktree of this repository has the branch `{0}` checked out; `wtctl status --all` \
+         shows the branch of each"
+    )]
+    BranchNotCheckedOut(String),
+
+    #[error(
         "there is a branch `{0}` already, and `--from` is only for a new one; leave `--from` out \
          to go on with the branch as it is"
     )]
@@ -83,6 +90,9 @@ pub(super) enum Error {
         is_gone: bool,
     },
 
+    #[error("{0}")]
+    PoolFull(PoolFull),
+
     #[error(
         "the repository has no main checkout to create worktrees in; create one with `git \
          worktree add`, and run `wtctl attach` in it"
@@ -101,6 +111,10 @@ pub(super) enum Error {
     /// There is at least one problem.
     #[error("{}", summary(.0))]
     ConfigInvalid(Vec<Problem>),
+
+    /// There is at least one problem, and all of them are in one file.
+    #[error("{}", settings_summary(.0))]
+    SettingsInvalid(Vec<Problem>),
 
     #[error("{0}")]
     NamespaceNotFound(String),
@@ -195,6 +209,14 @@ pub(super) enum Error {
     #[error("{0}")]
     ResourceFailed(String),
 
+    /// At least one environment is not suspended, or not all of it. The others were seen to.
+    #[error("{}", suspend_message(failures, suspended))]
+    SuspendIncomplete {
+        failures: Vec<NotSuspended>,
+        /// The worktrees whose environments were suspended.
+        suspended: Vec<String>,
+    },
+
     #[error("{0}")]
     HookFailed(FailedStep),
 
@@ -272,6 +294,13 @@ pub(super) enum Error {
     },
 }
 
+/// Why the environment of a worktree is not suspended.
+#[derive(Debug)]
+pub(super) struct NotSuspended {
+    pub(super) worktree: PathBuf,
+    pub(super) error: Error,
+}
+
 /// What a person is shown about a command line wtctl cannot accept. It is
 /// never part of the JSON output.
 #[derive(Debug)]
@@ -322,7 +351,7 @@ impl Error {
             _ => self,
         };
         // A single one is in the message.
-        if let Self::ConfigInvalid(problems) = failure
+        if let Self::ConfigInvalid(problems) | Self::SettingsInvalid(problems) = failure
             && problems.len() > 1
         {
             lines.extend(problems.iter().map(ToString::to_string));
@@ -342,14 +371,16 @@ impl Error {
             Self::NotInWorktree => ErrorCode::NotInWorktree,
             Self::GitFailed(_) => ErrorCode::GitFailed,
             Self::BaseBranchNotFound { .. } => ErrorCode::BaseBranchNotFound,
-            Self::BranchNotFound(_) => ErrorCode::BranchNotFound,
+            Self::BranchNotFound(_) | Self::BranchNotCheckedOut(_) => ErrorCode::BranchNotFound,
             Self::BranchExists(_) | Self::BranchOfRemote { .. } => ErrorCode::BranchExists,
             Self::BranchInUse { .. } => ErrorCode::BranchInUse,
+            Self::PoolFull(_) => ErrorCode::PoolFull,
             Self::NoMainCheckout => ErrorCode::NoMainCheckout,
             Self::ConfigExists(_) => ErrorCode::ConfigExists,
             Self::ConfigWriteFailed { .. } => ErrorCode::ConfigWriteFailed,
             Self::ConfigNotFound(_) => ErrorCode::ConfigNotFound,
             Self::ConfigInvalid(_) => ErrorCode::ConfigInvalid,
+            Self::SettingsInvalid(_) => ErrorCode::SettingsInvalid,
             Self::NamespaceNotFound(_) => ErrorCode::NamespaceNotFound,
             Self::VariantNotFound(_) => ErrorCode::VariantNotFound,
             Self::NotAttached { .. } | Self::EnvironmentGone => ErrorCode::NotAttached,
@@ -361,6 +392,9 @@ impl Error {
             Self::DatabaseFailed { .. } => ErrorCode::DatabaseFailed,
             Self::NoFreePort => ErrorCode::NoFreePort,
             Self::ResourceFailed(_) => ErrorCode::ResourceFailed,
+            Self::SuspendIncomplete { failures, .. } => failures
+                .first()
+                .map_or(ErrorCode::ResourceFailed, |failed| failed.error.code()),
             Self::HookFailed(_) => ErrorCode::HookFailed,
             Self::HookInvalid(_) => ErrorCode::HookInvalid,
             Self::InsideHook { .. } => ErrorCode::InsideHook,
@@ -419,7 +453,9 @@ impl Serialize for Error {
             _ => self,
         };
         match failure {
-            Self::ConfigInvalid(problems) | Self::HookInvalid(problems) => {
+            Self::ConfigInvalid(problems)
+            | Self::SettingsInvalid(problems)
+            | Self::HookInvalid(problems) => {
                 fields.problems = Some(problems);
             }
             Self::EnvironmentNotFound { not_found, removed } => {
@@ -446,6 +482,17 @@ fn summary(problems: &[Problem]) -> String {
     };
     let files = files.join(" and ");
     format!("the {configs} {files} {have} {} problems", problems.len())
+}
+
+fn settings_summary(problems: &[Problem]) -> String {
+    match problems {
+        [first, _, ..] => format!(
+            "your settings in {} have {} problems",
+            first.file,
+            problems.len()
+        ),
+        problems => problems.iter().map(ToString::to_string).collect(),
+    }
 }
 
 /// It lists all of them, because a script can read the message alone.
@@ -492,6 +539,21 @@ fn skill_message(failures: &[wtctl_skill::Error], done: &[String]) -> String {
         failures
     } else {
         format!("{failures}; apart from that, {}", done.join("; "))
+    }
+}
+
+fn suspend_message(failures: &[NotSuspended], suspended: &[String]) -> String {
+    let failures = failures.iter().map(|NotSuspended { worktree, error }| {
+        format!("cannot suspend {}: {error}", worktree.display())
+    });
+    let failures = failures.collect::<Vec<_>>().join("; ");
+    if suspended.is_empty() {
+        failures
+    } else {
+        format!(
+            "{failures}; apart from that, suspended {}",
+            suspended.join(", ")
+        )
     }
 }
 

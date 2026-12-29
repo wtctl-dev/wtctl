@@ -70,6 +70,10 @@ impl Adapter for Postgres {
     type Settings = Settings;
     type Record = Record;
 
+    fn is_place(&self, setting: &SettingPath) -> bool {
+        settings::is_address_of_server(setting)
+    }
+
     fn is_secret(&self, setting: &SettingPath) -> bool {
         *setting == password_path()
     }

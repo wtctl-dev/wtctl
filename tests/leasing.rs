@@ -12,8 +12,10 @@ mod sandbox;
 mod terminal;
 
 use std::fs::{self, Permissions};
+use std::io::{BufRead, BufReader};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::thread;
 
 use serde_json::{Value, json};
@@ -69,6 +71,13 @@ impl Sandbox {
     fn branch(&self, worktree: &Path) -> String {
         let branch = self.git(worktree, &["branch", "--show-current"]);
         branch.trim_end().to_owned()
+    }
+
+    /// Writes the settings of the user.
+    fn settings(&self, text: &str) {
+        let folder = self.path.join("config/wtctl");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("settings.yaml"), text).unwrap();
     }
 
     fn commit_of(&self, repository: &Path, name: &str) -> String {
@@ -737,18 +746,18 @@ fn status_says_how_each_worktree_stands_in_the_pool() {
         .wtctl_in(&main, &["status", "--all"])
         .code(0)
         .stdout_eq(str![[r#"
-  WORKTREE [..]  BRANCH  ENVIRONMENT   POOL
-* [DIR]/shop [..]  main    not attached  -
-  [DIR]/shop/.wtctl/local/worktrees/shop-1  a       [..]      leased
-  [DIR]/shop/.wtctl/local/worktrees/shop-2  -       not attached  free
-  [DIR]/shop/.wtctl/local/worktrees/shop-3  c       not attached  unfinished
+  WORKTREE [..]  BRANCH  ENVIRONMENT   LAST USED               POOL
+* [DIR]/shop [..]  main    not attached  -                       -
+  [DIR]/shop/.wtctl/local/worktrees/shop-1  a       [..]      less than a minute ago  leased
+  [DIR]/shop/.wtctl/local/worktrees/shop-2  -       not attached  -                       free
+  [DIR]/shop/.wtctl/local/worktrees/shop-3  c       not attached  -                       unfinished
 
 "#]]);
     sandbox
         .wtctl_in(&main, &["status", "--all", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktrees":[{"worktree":"[DIR]/shop","branch":"main","environment":null,"state":"not_attached","current":true,"config":null,"pool":null},{"worktree":"[DIR]/shop/.wtctl/local/worktrees/shop-1","branch":"a","environment":"[..]","state":"attached","current":false,"config":null,"pool":"leased"},{"worktree":"[DIR]/shop/.wtctl/local/worktrees/shop-2","branch":null,"environment":null,"state":"not_attached","current":false,"config":null,"pool":"free"},{"worktree":"[DIR]/shop/.wtctl/local/worktrees/shop-3","branch":"c","environment":null,"state":"not_attached","current":false,"config":null,"pool":"unfinished"}],"unmatched":[]}}
+{"schema_version":1,"data":{"worktrees":[{"worktree":"[DIR]/shop","branch":"main","environment":null,"state":"not_attached","suspended":null,"current":true,"config":null,"pool":null,"last_used":null},{"worktree":"[DIR]/shop/.wtctl/local/worktrees/shop-1","branch":"a","environment":"[..]","state":"attached","suspended":null,"current":false,"config":null,"pool":"leased","last_used":"[..]"},{"worktree":"[DIR]/shop/.wtctl/local/worktrees/shop-2","branch":null,"environment":null,"state":"not_attached","suspended":null,"current":false,"config":null,"pool":"free","last_used":null},{"worktree":"[DIR]/shop/.wtctl/local/worktrees/shop-3","branch":"c","environment":null,"state":"not_attached","suspended":null,"current":false,"config":null,"pool":"unfinished","last_used":null}],"unmatched":[]}}
 
 "#]]);
 
@@ -757,4 +766,184 @@ fn status_says_how_each_worktree_stands_in_the_pool() {
     sandbox.git(&main, &remove);
     let pool = json!({"shop": null, "shop-1": "leased", "shop-3": "unfinished"});
     assert_eq!(sandbox.pool(&main), pool);
+}
+
+#[test]
+fn a_full_pool_gets_no_further_worktree() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let main = sandbox.project("");
+    let [first, second, third] = ["a", "b", "c"].map(|branch| sandbox.lease(&main, &[branch]));
+
+    // It is smaller than the pool by now, which stays as it is.
+    sandbox.settings("pool:\n  max_size: 2\n");
+    let before = sandbox.everything(&main);
+    sandbox
+        .wtctl_in(&main, &["lease", "fix-search"])
+        .code(1)
+        .stdout_eq("")
+        .stderr_eq(str![[r#"
+error[pool_full]: the pool is full: `pool.max_size` in [DIR]/config/wtctl/settings.yaml is 2, and there are 3 leased, 0 free and 0 with unfinished work; `wtctl status --all` shows which is which; `wtctl detach` in a leased one gives it back
+
+"#]]);
+    assert_eq!(sandbox.everything(&main), before);
+
+    // A free one is handed out, whatever the maximum is.
+    sandbox.detach(&second);
+    assert_eq!(sandbox.lease(&main, &["fix-search"]), second);
+
+    let full = |directory: &Path, count: &str| {
+        let (code, message) = sandbox.error(directory, &["lease", "fix-cart"]);
+        assert_eq!(code, "pool_full");
+        assert!(message.contains(count), "{message}");
+        message
+    };
+    fs::write(third.join("new"), "").unwrap();
+    sandbox.detach(&third);
+    let message = full(&main, "2 leased, 0 free and 1 with unfinished work;");
+    assert!(message.contains("committed to a branch"), "{message}");
+    // It is no worktree any more, and git would show the main checkout there.
+    fs::remove_file(third.join(".git")).unwrap();
+    let message = full(
+        &main,
+        "2 leased, 0 free and 0 with unfinished work, and 1 that",
+    );
+    let path = third.to_str().unwrap();
+    assert!(
+        message.contains(&format!("{path} is no worktree")),
+        "{message}"
+    );
+    // One whose folder is gone takes no space.
+    fs::remove_dir_all(&third).unwrap();
+    full(&main, "2 leased, 0 free and 0 with");
+
+    sandbox.detach(&first);
+    let message = full(&first, "1 leased, 1 free and 0 with");
+    assert!(message.contains("the command runs in it"), "{message}");
+    // Another command is about to hand it out, and git is checking the branch out.
+    let lock = fs::File::open(first.join(".wtctl/local/pool.lock")).unwrap();
+    lock.lock().unwrap();
+    fs::write(first.join("new"), "").unwrap();
+    full(&main, "2 leased, 0 free and 0 with");
+    fs::remove_file(first.join("new")).unwrap();
+    drop(lock);
+
+    sandbox.settings("pool:\n  max_size: 3\n");
+    sandbox.lease(&first, &["fix-cart"]);
+}
+
+#[test]
+fn leases_at_once_keep_to_the_maximum() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let main = sandbox.project("worktree_folder: ../trees\n");
+    sandbox.settings("pool: {max_size: 3}");
+
+    let codes = thread::scope(|scope| {
+        let leases = ["a", "b", "c", "d", "e"].map(|branch| {
+            let (sandbox, main) = (&sandbox, &main);
+            scope.spawn(move || sandbox.json(main, &["lease", branch])["error"]["code"].take())
+        });
+        leases.map(|lease| lease.join().unwrap())
+    });
+
+    let refused = codes.iter().filter(|code| *code == "pool_full").count();
+    let leased = codes.iter().filter(|code| code.is_null()).count();
+    assert_eq!((leased, refused), (3, 2), "{codes:?}");
+    let trees = sandbox.path.join("trees");
+    assert_eq!(fs::read_dir(trees).unwrap().count(), 3);
+}
+
+#[test]
+fn one_of_two_leases_of_a_branch_is_told_where_it_is() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let main = sandbox.project("");
+    for (branch, settings) in [("a", ""), ("b", "pool: {max_size: 9}")] {
+        sandbox.settings(settings);
+        let mut ends = thread::scope(|scope| {
+            let leases = [(); 2].map(|()| {
+                let (sandbox, main) = (&sandbox, &main);
+                scope.spawn(move || sandbox.json(main, &["lease", branch]))
+            });
+            leases.map(|lease| lease.join().unwrap())
+        });
+        ends.sort_by_key(|end| end["error"].is_object());
+
+        let [leased, refused] = ends;
+        let worktree = leased["data"]["worktree"].as_str().unwrap();
+        assert_eq!(refused["error"]["code"], "branch_in_use", "{refused}");
+        let message = refused["error"]["message"].as_str().unwrap();
+        assert!(message.contains(worktree), "{message}");
+    }
+    // The other one has left no worktree behind.
+    assert_eq!(sandbox.pool(&main).as_object().unwrap().len(), 3);
+}
+
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "snapbox cannot run a program in the background"
+)]
+fn a_worktree_that_is_given_back_meanwhile_is_handed_out() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let main = sandbox.project("");
+    sandbox.settings("pool: {max_size: 1}");
+    let only = sandbox.lease(&main, &["a"]);
+
+    // This stands for another `lease` that is adding a worktree.
+    let lock = fs::File::open(main.join(".wtctl/local/pool-growth.lock")).unwrap();
+    lock.lock().unwrap();
+    let mut waiting = std::process::Command::new(cargo_bin!("wtctl"))
+        .args(["lease", "b"])
+        .envs(sandbox.env())
+        .current_dir(&main)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut said = String::new();
+    let mut log = BufReader::new(waiting.stderr.take().unwrap());
+    log.read_line(&mut said).unwrap();
+    assert!(
+        said.starts_with("waiting for another `wtctl lease`"),
+        "{said}"
+    );
+    sandbox.detach(&only);
+    drop(lock);
+
+    assert!(waiting.wait().unwrap().success());
+    assert_eq!(sandbox.branch(&only), "b");
+}
+
+#[test]
+fn settings_that_cannot_be_used_stop_only_a_lease() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let main = sandbox.project("");
+    let free = sandbox.lease(&main, &["login-page"]);
+    sandbox.detach(&free);
+    sandbox.settings("# mine\npool:\n  max_sise: 5\n");
+    let before = sandbox.everything(&main);
+
+    // There is a free worktree, and still it says so.
+    sandbox
+        .wtctl_in(&main, &["lease", "fix-search"])
+        .code(1)
+        .stdout_eq("")
+        .stderr_eq(str![[r#"
+error[settings_invalid]: [DIR]/config/wtctl/settings.yaml:3: pool.max_sise: there is no such setting
+
+"#]]);
+    let document = sandbox.json(&main, &["lease", "fix-search"]);
+    let problems = document["error"]["problems"].as_array().unwrap();
+    assert_eq!(problems.len(), 1, "{document}");
+    assert_eq!(problems[0]["line"], 3);
+    assert_eq!(sandbox.everything(&main), before);
+
+    sandbox.wtctl_in(&main, &["attach"]).code(0);
+    sandbox
+        .wtctl_in(&main, &["exec", "git", "--version"])
+        .code(0);
 }

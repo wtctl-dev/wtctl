@@ -12,6 +12,7 @@ use super::error::Error;
 use super::folder::{self, Claim};
 use super::output::Warning;
 use super::{git, resources};
+use crate::protocol::Asker;
 
 pub(super) struct Cleanup {
     /// In the order they were given.
@@ -60,7 +61,7 @@ pub(super) async fn cleanup(
     let mut not_found = Vec::new();
     let mut warnings = Vec::new();
     for environment in environments {
-        let removal = match resources::take_down(&environment, &mut warnings).await {
+        let removal = match remove(&environment, &mut warnings).await {
             Ok(removal) => removal,
             Err(error) if removed.is_empty() => return Err(error.after(warnings)),
             // Run again, the command would not find these.
@@ -90,6 +91,15 @@ pub(super) async fn cleanup(
             removed: ids(removed),
         };
         Err(error.after(warnings))
+    }
+}
+
+async fn remove(environment: &str, warnings: &mut Vec<Warning>) -> Result<Removal, Error> {
+    // The text can be anything, and only an environment has a lock.
+    let found = client::find_environment(environment.to_owned(), Asker::Onlooker).await?;
+    match found {
+        Some(record) => resources::take_down(&record.id, warnings).await,
+        None => Ok(Removal::NotFound),
     }
 }
 

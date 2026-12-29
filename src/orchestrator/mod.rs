@@ -26,10 +26,11 @@ pub(crate) use hooks::{
 };
 pub(crate) use kinds::AdapterKinds;
 pub(crate) use resources::{
-    Action, Folders, Leftover, NotSetUp, Outcome, Prepared, Reason, Records, Removed, Report,
-    Resources, Unremovable,
+    Action, Folders, Leftover, NotSetUp, NotStopped, NotSuspended, Outcome, Prepared, Reason,
+    Records, Removed, Report, Resources, Resumed, StoppedResource, Suspended, SuspensionRecords,
+    Unremovable,
 };
-pub(crate) use rotate::{NotRotated, ValueRecords};
+pub(crate) use rotate::{NotRotated, RotationReport, ValueRecords};
 pub(crate) use settings::{SettingsError, declared, missing_for_resources};
 pub(crate) use variables::{Missing, Resolved, Sources, VariablesError, variables, wanted_values};
 pub(crate) use vault::{

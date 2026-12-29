@@ -57,6 +57,12 @@ impl Adapters {
         Ok(self.of(kind)?.is_secret(setting))
     }
 
+    /// Whether the setting says where a resource of the kind is.
+    #[must_use]
+    pub fn is_place(&self, kind: &str, setting: &SettingPath) -> bool {
+        self.of(kind).is_ok_and(|adapter| adapter.is_place(setting))
+    }
+
     pub fn outputs(&self, kind: &str, record: &Value, values: &Values) -> Result<Outputs, Failure> {
         self.of(kind)?.outputs(record, values)
     }
@@ -111,6 +117,26 @@ impl Adapters {
         self.of(kind)?.start(record, values, folder).await
     }
 
+    /// Whether resources of the kind can be stopped. Those of one that is not there cannot.
+    #[must_use]
+    pub fn can_stop(&self, kind: &str) -> bool {
+        self.of(kind).is_ok_and(AnyAdapter::can_stop)
+    }
+
+    pub async fn stop(&self, kind: &str, record: &Value) -> Result<(), Failure> {
+        self.of(kind)?.stop(record).await
+    }
+
+    pub async fn resume(
+        &self,
+        kind: &str,
+        record: &Value,
+        values: &Values,
+        folder: &Path,
+    ) -> Result<(), Failure> {
+        self.of(kind)?.resume(record, values, folder).await
+    }
+
     pub async fn renew(
         &self,
         kind: &str,
@@ -141,8 +167,10 @@ type Answer<'a, T> = Pin<Box<dyn Future<Output = Result<T, Failure>> + Send + 'a
 /// An adapter whose own types are hidden.
 trait AnyAdapter: Send + Sync {
     fn schema(&self) -> &'static str;
+    fn can_stop(&self) -> bool;
     fn output_names(&self, settings: &Setting) -> Result<Vec<OutputName>, Vec<SettingProblem>>;
     fn is_secret(&self, setting: &SettingPath) -> bool;
+    fn is_place(&self, setting: &SettingPath) -> bool;
     fn outputs(&self, record: &Value, values: &Values) -> Result<Outputs, Failure>;
     fn describe(&self, record: &Value) -> Result<String, Failure>;
     fn check<'a>(
@@ -170,6 +198,13 @@ trait AnyAdapter: Send + Sync {
         values: &'a Values,
         folder: &'a Path,
     ) -> Answer<'a, Effect>;
+    fn stop<'a>(&'a self, record: &'a Value) -> Answer<'a, ()>;
+    fn resume<'a>(
+        &'a self,
+        record: &'a Value,
+        values: &'a Values,
+        folder: &'a Path,
+    ) -> Answer<'a, ()>;
     fn renew<'a>(
         &'a self,
         record: &'a Value,
@@ -184,8 +219,16 @@ impl<A: Adapter> AnyAdapter for A {
         A::SCHEMA
     }
 
+    fn can_stop(&self) -> bool {
+        A::CAN_STOP
+    }
+
     fn output_names(&self, settings: &Setting) -> Result<Vec<OutputName>, Vec<SettingProblem>> {
         Ok(Adapter::output_names(self, &self.parse(settings)?))
+    }
+
+    fn is_place(&self, setting: &SettingPath) -> bool {
+        Adapter::is_place(self, setting)
     }
 
     fn is_secret(&self, setting: &SettingPath) -> bool {
@@ -245,6 +288,19 @@ impl<A: Adapter> AnyAdapter for A {
         folder: &'a Path,
     ) -> Answer<'a, Effect> {
         Box::pin(async move { Adapter::start(self, &read::<A>(record)?, values, folder).await })
+    }
+
+    fn stop<'a>(&'a self, record: &'a Value) -> Answer<'a, ()> {
+        Box::pin(async move { Adapter::stop(self, &read::<A>(record)?).await })
+    }
+
+    fn resume<'a>(
+        &'a self,
+        record: &'a Value,
+        values: &'a Values,
+        folder: &'a Path,
+    ) -> Answer<'a, ()> {
+        Box::pin(async move { Adapter::resume(self, &read::<A>(record)?, values, folder).await })
     }
 
     fn renew<'a>(

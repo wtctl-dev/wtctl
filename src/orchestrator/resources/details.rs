@@ -1,9 +1,9 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use wtctl_adapters::{Failure, Values};
-use wtctl_model::{ResourceRecord, ResourceSecret, SettingPath, StoredResource};
+use wtctl_model::{ResourceName, ResourceRecord, ResourceSecret, SettingPath, StoredResource};
 
 use super::Declared;
 use super::declared::FilledIn;
@@ -15,6 +15,9 @@ pub(super) struct Details {
     pub(super) record: Value,
     /// Where the value of each setting comes from that the record only names.
     stands_for: BTreeMap<SettingPath, Source>,
+    /// The resources that say where this one is. A record of an earlier version has none.
+    #[serde(default)]
+    hosts: BTreeSet<ResourceName>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -25,13 +28,14 @@ enum Source {
 }
 
 impl Details {
-    pub(super) fn new(record: Value, declared: &Declared) -> Self {
+    pub(super) fn new(record: Value, declared: &Declared, hosts: BTreeSet<ResourceName>) -> Self {
         let paths = declared.named.keys();
         Self {
             record,
             stands_for: paths
                 .map(|path| (path.clone(), Source::Secret(secret_name(path))))
                 .collect(),
+            hosts,
         }
     }
 
@@ -43,6 +47,10 @@ impl Details {
     pub(super) fn to_json(&self) -> Result<Value, Failure> {
         serde_json::to_value(self)
             .map_err(|e| Failure::new(format!("its record cannot be written: {e}")))
+    }
+
+    pub(super) const fn hosts(&self) -> &BTreeSet<ResourceName> {
+        &self.hosts
     }
 
     /// The values that the record names.

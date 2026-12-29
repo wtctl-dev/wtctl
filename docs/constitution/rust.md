@@ -50,7 +50,7 @@ crates/
 | Crate | Owns | May depend on |
 | --- | --- | --- |
 | `wtctl-model` | The project vocabulary as types, the error codes, and pure rules such as how names are built. It does no I/O and does not use the async runtime. | nothing |
-| `wtctl-config` | Reading and validating the project config, and its JSON Schema, apart from the settings of each kind of resource. | model |
+| `wtctl-config` | Reading and validating the project config, and its JSON Schema, apart from the settings of each kind of resource. Reading the user's own settings. | model |
 | `wtctl-platform` | Everything that differs between operating systems. | model |
 | `wtctl-exec` | Running external programs. It is the only place a process is started. | model, platform |
 | `wtctl-adapters` | The adapter trait and the built-in adapters. Each brings the JSON Schema for the settings of its kind. | model, exec |

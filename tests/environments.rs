@@ -181,18 +181,23 @@ fn a_worktree_of_a_bare_repository_is_attached() {
 
     let id = sandbox.attach(&linked, &[]);
 
+    let mut all = sandbox.json(&linked, &["status", "--all"]);
+    let last_used = all["data"]["worktrees"][0]["last_used"].take();
+    assert!(last_used.is_string(), "{last_used}");
     // The bare repository is not a worktree.
     assert_eq!(
-        sandbox.json(&linked, &["status", "--all"])["data"],
+        all["data"],
         json!({
             "worktrees": [{
                 "worktree": linked,
                 "branch": "linked",
                 "environment": id,
                 "state": "attached",
+                "suspended": null,
                 "current": true,
                 "config": null,
                 "pool": null,
+                "last_used": null,
             }],
             "unmatched": [],
         })
@@ -610,7 +615,7 @@ run `wtctl attach` to give it an environment
         .wtctl_in(&project, &["status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktree":"[DIR]/app","branch":null,"environment":"[..]","state":"attached","current":true,"config":null,"pool":null,"ports":[],"leftovers":[],"resources":[],"hooks_due":[]}}
+{"schema_version":1,"data":{"worktree":"[DIR]/app","branch":null,"environment":"[..]","state":"attached","suspended":null,"current":true,"config":null,"pool":null,"ports":[],"leftovers":[],"resources":[],"hooks_due":[]}}
 
 "#]]);
 }
@@ -638,10 +643,10 @@ fn the_status_of_a_project() {
         .wtctl_in(&free, &["status", "--all"])
         .code(0)
         .stdout_eq(str![[r#"
-  WORKTREE[..]  BRANCH  ENVIRONMENT
-  [DIR]/app[..]  main    [..]
-  [DIR]/copied[..]  copied  copied
-* [DIR]/free[..]  free    not attached
+  WORKTREE[..]  BRANCH  ENVIRONMENT   LAST USED
+  [DIR]/app[..]  main    [..]      less than a minute ago
+  [DIR]/copied[..]  copied  copied        -
+* [DIR]/free[..]  free    not attached  -
 
 no worktree here has these environments:
   ENVIRONMENT  LAST USED               LAST KNOWN PATH
@@ -655,14 +660,18 @@ no worktree here has these environments:
             "branch": branch,
             "environment": environment,
             "state": state,
+            "suspended": null,
             "current": path == free,
             "config": null,
             "pool": null,
+            "last_used": null,
         })
     };
     let mut all = sandbox.json(&free, &["status", "--all"]);
     let last_used = all["data"]["unmatched"][0]["last_used"].take();
     assert!(last_used.as_str().unwrap().ends_with('Z'), "{last_used}");
+    let last_used = all["data"]["worktrees"][0]["last_used"].take();
+    assert!(last_used.is_string(), "{last_used}");
     assert_eq!(
         all["data"],
         json!({
@@ -675,6 +684,7 @@ no worktree here has these environments:
                 "environment": lost,
                 "last_known_path": deleted,
                 "last_used": null,
+                "suspended": null,
             }],
         })
     );
@@ -815,8 +825,8 @@ fn an_environment_without_a_worktree_shows_where_it_was() {
         .wtctl_in(&project, &["status", "--all"])
         .code(0)
         .stdout_eq(str![[r#"
-  WORKTREE[..]  BRANCH  ENVIRONMENT
-* [DIR]/app[..]  main    [..]
+  WORKTREE[..]  BRANCH  ENVIRONMENT  LAST USED
+* [DIR]/app[..]  main    [..]     less than a minute ago
 
 no worktree here has these environments:
   ENVIRONMENT  LAST USED   LAST KNOWN PATH
@@ -832,7 +842,7 @@ no worktree here has these environments:
         .wtctl_in(&project, &["status", "--all", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktrees":[{"worktree":"[DIR]/app","branch":"main","environment":"[..]","state":"attached","current":true,"config":null,"pool":null}],"unmatched":[{"environment":"[..]","last_known_path":"[DIR]/login","last_used":"2026-12-18T10:04:00Z"}]}}
+{"schema_version":1,"data":{"worktrees":[{"worktree":"[DIR]/app","branch":"main","environment":"[..]","state":"attached","suspended":null,"current":true,"config":null,"pool":null,"last_used":"[..]"}],"unmatched":[{"environment":"[..]","last_known_path":"[DIR]/login","last_used":"2026-12-18T10:04:00Z","suspended":null}]}}
 
 "#]]);
 
@@ -843,8 +853,8 @@ no worktree here has these environments:
         .wtctl_in(&project, &["status", "--all"])
         .code(0)
         .stdout_eq(str![[r#"
-  WORKTREE[..]  BRANCH  ENVIRONMENT
-* [DIR]/app[..]  main    [..]
+  WORKTREE[..]  BRANCH  ENVIRONMENT  LAST USED
+* [DIR]/app[..]  main    [..]     less than a minute ago
 
 no worktree here has these environments:
   ENVIRONMENT  LAST USED  LAST KNOWN PATH
@@ -852,7 +862,12 @@ no worktree here has these environments:
 
 "#]]);
     let unmatched = sandbox.unmatched(&project);
-    let nothing = json!([{"environment": id, "last_known_path": null, "last_used": null}]);
+    let nothing = json!([{
+        "environment": id,
+        "last_known_path": null,
+        "last_used": null,
+        "suspended": null,
+    }]);
     assert_eq!(unmatched, nothing);
 }
 
@@ -1375,7 +1390,7 @@ remove one with: wtctl cleanup <id>
         .wtctl_in(&elsewhere, &["server", "environments", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"environments":[{"project":"k3j9x2ab","environment":"[..]","last_known_path":"[DIR]/web","last_used":"2026-12-18T10:04:00Z"},{"project":"w8n3r6ty","environment":"[..]","last_known_path":"[DIR]/app","last_used":"2026-12-18T10:04:00Z"},{"project":"w8n3r6ty","environment":"[..]","last_known_path":"[DIR]/login","last_used":"2026-12-18T10:04:00Z"}]}}
+{"schema_version":1,"data":{"environments":[{"project":"k3j9x2ab","environment":"[..]","last_known_path":"[DIR]/web","last_used":"2026-12-18T10:04:00Z","suspended":null},{"project":"w8n3r6ty","environment":"[..]","last_known_path":"[DIR]/app","last_used":"2026-12-18T10:04:00Z","suspended":null},{"project":"w8n3r6ty","environment":"[..]","last_known_path":"[DIR]/login","last_used":"2026-12-18T10:04:00Z","suspended":null}]}}
 
 "#]]);
     let listed = sandbox.json(&elsewhere, &["server", "environments"]);

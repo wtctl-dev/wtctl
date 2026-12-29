@@ -9,9 +9,9 @@ use super::super::args;
 use super::super::config::{self, InForce};
 use super::super::error::Error;
 use super::super::git;
-use super::super::output::Warning;
+use super::super::output::{self, Warning};
 use super::steps::{FailedStep, Runner};
-use super::{ListedStep, require_none};
+use super::{ListedStep, has_steps, require_none};
 use crate::orchestrator::{self, FoundHooks, Hook, NamespaceHooks};
 
 /// The destroy hooks that a worktree has, with the config that their steps get variables from.
@@ -80,18 +80,18 @@ impl<'a> DestroyHooks<'a> {
         })
     }
 
-    /// Stops at the first step that fails. Nothing may be removed then.
+    /// Stops at the first step that fails. Nothing may be removed then. A step can need any
+    /// resource, so a suspended environment is started first.
     pub(in crate::cli) async fn before_destroy(&mut self) -> Result<(), Error> {
+        if has_steps(self.namespaces, Hook::BeforeDestroy) {
+            let resumed = self.runner.resume().await;
+            let warnings = resumed.map_err(or_without_hooks)?;
+            output::warnings(&warnings);
+        }
         for hooks in self.namespaces {
             let hook = Hook::BeforeDestroy;
             let ran = self.runner.run_with_environment(hook, hooks, None).await;
-            ran.map_err(|error| {
-                if is_about_hooks(&error) {
-                    error.or_without_hooks()
-                } else {
-                    error
-                }
-            })?;
+            ran.map_err(or_without_hooks)?;
             let steps = hooks.steps(hook);
             self.ran
                 .extend(steps.map(|step| ListedStep::of(&hooks.namespace, step)));
@@ -125,11 +125,19 @@ impl<'a> DestroyHooks<'a> {
     }
 }
 
-/// Whether `wtctl detach` would get past the failure without the hooks. It needs the server and an
-/// environment all the same.
-fn is_about_hooks(error: &Error) -> bool {
-    matches!(
+/// The same failure. When `wtctl detach` would get past it without the hooks, it says so. The server
+/// and an environment are needed all the same.
+fn or_without_hooks(error: Error) -> Error {
+    let is_about_hooks = matches!(
         error,
-        Error::HookFailed(_) | Error::VariableTooLong(_) | Error::NoFreePort
-    )
+        Error::HookFailed(_)
+            | Error::ResourceFailed(_)
+            | Error::VariableTooLong(_)
+            | Error::NoFreePort
+    );
+    if is_about_hooks {
+        error.or_without_hooks()
+    } else {
+        error
+    }
 }

@@ -1,5 +1,6 @@
 use wtctl_model::{
-    ResourceName, ResourceRecord, ResourceSecret, SettingsHash, StoredResource, WantedResourceValue,
+    ResourceName, ResourceRecord, ResourceSecret, SettingsHash, StoredResource, Suspension,
+    WantedResourceValue,
 };
 
 /// What the server keeps of the resources of one environment.
@@ -7,6 +8,12 @@ pub(crate) trait Records {
     type Error;
     /// What the server says of an environment that it has dropped.
     type Dropped;
+    /// It is given back when it is dropped.
+    type Lock;
+
+    /// Waits until no other command starts, stops or removes the resources, and keeps every other
+    /// one from doing so. The environment can be gone by then.
+    async fn lock(&self) -> Result<Self::Lock, Self::Error>;
 
     async fn read(&self) -> Result<Vec<StoredResource>, Self::Error>;
 
@@ -39,4 +46,20 @@ pub(crate) trait Records {
         &self,
         left: &[ResourceRecord],
     ) -> Result<Option<Self::Dropped>, Self::Error>;
+}
+
+/// What the server keeps of the suspension of one environment. Each fails when the environment is
+/// gone.
+pub(crate) trait SuspensionRecords: Records {
+    async fn suspension(&self) -> Result<Option<Suspension>, Self::Error>;
+
+    /// Records that the resources are about to be stopped, or started again. A suspension that has
+    /// begun before keeps its time, and is no longer finished.
+    async fn begin_suspension(&self) -> Result<(), Self::Error>;
+
+    /// Records that everything has stopped.
+    async fn finish_suspension(&self) -> Result<Suspension, Self::Error>;
+
+    /// Records that everything runs again.
+    async fn end_suspension(&self) -> Result<(), Self::Error>;
 }

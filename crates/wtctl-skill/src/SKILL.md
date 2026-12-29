@@ -49,6 +49,12 @@ this worktree.
 - Do not remove them with `docker compose down`. That can delete volumes of the user.
 - When a service fails and the config sets `COMPOSE_PROJECT_NAME`, read its logs with
   `wtctl exec docker compose logs SERVICE`. Otherwise use the command that `wtctl attach` names.
+- An environment can be suspended: its containers have stopped, and their data stays. When a database
+  does not answer, `wtctl status` says whether that is why. Any `wtctl exec PROGRAM` starts them again by
+  itself. For an app that is started without wtctl, run `wtctl attach`.
+- Run `wtctl suspend` only when the user asks for it. Suspend other worktrees, with
+  `wtctl suspend BRANCH` or `wtctl suspend --others`, only when the user names them or asks for all:
+  other agents can be at work there, and would lose their databases.
 
 ## Work on something else beside this
 
@@ -59,6 +65,10 @@ this worktree.
   run every command for it there.
 - A new branch starts from the base branch, and `wtctl lease BRANCH --from OTHER` starts it from
   another one.
+- When `wtctl lease BRANCH` fails with `pool_full`, the user has set how many worktrees there may be.
+  Stop, show the user what `wtctl status --all` lists, and ask which one can be given back. Do not create
+  one in another way, such as with `git worktree add`. Do not run `wtctl detach` in the worktree of another
+  session on your own, because it deletes the databases there. Do not change the settings of the user.
 
 ## Change the config
 

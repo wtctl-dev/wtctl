@@ -1,4 +1,4 @@
-//! Creates and removes what an environment owns outside of wtctl, such as a database.
+//! Creates, stops, starts and removes what an environment owns outside of wtctl, such as a database.
 //!
 //! The adapters know how, and the server keeps the records. This module decides what
 //! happens to which resource and in which order. It never asks which adapter it has.
@@ -13,11 +13,12 @@ mod outcome;
 mod records;
 mod renew;
 mod set_up;
+mod suspend;
 mod take_down;
 #[cfg(test)]
 pub(super) mod testing;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use wtctl_adapters::{Adapters, Failure};
 use wtctl_model::{Outputs, ResourceName, StoredResource};
@@ -28,8 +29,9 @@ pub(crate) use folders::Folders;
 pub(crate) use outcome::{
     Action, Leftover, NotSetUp, Outcome, Reason, Removed, Report, Unremovable,
 };
-pub(crate) use records::Records;
+pub(crate) use records::{Records, SuspensionRecords};
 pub(crate) use set_up::Prepared;
+pub(crate) use suspend::{NotStopped, NotSuspended, Resumed, StoppedResource, Suspended};
 
 /// The resources of one environment.
 pub(crate) struct Resources<R> {
@@ -53,6 +55,45 @@ impl<R: Records> Resources<R> {
 }
 
 impl<R> Resources<R> {
+    /// Removes the resource like `remove`, while all of `going` are removed too. One that cannot
+    /// be removed goes with the one that it is inside of, such as a database whose server has
+    /// stopped. When that one cannot be removed either, this is said of that one alone.
+    async fn remove_among(
+        &self,
+        stored: &StoredResource,
+        going: &[&StoredResource],
+    ) -> Result<Vec<Leftover>, Unremovable> {
+        match self.remove(stored).await {
+            Err(_) if self.is_inside(stored, going) => Ok(Vec::new()),
+            removed => removed,
+        }
+    }
+
+    /// Whether the resource is inside one of the `others` that wtctl runs, such as a database on
+    /// a server in a container. Another database can also say where the server is, and then that
+    /// one tells what this one is in.
+    fn is_inside(&self, stored: &StoredResource, others: &[&StoredResource]) -> bool {
+        // Records of different times could form a circle.
+        let mut seen = BTreeSet::new();
+        let mut next = vec![stored];
+        while let Some(stored) = next.pop() {
+            // One that nobody can read is in nothing that is known.
+            let Ok(details) = Details::read(&stored.record) else {
+                continue;
+            };
+            let hosts = others.iter().copied();
+            for host in hosts.filter(|other| details.hosts().contains(&other.record.name)) {
+                if self.adapters.can_stop(&host.record.kind) {
+                    return true;
+                }
+                if seen.insert(&host.record.name) {
+                    next.push(host);
+                }
+            }
+        }
+        false
+    }
+
     /// Removes the resource, and leaves its record alone. What has to stay of it is
     /// returned.
     async fn remove(&self, stored: &StoredResource) -> Result<Vec<Leftover>, Unremovable> {

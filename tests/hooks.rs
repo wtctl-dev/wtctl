@@ -547,7 +547,7 @@ fn a_step_cannot_start_the_hooks_again() {
     let project = sandbox.project(APPS);
     let wtctl = cargo_bin!("wtctl").display().to_string();
     let script = format!(
-        "for command in attach 'attach --no-hooks' 'lease a' 'detach --yes'; do\n\
+        "for command in attach 'attach --no-hooks' 'lease a' 'detach --yes' suspend; do\n\
          '{wtctl}' $command 2>&1 | head -n 1 >> \"$LOG\"\ndone\n\
          '{wtctl}' exec sh -c 'echo \"exec $WTCTL_HOOK\"' >> \"$LOG\""
     );
@@ -555,7 +555,7 @@ fn a_step_cannot_start_the_hooks_again() {
     sandbox.data(&project, &["attach"]);
     let mut lines = sandbox.log_lines();
     assert_eq!(lines.pop().unwrap(), "exec after-create");
-    assert_eq!(lines.len(), 4);
+    assert_eq!(lines.len(), 5);
     for line in lines {
         assert!(line.starts_with("error[inside_hook]"), "{line}");
         assert!(line.contains("WTCTL_HOOK"), "{line}");
@@ -836,7 +836,13 @@ fn no_other_command_gets_the_worktree_while_a_step_runs() {
     let sandbox = Sandbox::new();
     let _server = sandbox.serve(&[]);
     let project = sandbox.project(APPS);
-    let tries = ["detach --yes", "detach --yes --no-hooks", "attach"].map(|command| {
+    let tries = [
+        "detach --yes",
+        "detach --yes --no-hooks",
+        "attach",
+        "suspend",
+    ];
+    let tries = tries.map(|command| {
         let command = in_another_terminal(&sandbox, command);
         format!("{command} 2>&1 | /usr/bin/head -n 1 >> \"$LOG\"\n")
     });
@@ -849,7 +855,7 @@ fn no_other_command_gets_the_worktree_while_a_step_runs() {
     let detached = sandbox.data(worktree, &["detach", "--yes"]);
     assert_eq!(detached["pool"], "free");
     let lines = sandbox.log_lines();
-    assert_eq!(lines.len(), 6);
+    assert_eq!(lines.len(), 8);
     for line in lines {
         assert!(line.starts_with("error[detach_running]"), "{line}");
     }

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use wtctl_adapters::Failure;
 use wtctl_model::{
@@ -41,6 +41,17 @@ pub(crate) enum Fragment {
 }
 
 impl Declared {
+    /// The resources that say where this one is. `is_place` tells which settings do.
+    pub(super) fn hosts(&self, is_place: impl Fn(&SettingPath) -> bool) -> BTreeSet<ResourceName> {
+        let places = self.named.iter().filter(|(path, _)| is_place(path));
+        let fragments = places.flat_map(|(_, named)| &named.secret);
+        let hosts = fragments.filter_map(|fragment| match fragment {
+            Fragment::Output { resource, .. } => Some(resource.clone()),
+            Fragment::Text(_) => None,
+        });
+        hosts.collect()
+    }
+
     /// What the texts stand for that an adapter does not see. There is nothing in the place
     /// of one that needs an output of a resource that is not in `given`.
     pub(super) fn fill(&self, given: &Given) -> Result<FilledIn, Failure> {

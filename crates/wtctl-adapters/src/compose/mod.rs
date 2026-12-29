@@ -15,7 +15,7 @@ use wtctl_model::{
 
 use crate::{Adapter, Effect, Failure, LeftBehind, Plan, Values};
 use docker::{Engine, Given};
-use project::Project;
+use project::{Project, Snapshot};
 use second_file::{ComposeFile, Published, without_env_files};
 use settings::Settings;
 
@@ -30,6 +30,25 @@ pub(crate) struct Record {
     settings: Settings,
 }
 
+/// What `up` does with the containers that are there.
+#[derive(Debug, Clone, Copy)]
+enum Up {
+    /// It brings them in line with the files of the worktree: it builds images, replaces what has
+    /// changed, and removes services that are gone.
+    Apply,
+    /// They stay as they are.
+    Resume,
+}
+
+impl Up {
+    const fn flags(self) -> &'static [&'static str] {
+        match self {
+            Self::Apply => &["--build", "--remove-orphans"],
+            Self::Resume => &["--no-recreate"],
+        }
+    }
+}
+
 impl Record {
     fn project(&self) -> Project<'_> {
         Project {
@@ -38,11 +57,47 @@ impl Record {
         }
     }
 
-    /// Creates what is missing, starts what has stopped and replaces what has changed. All
-    /// volumes stay as they are.
-    async fn up(&self, values: &Values, folder: &Path) -> Result<(), Failure> {
+    /// Creates what is missing, and starts what has stopped. All volumes stay as they are.
+    async fn up(&self, how: Up, values: &Values, folder: &Path) -> Result<(), Failure> {
         let project = self.project();
-        let source = Source::new(project, &self.settings, values, folder)?;
+        let (source, second) = self.source(values, folder).await?;
+        let services = self.settings.services(values)?;
+        let up = ["up", "--detach", "--wait"];
+        let args = [&up, how.flags(), &["--"], &services].concat();
+        match source.compose(&args, &second).await {
+            Ok(_) => project.require_lasting().await,
+            Err(reason) => Err(project.blame(reason).await),
+        }
+    }
+
+    /// Fails when the engine has no container and no volume of the project any more, and the
+    /// services keep data in some. `up` would make empty ones without a word.
+    async fn require_data(
+        &self,
+        containers: &Snapshot,
+        values: &Values,
+        folder: &Path,
+    ) -> Result<(), Failure> {
+        if !self.project().is_gone(containers).await? {
+            return Ok(());
+        }
+        let (source, second) = self.source(values, folder).await?;
+        if source.keeps_data(&second).await? {
+            return Err(Failure::new(format!(
+                "the engine at {} has no container and no volume of it any more",
+                self.engine
+            )));
+        }
+        Ok(())
+    }
+
+    /// The Compose file of the worktree, and the second file for this project.
+    async fn source<'a>(
+        &'a self,
+        values: &'a Values,
+        folder: &Path,
+    ) -> Result<(Source<'a>, String), Failure> {
+        let source = Source::new(self.project(), &self.settings, values, folder)?;
         let file = source.read().await?;
 
         let ports = self.settings.ports(values)?.into_iter();
@@ -52,23 +107,7 @@ impl Record {
         });
         let published: Vec<_> = published.collect::<Result<_, Failure>>()?;
         let second = file.second(&self.project, &published);
-
-        let services = self.settings.services(values)?;
-        let up = [
-            "up",
-            "--detach",
-            "--wait",
-            "--build",
-            "--remove-orphans",
-            "--",
-        ];
-        match source
-            .compose(&[&up, &services[..]].concat(), &second)
-            .await
-        {
-            Ok(_) => project.require_lasting().await,
-            Err(reason) => Err(project.blame(reason).await),
-        }
+        Ok((source, second))
     }
 }
 
@@ -112,6 +151,34 @@ impl<'a> Source<'a> {
         self.project.compose(&args, given).await
     }
 
+    /// Whether a service that is started keeps data in a volume of the project. Its image can ask
+    /// for one too, and when that is not there, nobody can tell.
+    async fn keeps_data(&self, second: &str) -> Result<bool, Failure> {
+        let services = self.settings.services(self.values)?;
+        let config = ["config", "--format", "json", "--"];
+        let file = self
+            .parsed(&[&config, &services[..]].concat(), second)
+            .await?;
+        if file.has_own_volumes() {
+            return Ok(true);
+        }
+        for (image, mounted) in file.images() {
+            let volumes = self.project.engine.volumes_of_image(image).await;
+            if volumes.is_none_or(|volumes| volumes.iter().any(|path| !mounted.contains(path))) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// What Compose prints with these arguments, which ask for the file as JSON.
+    async fn parsed(&self, args: &[&str], second: &str) -> Result<ComposeFile, Failure> {
+        let printed = self.compose(args, second).await?;
+        // What the parser says could repeat a secret.
+        serde_json::from_str(&printed)
+            .map_err(|_| Failure::new("nobody understands how Compose prints the file"))
+    }
+
     /// Finds out what the file has. It fails when that lacks a service of the settings.
     async fn read(&self) -> Result<ComposeFile, Failure> {
         let config = ["--profile", "*", "config"];
@@ -120,10 +187,7 @@ impl<'a> Source<'a> {
             .await?;
         let second = without_env_files(services.lines());
         let args = [&config[..], &["--format", "json"]].concat();
-        let printed = self.compose(&args, &second).await?;
-        // What the parser says could repeat a secret.
-        let file: ComposeFile = serde_json::from_str(&printed)
-            .map_err(|_| Failure::new("nobody understands how Compose prints the file"))?;
+        let file = self.parsed(&args, &second).await?;
 
         let ports = self.settings.ports(self.values)?.into_iter();
         let ports = ports.map(|port| (format!("ports.{}", port.name), port.service));
@@ -149,6 +213,7 @@ fn output_name(port: &str) -> String {
 impl Adapter for Compose {
     const KIND: &'static str = "compose";
     const SCHEMA: &'static str = include_str!("schema.json");
+    const CAN_STOP: bool = true;
     type Settings = Settings;
     type Record = Record;
 
@@ -220,7 +285,7 @@ impl Adapter for Compose {
     }
 
     async fn create(&self, record: &Record, values: &Values, folder: &Path) -> Result<(), Failure> {
-        record.up(values, folder).await
+        record.up(Up::Apply, values, folder).await
     }
 
     async fn start(
@@ -231,9 +296,8 @@ impl Adapter for Compose {
     ) -> Result<Effect, Failure> {
         let project = record.project();
         let before = project.snapshot().await?;
-        // Compose would make empty volumes without a word.
-        project.require(&before).await?;
-        record.up(values, folder).await?;
+        record.require_data(&before, values, folder).await?;
+        record.up(Up::Apply, values, folder).await?;
         Ok(if project.snapshot().await? == before {
             Effect::Nothing
         } else {
@@ -241,8 +305,18 @@ impl Adapter for Compose {
         })
     }
 
+    async fn stop(&self, record: &Record) -> Result<(), Failure> {
+        record.project().stop().await
+    }
+
+    async fn resume(&self, record: &Record, values: &Values, folder: &Path) -> Result<(), Failure> {
+        let containers = record.project().snapshot().await?;
+        record.require_data(&containers, values, folder).await?;
+        record.up(Up::Resume, values, folder).await
+    }
+
     async fn renew(&self, record: &Record, values: &Values, folder: &Path) -> Result<(), Failure> {
-        record.up(values, folder).await
+        record.up(Up::Apply, values, folder).await
     }
 
     async fn remove(&self, record: &Record, _: &Values) -> Result<Vec<LeftBehind>, Failure> {

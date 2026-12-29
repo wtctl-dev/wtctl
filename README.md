@@ -172,6 +172,30 @@ Compose file has changed, run `wtctl attach` again. The volumes keep their data.
 Two worktrees still clash over what wtctl does not replace: a fixed subnet, a service with
 `network_mode: host`, and a folder that is mounted by an absolute path.
 
+### Stop what you do not need right now
+
+The containers of every worktree take memory, also of one that nobody has touched for
+days. Suspending stops them. Their data and their ports stay:
+
+```sh
+wtctl suspend                                 # the current worktree
+wtctl suspend login-page                      # the worktree with this branch
+wtctl suspend --others                        # every worktree but the current one
+wtctl status --all                            # which are suspended, and when each was last used
+```
+
+`wtctl attach`, `wtctl exec`, `wtctl shell` and `wtctl rotate` start them again and wait until
+they can be used. So does `wtctl detach` when it has a `before-destroy` hook to run. For an app
+that you start without `wtctl exec`, run `wtctl attach` first.
+
+- **wtctl never suspends anything on its own**, because it cannot tell whether you still need
+  it. An app that is running loses its database, also in the worktrees that `--others` reaches.
+- **Only `wtctl attach` applies a change of the Compose file.** The other commands start the
+  containers as they were.
+- **Use `restart: unless-stopped`** and not `restart: always`. With `always`, Docker starts the
+  containers again when it starts itself, also suspended ones.
+- A database on a Postgres server that you run yourself goes on. wtctl does not stop your server.
+
 ## Env files
 
 `wtctl exec` gives a program its variables. For a tool that reads them from a
@@ -433,6 +457,20 @@ wtctl does not fetch, so run `git fetch` first for the newest state.
 stays, and the next `wtctl lease` uses it again. What git ignores is still there,
 such as `node_modules` and build caches, so an install has little left to do.
 
+The pool grows with every `wtctl lease` that finds no free worktree. To set a maximum
+for this machine, write it into your own settings, `~/.config/wtctl/settings.yaml`, or
+`wtctl/settings.yaml` in `$XDG_CONFIG_HOME`:
+
+```yaml
+pool:
+  max_size: 5
+```
+
+It counts for each repository on its own. When the pool is full, `wtctl lease` fails
+and says how many worktrees are leased and how many have unfinished work. It removes
+none. wtctl only reads this file, and a mistake in it stops `wtctl lease` and no other
+command.
+
 wtctl never deletes your work. A worktree with uncommitted changes, or with
 commits that are on no branch, is not handed out until you have dealt with them.
 To delete a free worktree, use `git worktree remove`.
@@ -495,7 +533,7 @@ The order is planned and may change. The
 | 1. Core | The server with its registry and encrypted vault, environments attached to worktrees, the project config with namespaces, managed variables, ports and names, cache copying, the CLI, the agent skill, and a Postgres adapter. |
 | 2. Leasing, hooks and namespace subsets | Reusable worktrees with `wtctl lease`. Your own scripts when an environment is created and destroyed. Attaching only some of a monorepo's namespaces. |
 | 3. Docker and Compose | Per-environment containers and Docker Compose projects. |
-| 4. Unattended work | Taking back worktrees whose session ended, and suspending and releasing idle environments. |
+| 4. Saving resources | Stopping the containers of worktrees that you do not need right now, and starting them again with their data. |
 
 More adapters are added after phase 1 as demand shows.
 

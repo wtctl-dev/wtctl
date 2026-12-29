@@ -29,12 +29,14 @@ pub enum ErrorCode {
     /// Git is missing, or failed in a way the command does not expect.
     GitFailed,
     BaseBranchNotFound,
-    /// The branch that a new one was to start from.
+    /// The branch that a new one was to start from, or that a worktree was to have checked out.
     BranchNotFound,
     /// A branch that was to be created is there already.
     BranchExists,
     /// The branch is checked out in a worktree that cannot be handed out.
     BranchInUse,
+    /// The pool has as many worktrees as the user's settings allow, and none can be handed out.
+    PoolFull,
     /// The repository has only linked worktrees, such as a bare one.
     NoMainCheckout,
     ConfigExists,
@@ -42,6 +44,8 @@ pub enum ErrorCode {
     ConfigNotFound,
     /// There is a config, but wtctl cannot use it.
     ConfigInvalid,
+    /// The user's own settings are there, but wtctl cannot use them.
+    SettingsInvalid,
     /// The config has no namespace of that name, or none for the root.
     NamespaceNotFound,
     /// The namespace has no variant of that name.
@@ -63,13 +67,13 @@ pub enum ErrorCode {
     DatabaseFailed,
     /// Every port that wtctl can give is taken or in use.
     NoFreePort,
-    /// A resource cannot be created or removed, or what it needs is missing.
+    /// A resource cannot be created, started, stopped or removed, or what it needs is missing.
     ResourceFailed,
     /// A step of a hook cannot be started, or has failed.
     HookFailed,
     /// Something in the folder of the hooks would make a step silently not run.
     HookInvalid,
-    /// The command would run hooks, and was run by a step of one.
+    /// The command would run hooks or take away what they need, and was run by a step of one.
     InsideHook,
     /// A resource needs a value that the shell or the vault does not have, or that cannot
     /// be decrypted.
@@ -112,11 +116,13 @@ impl ErrorCode {
             Self::BranchNotFound => "branch_not_found",
             Self::BranchExists => "branch_exists",
             Self::BranchInUse => "branch_in_use",
+            Self::PoolFull => "pool_full",
             Self::NoMainCheckout => "no_main_checkout",
             Self::ConfigExists => "config_exists",
             Self::ConfigWriteFailed => "config_write_failed",
             Self::ConfigNotFound => "config_not_found",
             Self::ConfigInvalid => "config_invalid",
+            Self::SettingsInvalid => "settings_invalid",
             Self::NamespaceNotFound => "namespace_not_found",
             Self::VariantNotFound => "variant_not_found",
             Self::NotAttached => "not_attached",
@@ -164,11 +170,13 @@ impl ErrorCode {
             | Self::BranchNotFound
             | Self::BranchExists
             | Self::BranchInUse
+            | Self::PoolFull
             | Self::NoMainCheckout
             | Self::ConfigExists
             | Self::ConfigWriteFailed
             | Self::ConfigNotFound
             | Self::ConfigInvalid
+            | Self::SettingsInvalid
             | Self::NamespaceNotFound
             | Self::VariantNotFound
             | Self::NotAttached

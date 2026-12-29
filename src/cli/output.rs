@@ -72,7 +72,7 @@ pub(super) fn nothing(format: Format) -> ExitCode {
 }
 
 /// Something that a command could not do, although it succeeded.
-#[derive(Debug, Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Warning {
     /// What it is about, such as a variable.
     pub(super) name: String,

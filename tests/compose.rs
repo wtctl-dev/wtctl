@@ -12,8 +12,11 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
+use std::process::{Child, Stdio};
+use std::thread;
+use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use snapbox::cmd::{Command, OutputAssert, cargo_bin};
 use wtctl_model::Id;
 
@@ -89,6 +92,31 @@ impl World {
             .env("DOCKER_CONFIG", docker_config())
             .current_dir(folder)
             .args(args)
+    }
+
+    /// Starts wtctl, and does not wait for it.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "snapbox cannot run a program in the background"
+    )]
+    fn spawn(&self, args: &[&str]) -> Child {
+        let mut command = std::process::Command::new(cargo_bin!("wtctl"));
+        command
+            .envs(self.sandbox.env())
+            .env("DOCKER_CONFIG", docker_config())
+            .current_dir(&self.project)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        command.spawn().unwrap()
+    }
+
+    fn suspended(&self, folder: &Path) -> Value {
+        let status = self.command(folder, &["status", "--json"]);
+        let status = stdout(&status.assert().code(0));
+        let mut status: Value = serde_json::from_str(&status).unwrap();
+        status["data"]["suspended"].take()
     }
 
     fn wtctl(&self, args: &[&str]) -> OutputAssert {
@@ -204,6 +232,10 @@ fn inspect(container: &str, format: &str) -> String {
     docker(&["container", "inspect", "--format", format, container])
 }
 
+fn is_running(container: &str) -> bool {
+    inspect(container, "{{.State.Running}}") == "true"
+}
+
 /// What a service has for the variable `VALUE`.
 fn value(stack: &str, service: &str) -> String {
     let environment = inspect(&container(stack, service), "{{json .Config.Env}}");
@@ -231,8 +263,9 @@ fn web(image: &str, more: &str) -> String {
     )
 }
 
+/// It has no network, because Docker has room for few, and every test would take one.
 fn sleeper(more: &str) -> String {
-    format!("{{image: '{IMAGE}', init: true, command: sleep 1000{more}}}")
+    format!("{{image: '{IMAGE}', init: true, network_mode: none, command: sleep 1000{more}}}")
 }
 
 fn stdout(output: &OutputAssert) -> String {
@@ -639,6 +672,81 @@ fn services_that_are_gone_are_not_made_anew() {
 }
 
 #[test]
+fn only_services_without_data_are_made_anew() {
+    for (service, dockerfile, is_made) in [
+        (sleeper(", volumes: ['./files:/data']"), "", true),
+        (sleeper(", volumes: [/data]"), "", false),
+        // The image asks for a volume, and the file does not say so.
+        (
+            "{build: ., init: true, network_mode: none, command: sleep 1000}".to_owned(),
+            "VOLUME /data",
+            false,
+        ),
+        (
+            "{build: ., init: true, network_mode: none, command: sleep 1000, volumes: ['./files:/data']}".to_owned(),
+            "VOLUME /data",
+            true,
+        ),
+    ] {
+        let world = World::new("", "", &format!("services: {{app: {service}}}\n"));
+        fs::create_dir(world.project.join("files")).unwrap();
+        let dockerfile = format!("FROM {IMAGE}\n{dockerfile}\n");
+        world.write("Dockerfile", &dockerfile);
+        world.wtctl(&["attach"]).code(0);
+        let stack = world.stack(&world.project);
+        for start in [["exec", "/bin/true"].as_slice(), &["attach"]] {
+            world.wtctl(&["suspend"]).code(0);
+            docker(&["container", "rm", &container(&stack, "app")]);
+            let started = world.wtctl(start);
+            if is_made {
+                started.code(0);
+                assert!(is_running(&container(&stack, "app")));
+            } else {
+                assert_says(&started.code(1), &["error[resource_failed]", "no volume"]);
+                break;
+            }
+        }
+        world.wtctl(&["detach", "--yes"]).code(0);
+        world.assert_nothing_is_left();
+    }
+}
+
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "nothing tells the test that the other command has the lock"
+)]
+fn attach_applies_no_value_that_rotate_replaces_meanwhile() {
+    let compose = format!(
+        "services: {{app: {}}}\n",
+        sleeper(", environment: {VALUE: '${TOKEN}'}")
+    );
+    let stack = ", environment: {TOKEN: '${TOKEN}'}";
+    let world = World::new(stack, ", TOKEN: {generate: text}", &compose);
+    world.wtctl(&["attach"]).code(0);
+    let (stack, before) = (
+        world.stack(&world.project),
+        world.output(&world.project, "TOKEN"),
+    );
+    world.wtctl(&["suspend"]).code(0);
+
+    // It starts the container first, and replaces the value after that.
+    let mut rotate = world.spawn(&["rotate"]);
+    let mut tries = 0;
+    while world.suspended(&world.project)["finished"] == true {
+        tries += 1;
+        assert!(tries < 200, "nothing is resumed");
+        thread::sleep(Duration::from_millis(20));
+    }
+    let attached = world.wtctl(&["attach"]).code(0);
+    assert_says(&attached, &["waiting for another command"]);
+    assert!(rotate.wait().unwrap().success());
+    let token = world.output(&world.project, "TOKEN");
+    assert_ne!(token, before);
+    assert_eq!(value(&stack, "app"), token);
+}
+
+#[test]
 fn an_image_that_is_built_belongs_to_the_environment() {
     let mut compose = "services:\n".to_owned();
     for (name, more) in [
@@ -751,4 +859,192 @@ fn what_a_container_of_the_developer_uses_stays() {
         left,
         expected.map(|(what, name)| (what, format!("{stack} {name}")))
     );
+}
+
+#[test]
+fn a_suspended_environment_keeps_its_data_its_ports_and_its_containers() {
+    let compose = |image: &str, others: &str| {
+        format!(
+            "services:\n  web: {}\n{others}volumes: {{data: }}\n",
+            web(image, "")
+        )
+    };
+    let old = format!("  old: {}\n", sleeper(""));
+    let stack = ", ports: {web: {service: web, port: 80}}";
+    let world = World::new(
+        stack,
+        ", WEB: '${resource.stack.ports.web}'",
+        &compose(OLDER_IMAGE, &old),
+    );
+    let file = world.project.join("compose.yaml");
+    let own = format!("own-{}", world.id);
+    let up = ["compose", "-p", &own, "-f", file.to_str().unwrap()];
+    docker(&[&up[..], &["up", "--detach", "--wait"]].concat());
+
+    world.wtctl(&["attach"]).code(0);
+    let stack = world.stack(&world.project);
+    let port = world.output(&world.project, "WEB");
+    let first = ["web", "old"].map(|service| container(&stack, service));
+    docker(&["exec", &first[0], "sh", "-c", "echo 7 > /data/visits"]);
+    let visits = || get(&port, "visits");
+    assert_eq!(visits().as_deref(), Some("7"));
+
+    // Suspending does not wait for a program that runs in the environment.
+    let mut program = world.spawn(&["exec", "/bin/sleep", "1000"]);
+    let suspend = || {
+        let suspended = stdout(&world.wtctl(&["suspend", "--json"]).code(0));
+        let mut suspended: Value = serde_json::from_str(&suspended).unwrap();
+        suspended["data"]["environments"][0].take()
+    };
+    let suspended = suspend();
+    assert!(program.try_wait().unwrap().is_none());
+    program.kill().unwrap();
+    program.wait().unwrap();
+    let resources = json!([{"namespace": "api", "name": "stack", "kind": "compose"}]);
+    assert_eq!(suspended["resources"], resources);
+    assert_eq!(suspended["suspended"]["finished"], true);
+    assert_eq!(first.each_ref().map(|id| is_running(id)), [false, false]);
+    assert!(is_running(&container(&own, "web")));
+
+    // Nothing but the record is needed.
+    fs::remove_file(&file).unwrap();
+    assert_eq!(suspend(), suspended);
+
+    // The branch has changed meanwhile, and only `attach` applies that.
+    world.write("compose.yaml", &compose(IMAGE, ""));
+    let health = [
+        "container",
+        "inspect",
+        "--format",
+        "{{.State.Health.Status}}",
+    ];
+    let health = [&["exec", "docker"], &health[..], &[&first[0]]].concat();
+    thread::scope(|scope| {
+        let run = || stdout(&world.wtctl(&health).code(0));
+        let programs = [(); 5].map(|()| scope.spawn(run));
+        for program in programs {
+            assert_eq!(program.join().unwrap(), "healthy\n");
+        }
+    });
+    assert_eq!(world.suspended(&world.project), Value::Null);
+    assert_eq!(first.each_ref().map(|id| is_running(id)), [true, false]);
+    assert_eq!(visits().as_deref(), Some("7"));
+    world.wtctl(&["attach"]).code(0);
+    let web = container(&stack, "web");
+    assert_ne!(web, first[0]);
+    assert_eq!(container(&stack, "old"), "");
+    assert_eq!(visits().as_deref(), Some("7"));
+
+    // Docker deletes stopped containers when somebody tidies up.
+    for resume in [["exec", "/bin/true"].as_slice(), &["attach"]] {
+        world.wtctl(&["suspend"]).code(0);
+        docker(&["container", "rm", &container(&stack, "web")]);
+        world.wtctl(resume).code(0);
+        assert_eq!(visits().as_deref(), Some("7"));
+    }
+
+    // Without a step that needs the services, nothing is started. It would say so.
+    world.wtctl(&["suspend"]).code(0);
+    world.wtctl(&["detach", "--yes"]).code(0).stderr_eq("");
+    world.assert_nothing_is_left();
+}
+
+#[test]
+fn the_steps_of_hooks_find_the_services_running() {
+    let compose = format!("services: {{app: {}}}\n", sleeper(""));
+    let world = World::new("", "", &compose);
+    // A step can call `wtctl exec`, which must not wait for the command that runs the step.
+    let script = format!(
+        "'{}' exec docker container ls --quiet \\\n  \
+         --filter \"label={LABEL}=$COMPOSE_PROJECT_NAME\" > \"../$WTCTL_HOOK\"",
+        cargo_bin!("wtctl").display()
+    );
+    for hook in ["after-create", "before-destroy"] {
+        let step = format!(".wtctl/hooks/{hook}/10-look");
+        write_program(&world.project.join(step), &script);
+    }
+    let seen = |hook: &str| fs::read_to_string(world.sandbox.path.join(hook)).unwrap();
+
+    world.wtctl(&["attach"]).code(0);
+    assert_eq!(seen("after-create").lines().count(), 1);
+    world.wtctl(&["suspend"]).code(0);
+    let detached = world.wtctl(&["detach", "--yes"]).code(0);
+    assert_says(&detached, &["is suspended; starting it again"]);
+    assert_eq!(seen("before-destroy"), seen("after-create"));
+    world.assert_nothing_is_left();
+}
+
+#[test]
+fn others_are_suspended_and_one_that_fails_is_named() {
+    let compose = format!("services: {{app: {}}}\n", sleeper(""));
+    let world = World::new("", "", &compose);
+    let linked = world.linked();
+    let current = world.sandbox.path.join("current");
+    let args = ["worktree", "add", "--quiet", current.to_str().unwrap()];
+    world.sandbox.git(&world.project, &args);
+    let folders = [&world.project, &linked, &current];
+    let containers = folders.map(|folder| {
+        world.command(folder, &["attach"]).assert().code(0);
+        container(&world.stack(folder), "app")
+    });
+    let running = || containers.each_ref().map(|id| is_running(id));
+
+    let link = world.sandbox.bin().join("docker");
+    let script = format!(
+        "case \"$*\" in *'-p {} stop'*) echo 'it is stuck' >&2; exit 1;; esac\nexec '{}' \"$@\"",
+        world.stack(&world.project),
+        real_docker().display()
+    );
+    fs::remove_file(&link).unwrap();
+    write_program(&link, &script);
+    let others = world.command(&current, &["suspend", "--others"]);
+    let failed = others.assert().code(1);
+    let [stuck, stopped] = [&world.project, &linked].map(|folder| folder.display().to_string());
+    let words = ["error[resource_failed]", "it is stuck", &stuck, &stopped];
+    assert_says(&failed, &words);
+    assert_eq!(running(), [true, false, true]);
+    assert_eq!(world.suspended(&world.project)["finished"], false);
+    assert_eq!(world.suspended(&linked)["finished"], true);
+    assert_eq!(world.suspended(&current), Value::Null);
+
+    fs::remove_file(&link).unwrap();
+    symlink(real_docker(), &link).unwrap();
+    let main = world.command(&current, &["suspend", "main"]);
+    main.assert().code(0).stderr_eq("");
+    assert_eq!(running(), [false, false, true]);
+}
+
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "nothing tells the test that the containers are being stopped"
+)]
+fn a_command_waits_for_a_suspend_that_was_killed() {
+    // Nothing in the container ends it before its time is up.
+    let slow = format!(
+        "{{image: '{IMAGE}', command: \"sh -c 'trap : TERM; while :; do sleep 1; done'\", \
+         stop_grace_period: 4s}}"
+    );
+    let compose = format!("services: {{slow: {slow}, quick: {}}}\n", sleeper(""));
+    let world = World::new("", "", &compose);
+    world.wtctl(&["attach"]).code(0);
+    let stack = world.stack(&world.project);
+    let [slow, quick] = ["slow", "quick"].map(|service| container(&stack, service));
+
+    let mut suspend = world.spawn(&["suspend"]);
+    let mut tries = 0;
+    while is_running(&quick) {
+        tries += 1;
+        assert!(tries < 200, "the container still runs");
+        thread::sleep(Duration::from_millis(50));
+    }
+    suspend.kill().unwrap();
+    suspend.wait().unwrap();
+    assert!(is_running(&slow));
+    assert_eq!(world.suspended(&world.project)["finished"], false);
+
+    let waited = world.wtctl(&["exec", "/bin/true"]).code(0);
+    assert_says(&waited, &["waiting for another command"]);
+    assert!(is_running(&slow) && is_running(&quick));
+    assert_eq!(world.suspended(&world.project), Value::Null);
 }

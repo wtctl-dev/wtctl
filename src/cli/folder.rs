@@ -15,11 +15,14 @@ const IGNORE: &str = ".gitignore";
 pub(super) const POOL_MARK: &str = "pool.json";
 /// The file whose lock a command holds while it hands out the worktree.
 pub(super) const POOL_LOCK: &str = "pool.lock";
+/// The file of the main checkout whose lock a command holds while it counts the worktrees of the
+/// pool and adds one.
+pub(super) const GROWTH_LOCK: &str = "pool-growth.lock";
 /// The folder of the main checkout in which worktrees are created.
 pub(super) const WORKTREES: &str = "worktrees";
 
 /// What belongs to the pool, and not to the environment.
-const OF_THE_POOL: [&str; 3] = [POOL_MARK, POOL_LOCK, WORKTREES];
+const OF_THE_POOL: [&str; 4] = [POOL_MARK, POOL_LOCK, GROWTH_LOCK, WORKTREES];
 
 #[derive(Serialize, Deserialize)]
 struct Content {
@@ -73,6 +76,12 @@ pub(super) fn read(root: &Path) -> Result<Claim, Error> {
         },
         Err(_) => Claim::NoEnvironment,
     })
+}
+
+/// Whether both paths lead to the same folder.
+pub(super) fn is_same(path: &Path, other: &Path) -> bool {
+    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    real(path) == real(other)
 }
 
 /// The path of the folder, whether or not it is there. Neither it nor the one around it is a link.

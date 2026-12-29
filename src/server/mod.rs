@@ -1,11 +1,10 @@
 //! The background side of wtctl: the socket listener, and the jobs that run
 //! with nobody present.
 //!
-//! The server removes and suspends. It never creates a worktree or a
-//! resource, never starts a container, and never copies data. It keeps the skill
-//! for coding agents up to date where somebody has installed it. This module
-//! never uses `cli`: what the two share lives in `orchestrator` and
-//! `protocol`.
+//! The server never creates a worktree or a resource, never starts or stops a
+//! container, and never copies data. It keeps the skill for coding agents up to
+//! date where somebody has installed it. This module never uses `cli`: what the
+//! two share lives in `orchestrator` and `protocol`.
 
 mod connection;
 mod log;
@@ -74,7 +73,7 @@ impl Error {
 /// returns.
 pub(crate) async fn run() -> Result<(), Error> {
     log::init();
-    let directories = Directories::from_env()?;
+    let directories = Arc::new(Directories::from_env()?);
     // Before there is a socket, so that a signal can never leave one behind.
     let mut signals = StopSignals::new().map_err(Error::Signals)?;
     let lock = ServerLock::acquire(&directories)?;
@@ -137,7 +136,10 @@ pub(crate) async fn run() -> Result<(), Error> {
             caller = listener.accept() => match caller {
                 Ok(Caller::Owner(stream)) => {
                     let registry = Arc::clone(&registry);
-                    connections.spawn(connection::handle(stream, registry, deadline.is_some()));
+                    let directories = Arc::clone(&directories);
+                    let is_stopping = deadline.is_some();
+                    let answer = connection::handle(stream, registry, directories, is_stopping);
+                    connections.spawn(answer);
                 }
                 Ok(Caller::Other) => warn!("refused a connection from another user"),
                 Err(error) => {

@@ -13,6 +13,7 @@ use wtctl_model::{
 use super::error::Error;
 use super::folder::Claim;
 use super::pool::Standing;
+use super::shown_suspension::ShownSuspension;
 use super::state::State;
 use super::table::table;
 use super::time::Time;
@@ -46,6 +47,9 @@ pub(super) struct Current {
     /// The namespaces whose create hooks the next `attach` runs, sorted. Without a config and
     /// hooks that can be used, nobody knows.
     hooks_due: Option<Vec<String>>,
+    /// When the command ran, to tell how long ago the environment was suspended.
+    #[serde(skip)]
+    now: Time,
 }
 
 #[derive(Serialize)]
@@ -107,6 +111,7 @@ pub(super) async fn current() -> Result<Current, Error> {
         leftovers: in_force.map(|it| leftovers(&it.config, &values)),
         ports: ports(values)?,
         resources: listed(resources),
+        now: Time::now(),
         worktree: Worktree {
             state: Ok(state),
             branch: git::branch(&path).await?,
@@ -177,13 +182,33 @@ fn ports(values: Vec<ListedValue>) -> Result<Vec<Port>, Error> {
 
 #[derive(Serialize)]
 pub(super) struct Project {
-    worktrees: Vec<Worktree>,
+    worktrees: Vec<OfProject>,
     /// The environments that none of the worktrees has. Others can have them:
     /// a worktree of another clone, or a copy, which git does not list.
     unmatched: Vec<Unmatched>,
     /// When the command ran, to tell how long ago each environment was used.
     #[serde(skip)]
     now: Time,
+}
+
+/// A worktree among all others.
+#[derive(Serialize)]
+struct OfProject {
+    #[serde(flatten)]
+    worktree: Worktree,
+    /// When a command in it last used its environment. For the worktree that a command runs in,
+    /// this would always be now.
+    last_used: Option<Time>,
+}
+
+impl From<Worktree> for OfProject {
+    fn from(worktree: Worktree) -> Self {
+        let last_used = worktree.record().and_then(|record| record.last_used);
+        Self {
+            last_used: last_used.map(Time::from_seconds),
+            worktree,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -193,6 +218,7 @@ struct Unmatched {
     /// server knowing.
     last_known_path: Option<String>,
     last_used: Option<Time>,
+    suspended: Option<ShownSuspension>,
 }
 
 impl From<EnvironmentRecord> for Unmatched {
@@ -201,6 +227,7 @@ impl From<EnvironmentRecord> for Unmatched {
             environment: record.id,
             last_known_path: record.last_known_path,
             last_used: record.last_used.map(Time::from_seconds),
+            suspended: record.suspension.map(ShownSuspension::from),
         }
     }
 }
@@ -214,15 +241,12 @@ pub(super) async fn all() -> Result<Project, Error> {
         .config
         .project;
     let records = client::list_environments(Some(project.to_string())).await?;
-    let known: Vec<_> = records.iter().map(|record| record.id.clone()).collect();
 
-    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
-    let current = real(&root);
     let mut worktrees = Vec::new();
     for (path, branch) in git::worktrees().await? {
         worktrees.push(Worktree {
-            state: state(&path, &known).await?,
-            is_current: real(&path) == current,
+            state: state(&path, &records).await?,
+            is_current: folder::is_same(&path, &root),
             pool: Standing::of(&path).await,
             path,
             branch,
@@ -230,7 +254,7 @@ pub(super) async fn all() -> Result<Project, Error> {
     }
     if !worktrees.iter().any(|worktree| worktree.is_current) {
         worktrees.push(Worktree {
-            state: state(&root, &known).await?,
+            state: state(&root, &records).await?,
             branch: git::branch(&root).await?,
             pool: Standing::of(&root).await,
             path: root,
@@ -246,13 +270,13 @@ pub(super) async fn all() -> Result<Project, Error> {
     let unmatched = records.into_iter().filter(is_unmatched);
     Ok(Project {
         unmatched: unmatched.map(Unmatched::from).collect(),
-        worktrees,
+        worktrees: worktrees.into_iter().map(OfProject::from).collect(),
         now: Time::now(),
     })
 }
 
 /// The outer error is one of the server, and concerns every worktree.
-async fn state(path: &Path, known: &[String]) -> Result<Result<State, Error>, Error> {
+async fn state(path: &Path, known: &[EnvironmentRecord]) -> Result<Result<State, Error>, Error> {
     match folder::read(path) {
         // It can belong to another project than the one of the config, when the
         // worktree was attached with another config than it uses now.
@@ -263,7 +287,16 @@ async fn state(path: &Path, known: &[String]) -> Result<Result<State, Error>, Er
 
 impl Worktree {
     fn environment(&self) -> Option<&str> {
-        self.state.as_ref().ok()?.environment()
+        self.record().map(|record| record.id.as_str())
+    }
+
+    /// What the server keeps of its environment.
+    fn record(&self) -> Option<&EnvironmentRecord> {
+        self.state.as_ref().ok()?.record()
+    }
+
+    fn suspended(&self) -> Option<ShownSuspension> {
+        self.record()?.suspension.map(ShownSuspension::from)
     }
 
     fn config(&self) -> Option<String> {
@@ -281,11 +314,12 @@ impl Serialize for Worktree {
             Ok(State::Unknown { .. }) => "unknown",
             Err(_) => "unreadable",
         };
-        let mut fields = serializer.serialize_struct("Worktree", 7)?;
+        let mut fields = serializer.serialize_struct("Worktree", 8)?;
         fields.serialize_field("worktree", &self.path.display().to_string())?;
         fields.serialize_field("branch", &self.branch)?;
         fields.serialize_field("environment", &self.environment())?;
         fields.serialize_field("state", state)?;
+        fields.serialize_field("suspended", &self.suspended())?;
         fields.serialize_field("current", &self.is_current)?;
         fields.serialize_field("config", &self.config())?;
         fields.serialize_field("pool", &self.pool.as_ref().map(Standing::as_str))?;
@@ -299,7 +333,7 @@ impl fmt::Display for Worktree {
         write!(f, "{} ({branch}) ", self.path.display())?;
         match &self.state {
             Ok(State::Attached { environment, .. }) => {
-                write!(f, "is attached to environment {environment}")
+                write!(f, "is attached to environment {}", environment.id)
             }
             Ok(State::NotAttached) => {
                 f.write_str("is not attached\nrun `wtctl attach` to give it an environment")
@@ -337,6 +371,9 @@ impl fmt::Display for Worktree {
 impl fmt::Display for Current {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.worktree)?;
+        if let Some(suspended) = self.worktree.suspended() {
+            write!(f, "\n{}", suspended.told(self.now))?;
+        }
         for Port { variable, number } in &self.ports {
             write!(f, "\n{variable} has the port {number}")?;
         }
@@ -384,15 +421,31 @@ impl fmt::Display for Current {
 
 impl fmt::Display for Project {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let has_config = self.worktrees.iter().any(|w| w.config().is_some());
-        let config = if has_config { "CONFIG" } else { "" };
-        let has_pool = self.worktrees.iter().any(|w| w.pool.is_some());
-        let pool = if has_pool { "POOL" } else { "" };
-        let header = [" ", "WORKTREE", "BRANCH", "ENVIRONMENT", pool, config];
+        let worktrees = || self.worktrees.iter().map(|it| &it.worktree);
+        // A column that says nothing of any worktree is left out.
+        let titled = |title, is_there| if is_there { title } else { "" };
+        let has_environment = worktrees().any(|w| w.environment().is_some());
+        let has_suspended = worktrees().any(|w| w.suspended().is_some());
+        let has_pool = worktrees().any(|w| w.pool.is_some());
+        let has_config = worktrees().any(|w| w.config().is_some());
+        let header = [
+            " ",
+            "WORKTREE",
+            "BRANCH",
+            "ENVIRONMENT",
+            titled("LAST USED", has_environment),
+            titled("SUSPENDED", has_suspended),
+            titled("POOL", has_pool),
+            titled("CONFIG", has_config),
+        ];
         let mut rows = vec![header.map(str::to_owned)];
-        for worktree in &self.worktrees {
+        for OfProject {
+            worktree,
+            last_used,
+        } in &self.worktrees
+        {
             let state = match &worktree.state {
-                Ok(State::Attached { environment, .. }) => environment,
+                Ok(State::Attached { environment, .. }) => &environment.id,
                 Ok(State::NotAttached) => "not attached",
                 Ok(State::Copied) => "copied",
                 Ok(State::Unknown { .. }) => "unknown",
@@ -403,6 +456,16 @@ impl fmt::Display for Project {
                 worktree.path.display().to_string(),
                 worktree.branch.clone().unwrap_or_else(|| "-".to_owned()),
                 state.to_owned(),
+                match last_used {
+                    Some(time) => time.ago(self.now).to_string(),
+                    None if has_environment => "-".to_owned(),
+                    None => String::new(),
+                },
+                match worktree.suspended() {
+                    Some(suspended) => suspended.in_table(self.now),
+                    None if has_suspended => "-".to_owned(),
+                    None => String::new(),
+                },
                 match &worktree.pool {
                     Some(standing) => standing.as_str().to_owned(),
                     None if has_pool => "-".to_owned(),
@@ -417,7 +480,15 @@ impl fmt::Display for Project {
         }
 
         f.write_str("\n\nno worktree here has these environments:\n")?;
-        let mut rows = vec![["", "ENVIRONMENT", "LAST USED", "LAST KNOWN PATH"].map(str::to_owned)];
+        let has_suspended = self.unmatched.iter().any(|it| it.suspended.is_some());
+        let header = [
+            "",
+            "ENVIRONMENT",
+            "LAST USED",
+            titled("SUSPENDED", has_suspended),
+            "LAST KNOWN PATH",
+        ];
+        let mut rows = vec![header.map(str::to_owned)];
         for unmatched in &self.unmatched {
             let last_used = unmatched
                 .last_used
@@ -426,6 +497,11 @@ impl fmt::Display for Project {
                 String::new(),
                 unmatched.environment.clone(),
                 last_used.unwrap_or_else(|| "-".to_owned()),
+                match unmatched.suspended {
+                    Some(suspended) => suspended.in_table(self.now),
+                    None if has_suspended => "-".to_owned(),
+                    None => String::new(),
+                },
                 unmatched
                     .last_known_path
                     .clone()

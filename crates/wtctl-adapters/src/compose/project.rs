@@ -105,15 +105,9 @@ impl Project<'_> {
         Ok(Snapshot(containers.map(|c| (c.id, c.state)).collect()))
     }
 
-    /// Fails when the engine has no container and no volume of the project.
-    pub(super) async fn require(&self, containers: &Snapshot) -> Result<(), Failure> {
-        if containers.0.is_empty() && self.volumes().await?.is_empty() {
-            return Err(Failure::new(format!(
-                "the engine at {} has no container and no volume of it any more",
-                self.engine
-            )));
-        }
-        Ok(())
+    /// Whether the engine has no container and no volume of the project.
+    pub(super) async fn is_gone(&self, containers: &Snapshot) -> Result<bool, Failure> {
+        Ok(containers.0.is_empty() && self.volumes().await?.is_empty())
     }
 
     /// Adds to the reason why the project does not start which services are to blame, and how
@@ -189,6 +183,12 @@ impl Project<'_> {
             named.join(", "),
             services.join(" ")
         ))
+    }
+
+    /// Stops every container of the project. Compose finds them by their labels, and succeeds
+    /// when there is none.
+    pub(super) async fn stop(&self) -> Result<(), Failure> {
+        self.compose(&["stop"], Given::default()).await.map(drop)
     }
 
     /// Removes whatever is there of the project, and returns what has to stay.

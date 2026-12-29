@@ -10,6 +10,7 @@ mod hooks;
 mod layout;
 mod renewal;
 mod resource;
+mod suspension;
 #[cfg(test)]
 mod testing;
 mod vault;
@@ -255,7 +256,7 @@ mod tests {
         let created = fs::read(&path).unwrap();
 
         let registry = testing::open(dir.path()).await;
-        assert_eq!(registry.layout(), 9);
+        assert_eq!(registry.layout(), 10);
         assert_eq!(fs::read(&path).unwrap(), created);
     }
 

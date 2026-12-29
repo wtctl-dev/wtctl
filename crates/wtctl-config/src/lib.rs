@@ -1,5 +1,6 @@
 //! The project config: the committed file that describes a project to wtctl.
-//! This crate knows its names and what is in it.
+//! This crate knows its names and what is in it. It also reads the user's own settings, which
+//! belong to a machine and not to a project.
 //!
 //! It does not know about git, and it does not print.
 
@@ -30,5 +31,5 @@ pub use parts::{Parts, Source};
 pub use pattern::{Pattern, PatternError, Reach};
 pub use problem::{Problem, ReadError};
 pub use schema::{KindSchema, schema};
-pub use settings::{WorktreeFolder, WorktreeFolderError};
+pub use settings::{PoolSettings, UserSettings, WorktreeFolder, WorktreeFolderError};
 pub use template::{Part, Reference, RelativeName, RelativeOutput, Template, TemplateError};

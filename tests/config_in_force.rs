@@ -317,9 +317,9 @@ it uses the config [DIR]/trial/wtctl.yaml
         .wtctl_in(&trial, &["status", "--all"])
         .code(0)
         .stdout_eq(str![[r#"
-  WORKTREE[..]  BRANCH  ENVIRONMENT  CONFIG
-  [DIR]/app[..]  main    [..]
-* [DIR]/trial[..]  trial   [..]  [DIR]/trial/wtctl.yaml
+  WORKTREE[..]  BRANCH  ENVIRONMENT  LAST USED               CONFIG
+  [DIR]/app[..]  main    [..]     less than a minute ago
+* [DIR]/trial[..]  trial   [..]     less than a minute ago  [DIR]/trial/wtctl.yaml
 
 "#]]);
     let all = sandbox.data(&trial, &["status", "--all"]);
@@ -569,7 +569,10 @@ fn an_environment_of_another_project_is_not_unknown() {
         .wtctl_in(&project, &["attach", "--config", "other.yaml"])
         .code(0);
 
-    let all = sandbox.data(&project, &["status", "--all"]);
+    let mut all = sandbox.data(&project, &["status", "--all"]);
+    // Only the status of all of them has it.
+    let worktree = all["worktrees"][0].as_object_mut().unwrap();
+    assert!(worktree.remove("last_used").unwrap().is_string());
     let mut current = sandbox.data(&project, &["status"]);
     // Only the status of one worktree has them.
     for field in ["ports", "leftovers", "resources", "hooks_due"] {

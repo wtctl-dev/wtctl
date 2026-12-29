@@ -4,6 +4,7 @@ use std::path::Path;
 use serde::Serialize;
 use wtctl_config::Config;
 use wtctl_model::{GeneratedValue, InUse, ResourceName};
+use wtctl_platform::EnvironmentLock;
 
 use super::client::Removal;
 use super::config::InForce;
@@ -123,30 +124,50 @@ pub(super) async fn set_up(
         let (environment, plan) = worktree.create(hooks).await?;
         (environment, true, plan)
     };
-    let Plan { resources, hooks } = plan;
+    let Plan {
+        resources,
+        hooks,
+        warning,
+    } = plan;
     // A resource can need a copied file, such as `.env`, when it is created.
     let Copies {
         made: copies,
-        warnings: not_copied,
+        warnings: mut so_far,
     } = copies::copy(root, in_force).await;
-    if let Some(hooks) = &hooks
-        && let Err(error) = hooks.before_create().await
+    so_far.extend(warning);
+    let resources = if let Some(hooks) = &hooks
+        && hooks.has_before_create()
     {
-        // The environment stays, because a step can have made something for it.
-        let warnings = missing.iter().map(Warning::from).chain(not_copied);
-        return Err(Failed {
-            error: error.after(warnings.collect()),
-            copies,
-        });
-    }
-    let report = match resources::set_up(&in_force.config.project, &environment, resources).await {
+        // This lets go of the lock, because a step can call `wtctl exec`.
+        drop(resources);
+        if let Err(error) = hooks.before_create(&mut so_far).await {
+            // The environment stays, because a step can have made something for it.
+            let warnings = missing.iter().map(Warning::from).chain(so_far);
+            return Err(Failed {
+                error: error.after(warnings.collect()),
+                copies,
+            });
+        }
+        // Another command can have changed everything meanwhile.
+        worktree.prepare(&environment).await
+    } else {
+        Ok((resources, None))
+    };
+    let brought_in_line = async {
+        let (resources, warning) = resources?;
+        so_far.extend(warning);
+        // All of them can have failed to start the same resource.
+        so_far.dedup();
+        resources::set_up(&in_force.config.project, &environment, resources).await
+    };
+    let report = match brought_in_line.await {
         Ok(report) => report,
         Err(error) => {
             if created {
                 go_back_if_unused(root, environment, before).await;
             }
             return Err(Failed {
-                error: error.after(not_copied),
+                error: error.after(so_far),
                 copies,
             });
         }
@@ -154,7 +175,7 @@ pub(super) async fn set_up(
 
     let mut warnings: Vec<_> = missing.iter().map(Warning::from).collect();
     warnings.extend(report.leftovers.iter().map(Warning::from));
-    warnings.extend(not_copied);
+    warnings.extend(so_far);
     // A copy can be an env file of the main checkout, with the values from there.
     let finished = async {
         let (env_files, not_written) = env_files(root, &in_force.config, &environment).await?;
@@ -234,9 +255,12 @@ struct Worktree<'a> {
 /// What there is to do in a worktree once it has its environment. Whatever can fail without a
 /// change has not failed.
 struct Plan<'a> {
-    resources: Prepared,
+    /// It holds the lock of the environment.
+    resources: Prepared<EnvironmentLock>,
     /// Those that are due, if there are any.
     hooks: Option<CreateHooks<'a>>,
+    /// A suspended environment could not be started.
+    warning: Option<Warning>,
 }
 
 impl<'a> Worktree<'a> {
@@ -256,7 +280,7 @@ impl<'a> Worktree<'a> {
         } else {
             None
         };
-        let made = match self.make_values(environment).await {
+        let (lock, made) = match self.make_values(environment).await {
             Ok(made) => made,
             Err(error) => {
                 if let Some(draft) = draft {
@@ -270,7 +294,7 @@ impl<'a> Worktree<'a> {
         if let Some(draft) = draft {
             draft.finish(environment, self.config)?;
         }
-        self.plan(environment, made, hooks).await
+        self.plan(lock, environment, made, hooks).await
     }
 
     /// Gives the worktree a new environment, and returns its ID with what there is to do after
@@ -290,8 +314,8 @@ impl<'a> Worktree<'a> {
             }
         };
         let plan = async {
-            let made = self.make_values(&environment).await?;
-            self.plan(&environment, made, hooks).await
+            let (lock, made) = self.make_values(&environment).await?;
+            self.plan(lock, &environment, made, hooks).await
         };
         let finished = match plan.await {
             Ok(plan) => draft.finish(&environment, self.config).map(|()| plan),
@@ -310,26 +334,46 @@ impl<'a> Worktree<'a> {
         }
     }
 
+    /// Finds out once more what there is to do for the resources, by what is there by now.
+    async fn prepare(
+        &self,
+        environment: &str,
+    ) -> Result<(Prepared<EnvironmentLock>, Option<Warning>), Error> {
+        let (lock, made) = self.make_values(environment).await?;
+        resources::prepare(lock, self.root, self.in_force, environment, made).await
+    }
+
     async fn plan(
         &self,
+        lock: EnvironmentLock,
         environment: &str,
         made: Vec<GeneratedValue>,
         hooks: Vec<NamespaceHooks>,
     ) -> Result<Plan<'a>, Error> {
         let (root, config) = (self.root, self.in_force);
-        let resources = resources::prepare(root, config, environment, made).await?;
+        let prepared = resources::prepare(lock, root, config, environment, made);
+        let (resources, warning) = prepared.await?;
         let new = resources.new_resources();
         let hooks = CreateHooks::due(hooks, root, config, environment, new).await?;
-        Ok(Plan { resources, hooks })
+        Ok(Plan {
+            resources,
+            hooks,
+            warning,
+        })
     }
 
-    /// Makes the values of the variables, which the settings of resources can use.
-    async fn make_values(&self, environment: &str) -> Result<Vec<GeneratedValue>, Error> {
+    /// Makes the values of the variables, which the settings of resources can use. As long as the
+    /// lock is held, `rotate` does not replace them.
+    async fn make_values(
+        &self,
+        environment: &str,
+    ) -> Result<(EnvironmentLock, Vec<GeneratedValue>), Error> {
+        let lock = resources::lock(environment).await?;
         let wanted = orchestrator::wanted_values(self.in_force);
         let path = Some(self.path());
         let made = client::make_values(environment.to_owned(), wanted, InUse::Replace, path);
         match made.await? {
-            Some(made) => Ok(made),
+            Some(made) => Ok((lock, made)),
             // Another command can have detached the worktree since.
             None => Err(Error::NotAttached {
                 worktree: self.root.to_owned(),

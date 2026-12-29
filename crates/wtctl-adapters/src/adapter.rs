@@ -19,6 +19,9 @@ pub trait Adapter: Send + Sync + 'static {
     const KIND: &'static str;
     /// The JSON Schema of its settings. It allows `kind`, whose value is checked elsewhere.
     const SCHEMA: &'static str;
+    /// Whether wtctl runs the resources, and so can stop them. A kind that has it brings `stop`
+    /// and `resume`.
+    const CAN_STOP: bool = false;
     /// What the config says of a resource, once it is understood.
     type Settings: Send + Sync;
     /// Enough to create the resource, and to find and remove it without the config. It
@@ -28,6 +31,12 @@ pub trait Adapter: Send + Sync + 'static {
 
     /// Whether the setting always holds a secret, however it is written.
     fn is_secret(&self, setting: &SettingPath) -> bool;
+
+    /// Whether the setting says where the resource is, such as the address of a server. When
+    /// another resource of wtctl gives it, this one is inside of that one, and goes with it.
+    fn is_place(&self, _setting: &SettingPath) -> bool {
+        false
+    }
 
     /// Contacts nothing, and accepts a text that is not filled in.
     fn parse(&self, written: &Setting) -> Result<Self::Settings, Vec<SettingProblem>>;
@@ -82,6 +91,23 @@ pub trait Adapter: Send + Sync + 'static {
         _folder: &Path,
     ) -> impl Future<Output = Result<Effect, Failure>> + Send {
         std::future::ready(Ok(Effect::Nothing))
+    }
+
+    /// Stops all that runs of the resource, and keeps the rest, above all its data. It succeeds
+    /// when nothing runs or nothing is there.
+    fn stop(&self, _record: &Self::Record) -> impl Future<Output = Result<(), Failure>> + Send {
+        std::future::ready(Ok(()))
+    }
+
+    /// Starts the resource again as it was when it was stopped, whatever the files in the
+    /// worktree say by now. Like `start`, it fails when the data is gone.
+    fn resume(
+        &self,
+        _record: &Self::Record,
+        _values: &Values,
+        _folder: &Path,
+    ) -> impl Future<Output = Result<(), Failure>> + Send {
+        std::future::ready(Ok(()))
     }
 
     /// Puts the values in place of those that the resource has, and keeps its data. Nobody

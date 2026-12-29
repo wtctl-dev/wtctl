@@ -52,7 +52,8 @@ it again. `wtctl status --all` shows which worktrees are free.
 The first start can be faster too. Name what a new worktree needs from your main checkout, and wtctl copies it:
 
 ```yaml title="wtctl.yaml"
-copy: [node_modules/]
+copy:
+  - node_modules/
 ```
 
 This works with `wtctl attach` as well. A copy takes no extra space at first on macOS, and on Linux with XFS or Btrfs.

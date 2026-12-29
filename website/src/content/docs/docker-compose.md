@@ -18,10 +18,16 @@ resources:
   stack:
     kind: compose
     file: compose.yaml
-    services: [postgres, redis]
+    services:
+      - postgres
+      - redis
     ports:
-      db: { service: postgres, port: 5432 }
-      cache: { service: redis, port: 6379 }
+      db:
+        service: postgres
+        port: 5432
+      cache:
+        service: redis
+        port: 6379
 variables:
   COMPOSE_PROJECT_NAME: ${resource.stack.PROJECT}
   DB_PORT: ${resource.stack.ports.db}
@@ -142,7 +148,9 @@ them:
 
 ```yaml title="compose.wtctl.yaml"
 include:
-  - path: [compose.yaml, compose.override.yaml]
+  - path:
+      - compose.yaml
+      - compose.override.yaml
 ```
 
 Then name it in place of the first one. This [empties the volumes](#before-you-change-the-resource) of worktrees that

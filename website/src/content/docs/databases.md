@@ -16,7 +16,8 @@ there has to be a superuser.
 
 ```yaml title="wtctl.yaml"
 resources:
-  dev: { kind: postgres }
+  dev:
+    kind: postgres
 variables:
   DATABASE_URL: ${resource.dev.URL}
 ```

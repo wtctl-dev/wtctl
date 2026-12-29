@@ -19,13 +19,19 @@ An app with a port, a secret, and a database of its own for the tests:
 project: w8n3r6ty
 base_branch: main
 namespace: root
-env_files: [.env]
-copy: [node_modules/]
+env_files:
+  - .env
+copy:
+  - node_modules/
 resources:
-  dev: { kind: postgres }
-  test: { kind: postgres }
+  dev:
+    kind: postgres
+  test:
+    kind: postgres
 variables:
-  PORT: { generate: port, range: web }
+  PORT:
+    generate: port
+    range: web
   APP_URL: http://localhost:${PORT}
   DATABASE_URL: ${resource.dev.URL}
   STRIPE_KEY: ${vault.STRIPE_KEY}
@@ -71,8 +77,13 @@ The variables that your app reads. A value is a text, or something for wtctl to 
 ```yaml
 variables:
   LOG_LEVEL: debug
-  PORT: { generate: port, range: web }
-  SESSION_KEY: { generate: text, length: 64, secret: true }
+  PORT:
+    generate: port
+    range: web
+  SESSION_KEY:
+    generate: text
+    length: 64
+    secret: true
   APP_URL: http://localhost:${PORT}
 ```
 
@@ -112,13 +123,16 @@ Other values for the same variables, such as for tests. A variant lists only wha
 
 ```yaml
 variables:
-  PORT: { generate: port }
+  PORT:
+    generate: port
   LOG_LEVEL: debug
 variants:
   test:
-    env_files: [.env.test]
+    env_files:
+      - .env.test
     variables:
-      PORT: { generate: port }
+      PORT:
+        generate: port
       LOG_LEVEL: warn
 ```
 
@@ -139,7 +153,9 @@ into a worktree that does not have them yet. The patterns are written as in `.gi
 `.worktreeinclude` file at the root of the repo lists.
 
 ```yaml
-copy: [node_modules/, .env.local]
+copy:
+  - node_modules/
+  - .env.local
 ```
 
 Leave out caches that hold absolute paths, such as `.venv` of Python.
@@ -178,10 +194,16 @@ resources:
   stack:
     kind: compose
     file: compose.yaml
-    services: [postgres, redis]
+    services:
+      - postgres
+      - redis
     ports:
-      db: { service: postgres, port: 5432 }
-      cache: { service: redis, port: 6379 }
+      db:
+        service: postgres
+        port: 5432
+      cache:
+        service: redis
+        port: 6379
     environment:
       API_KEY: ${vault.API_KEY}
 variables:
@@ -221,14 +243,18 @@ namespaces:
   api:
     path: apps/api
     resources:
-      dev: { kind: postgres }
+      dev:
+        kind: postgres
     variables:
-      PORT: { generate: port }
+      PORT:
+        generate: port
       DATABASE_URL: ${resource.dev.URL}
   web:
     path: apps/web
     variables:
-      PORT: { generate: port, range: web }
+      PORT:
+        generate: port
+        range: web
       API_URL: http://localhost:${api.PORT}
 ```
 
@@ -243,19 +269,24 @@ The second way is a config in the folder of each app. The one at the root lists 
 
 ```yaml title="wtctl.yaml"
 project: w8n3r6ty
-include: [apps/api, apps/web]
+include:
+  - apps/api
+  - apps/web
 ```
 
 ```yaml title="apps/api/wtctl.yaml"
 namespace: api
 variables:
-  PORT: { generate: port }
+  PORT:
+    generate: port
 ```
 
 ```yaml title="apps/web/wtctl.yaml"
 namespace: web
 variables:
-  PORT: { generate: port, range: web }
+  PORT:
+    generate: port
+    range: web
   API_URL: http://localhost:${api.PORT}
 ```
 

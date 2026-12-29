@@ -38,10 +38,13 @@ Every worktree of the project then gets it. To give the current worktree another
 Now add the file and the variables to the config:
 
 ```yaml title="wtctl.yaml"
-env_files: [.env]
+env_files:
+  - .env
 variables:
   LOG_LEVEL: debug
-  PORT: { generate: port, range: web }
+  PORT:
+    generate: port
+    range: web
   APP_URL: http://localhost:${PORT}
   STRIPE_KEY: ${vault.STRIPE_KEY}
 ```

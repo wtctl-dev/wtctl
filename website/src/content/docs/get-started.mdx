@@ -39,11 +39,15 @@ $ wtctl init
 Then add what your app needs at the end of the file. This gives each worktree a free port and a Postgres database:
 
 ```yaml title="wtctl.yaml"
-env_files: [.env]
+env_files:
+  - .env
 resources:
-  dev: { kind: postgres }
+  dev:
+    kind: postgres
 variables:
-  PORT: { generate: port, range: web }
+  PORT:
+    generate: port
+    range: web
   DATABASE_URL: ${resource.dev.URL}
 ```
 

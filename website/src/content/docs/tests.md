@@ -15,17 +15,22 @@ A **variant** gives other values to the same variables. This one is called `test
 
 ```yaml title="wtctl.yaml"
 resources:
-  dev: { kind: postgres }
-  test: { kind: postgres }
+  dev:
+    kind: postgres
+  test:
+    kind: postgres
 variables:
-  PORT: { generate: port, range: web }
+  PORT:
+    generate: port
+    range: web
   APP_URL: http://localhost:${PORT}
   DATABASE_URL: ${resource.dev.URL}
   LOG_LEVEL: debug
 variants:
   test:
     variables:
-      PORT: { generate: port }
+      PORT:
+        generate: port
       DATABASE_URL: ${resource.test.URL}
       LOG_LEVEL: warn
 ```
@@ -56,14 +61,19 @@ Some tools read `.env.test` on their own. Name it in the variant, and add it to 
 file, so [save your own values first](/docs/env-files/):
 
 ```yaml title="wtctl.yaml"
-env_files: [.env]
+env_files:
+  - .env
 variables:
-  PORT: { generate: port, range: web }
+  PORT:
+    generate: port
+    range: web
 variants:
   test:
-    env_files: [.env.test]
+    env_files:
+      - .env.test
     variables:
-      PORT: { generate: port }
+      PORT:
+        generate: port
 ```
 
 ## If your framework names the test database itself

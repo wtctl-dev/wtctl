@@ -15,7 +15,6 @@ export const theme: ThemeRegistration = {
 		{ scope: ['comment', 'source.yaml punctuation'], settings: { foreground: GREY } },
 		{ scope: ['source.yaml string', 'source.yaml constant'], settings: { foreground: RUST } },
 		{ scope: 'source.yaml entity.name.tag', settings: { foreground: INK } },
-		{ scope: 'source.yaml meta.flow-mapping entity.name.tag', settings: { foreground: GREY } },
 	],
 };
 

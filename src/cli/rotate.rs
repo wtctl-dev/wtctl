@@ -22,7 +22,8 @@ pub(super) struct Rotate {
     rotation: Rotation,
     /// They are sorted by path.
     env_files: Vec<EnvFile>,
-    /// One for each variable that is not in an env file. They are sorted by name.
+    /// One for each variable that is not in an env file, and one for each resource that is still
+    /// stopped. They are sorted by name.
     warnings: Vec<Warning>,
 }
 
@@ -47,12 +48,27 @@ pub(super) async fn rotate(args: args::Rotate) -> Result<Rotate, Error> {
     check(&scope, &generated, &in_force)?;
 
     let InForce { config, .. } = in_force;
-    let rotation = resources::rotate(&root, config.clone(), &environment, &scope).await?;
-    // A file can hold a value of any namespace.
-    let written = env_files::write(&root, &config, &environment).await;
-    let EnvFiles { files, left_out } =
-        written.map_err(|error| Error::RotatedOnly(Box::new(error)))?;
-    let mut warnings: Vec<_> = left_out.iter().map(Warning::from).collect();
+    let mut warnings = Vec::new();
+    let rotated = async {
+        let config_of_resources = config.clone();
+        let rotation = resources::rotate(
+            &root,
+            config_of_resources,
+            &environment,
+            &scope,
+            &mut warnings,
+        );
+        let rotation = rotation.await?;
+        // A file can hold a value of any namespace.
+        let written = env_files::write(&root, &config, &environment).await;
+        let written = written.map_err(|error| Error::RotatedOnly(Box::new(error)))?;
+        Ok::<_, Error>((rotation, written))
+    };
+    let (rotation, EnvFiles { files, left_out }) = match rotated.await {
+        Ok(rotated) => rotated,
+        Err(error) => return Err(error.after(warnings)),
+    };
+    warnings.extend(left_out.iter().map(Warning::from));
     warnings.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(Rotate {
         environment,

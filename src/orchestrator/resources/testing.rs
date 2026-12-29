@@ -11,22 +11,24 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 use wtctl_adapters::{Adapter, Adapters, Effect, Failure, LeftBehind, Plan, Values};
 use wtctl_model::{
     GeneratedValue, Generator, Id, InUse, Output, OutputName, Outputs, ResourceName,
     ResourceRecord, ResourceSecret, ResourceState, Rotation, Scope, Setting, SettingContent,
     SettingPath, SettingProblem, SettingText, SettingsHash, StoredResource, StoredVaultValue,
-    TextLength, Uses, VaultName, VaultScope, WantedResourceValue, WantedValue,
+    Suspension, TextLength, Uses, VaultName, VaultScope, WantedResourceValue, WantedValue,
 };
 use wtctl_registry::{ChangeError, Files, Registry};
 
-use super::super::rotate::{NotRotated, ValueRecords};
+use super::super::rotate::{NotRotated, RotationReport, ValueRecords};
 use super::super::settings;
 use super::super::testing::read;
 use super::super::variables::{Sources, wanted_values};
 use super::super::vault::needed_from_vault_by_resources;
 use super::{
     Action, Declared, Folders, Fragment, Leftover, Named, NotSetUp, Records, Report, Resources,
+    SuspensionRecords,
 };
 
 const PROJECT: &str = "w8n3r6ty";
@@ -47,6 +49,19 @@ pub(super) fn using_dev(resource: &str, times: usize) -> Declared {
     };
     for named in declared.named.values_mut() {
         named.secret = std::iter::repeat_with(url).take(times).collect();
+    }
+    declared
+}
+
+/// A resource that is inside of `api.pg`.
+pub(super) fn on_pg(resource: &str) -> Declared {
+    let settings = json!({ "server": { "host": "${resource.pg.URL}" } });
+    let mut declared = declared(resource, settings, &["api.pg"]);
+    for named in declared.named.values_mut() {
+        named.secret = vec![Fragment::Output {
+            resource: name("api.pg"),
+            output: "URL".into(),
+        }];
     }
     declared
 }
@@ -121,6 +136,8 @@ pub(in crate::orchestrator) enum FakeStep {
     /// When a part is there.
     CreateHalf,
     Start,
+    Stop,
+    Resume,
     Renew,
     Remove,
 }
@@ -204,6 +221,7 @@ impl World {
                     environment: environment.unwrap(),
                     event: Mutex::default(),
                     is_key_lost: AtomicBool::new(false),
+                    lock: Arc::default(),
                 },
             },
             state,
@@ -217,11 +235,13 @@ impl World {
         &self,
         declared: Vec<Declared>,
     ) -> Result<Report, Box<(Report, NotSetUp<String>)>> {
-        self.set_up_in(self.folders(), declared).await
+        let lock = self.resources.records.lock().await.unwrap();
+        self.set_up_in(lock, self.folders(), declared).await
     }
 
     async fn set_up_in(
         &self,
+        lock: OwnedMutexGuard<()>,
         folders: Folders,
         declared: Vec<Declared>,
     ) -> Result<Report, Box<(Report, NotSetUp<String>)>> {
@@ -229,8 +249,10 @@ impl World {
         let [project, environment] = ids.map(|id| Id::parse(id).unwrap());
         let mut report = Report::default();
         let set_up = async {
-            let prepared = self.resources.prepare(declared, folders).await?;
             let resources = &self.resources;
+            let mut not_resumed = None;
+            let prepared = resources.prepare(lock, declared, folders, &mut not_resumed);
+            let prepared = prepared.await?;
             let set_up = resources.set_up(&project, &environment, prepared, &mut report);
             set_up.await
         };
@@ -247,6 +269,7 @@ impl World {
         config: &str,
     ) -> Result<Report, Box<(Report, NotSetUp<String>)>> {
         let config = read(config.to_owned());
+        let lock = self.resources.records.lock().await.unwrap();
         let TestRecords {
             registry,
             environment,
@@ -265,7 +288,7 @@ impl World {
         };
         let declared = settings::declared(&config, &self.resources.adapters, &sources);
         let folders = Folders::new(&self.worktree(), &config);
-        self.set_up_in(folders, declared.unwrap()).await
+        self.set_up_in(lock, folders, declared.unwrap()).await
     }
 
     pub(in crate::orchestrator) async fn rotate(
@@ -274,7 +297,7 @@ impl World {
         scope: Scope,
     ) -> Result<Rotation, NotRotated<String>> {
         let environment = &self.resources.records.environment;
-        let mut leftovers = Vec::new();
+        let mut report = RotationReport::default();
         let config = read(config.to_owned());
         let (resources, worktree) = (&self.resources, self.worktree());
         let rotated = resources.rotate(
@@ -283,7 +306,7 @@ impl World {
             environment,
             &worktree,
             no_shell,
-            &mut leftovers,
+            &mut report,
         );
         rotated.await
     }
@@ -436,7 +459,8 @@ impl World {
             environment,
             ..
         } = &self.resources.records;
-        registry.has_environment(environment.clone()).await.unwrap()
+        let found = registry.environment(environment.clone()).await;
+        found.unwrap().is_some()
     }
 
     /// What another command would record.
@@ -486,6 +510,7 @@ pub(in crate::orchestrator) struct TestRecords {
     pub(in crate::orchestrator) environment: String,
     event: Mutex<Option<(&'static str, Event)>>,
     is_key_lost: AtomicBool,
+    lock: Arc<AsyncMutex<()>>,
 }
 
 impl TestRecords {
@@ -529,6 +554,11 @@ impl Records for TestRecords {
     type Error = String;
     /// Whether there was such an environment.
     type Dropped = bool;
+    type Lock = OwnedMutexGuard<()>;
+
+    async fn lock(&self) -> Result<OwnedMutexGuard<()>, String> {
+        Ok(Arc::clone(&self.lock).lock_owned().await)
+    }
 
     async fn read(&self) -> Result<Vec<StoredResource>, String> {
         let read = self.registry.read_resources(self.environment.clone());
@@ -593,6 +623,29 @@ impl Records for TestRecords {
             }
         };
         self.send("drop", removed).await
+    }
+}
+
+impl SuspensionRecords for TestRecords {
+    async fn suspension(&self) -> Result<Option<Suspension>, String> {
+        let found = self.registry.environment(self.environment.clone());
+        let found = self.send("suspension", found).await?;
+        Ok(found.ok_or("the environment is gone")?.suspension)
+    }
+
+    async fn begin_suspension(&self) -> Result<(), String> {
+        let begun = self.registry.begin_suspension(self.environment.clone());
+        self.send("begin suspension", begun).await
+    }
+
+    async fn finish_suspension(&self) -> Result<Suspension, String> {
+        let finished = self.registry.finish_suspension(self.environment.clone());
+        Ok(self.send("finish suspension", finished).await?.unwrap())
+    }
+
+    async fn end_suspension(&self) -> Result<(), String> {
+        let ended = self.registry.end_suspension(self.environment.clone());
+        self.send("end suspension", ended).await
     }
 }
 
@@ -702,11 +755,16 @@ impl Fake {
 impl Adapter for Fake {
     const KIND: &'static str = "fake";
     const SCHEMA: &'static str = "{}";
+    const CAN_STOP: bool = true;
     type Settings = Settings;
     type Record = Record;
 
     fn is_secret(&self, setting: &SettingPath) -> bool {
         Self::is_password(setting)
+    }
+
+    fn is_place(&self, setting: &SettingPath) -> bool {
+        setting.as_str() == "server.host"
     }
 
     fn parse(&self, written: &Setting) -> Result<Settings, Vec<SettingProblem>> {
@@ -816,6 +874,30 @@ impl Adapter for Fake {
         self.log("start", &record.name);
         fs::write(path, after).unwrap();
         Ok(Effect::Changed)
+    }
+
+    async fn stop(&self, record: &Record) -> Result<(), Failure> {
+        self.log("stop", &record.name);
+        self.take(FakeStep::Stop, &record.name)?;
+        let path = self.path(record);
+        // An unfinished one need not be there.
+        if let Ok(content) = fs::read_to_string(&path)
+            && !content.ends_with(STOPPED)
+        {
+            fs::write(path, format!("{content}\n{STOPPED}")).unwrap();
+        }
+        Ok(())
+    }
+
+    /// Unlike `start`, it leaves alone what comes from a file of the worktree.
+    async fn resume(&self, record: &Record, _: &Values, _: &Path) -> Result<(), Failure> {
+        self.log("resume", &record.name);
+        self.take(FakeStep::Resume, &record.name)?;
+        let path = self.path(record);
+        let content = fs::read_to_string(&path).unwrap();
+        let running = content.strip_suffix(STOPPED).unwrap_or(&content);
+        fs::write(path, running.trim_end()).unwrap();
+        Ok(())
     }
 
     async fn renew(&self, record: &Record, values: &Values, folder: &Path) -> Result<(), Failure> {

@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
 use rusqlite::{OptionalExtension, Row, Transaction};
-use wtctl_model::{EnvironmentRecord, Id, ResourceRecord};
+use wtctl_model::{EnvironmentRecord, Id, ResourceRecord, Suspension};
 
 use crate::generated_value::Values;
 use crate::resource::Resources;
-use crate::{ChangeError, Registry, hooks, vault_value};
+use crate::{ChangeError, Registry, hooks, suspension, vault_value};
 
 /// The environments of every project.
 impl Registry {
@@ -52,17 +52,22 @@ impl Registry {
         }
     }
 
-    /// Whether there is such an environment. It does not count as a use.
-    pub async fn has_environment(&self, id: String) -> Result<bool, ChangeError> {
-        self.change(move |transaction| exists(transaction, &id))
-            .await
+    /// The environment, if there is one. It does not count as a use.
+    pub async fn environment(&self, id: String) -> Result<Option<EnvironmentRecord>, ChangeError> {
+        self.change(move |transaction| find(transaction, &id)).await
     }
 
     /// Records that a command in its worktree has used the environment, and
-    /// returns whether there is one.
-    pub async fn use_environment(&self, id: String) -> Result<bool, ChangeError> {
-        self.change(move |transaction| record_use(transaction, &id, None))
-            .await
+    /// returns it, if there is one.
+    pub async fn use_environment(
+        &self,
+        id: String,
+    ) -> Result<Option<EnvironmentRecord>, ChangeError> {
+        self.change(move |transaction| {
+            record_use(transaction, &id, None)?;
+            find(transaction, &id)
+        })
+        .await
     }
 
     /// The environments of `project`, or of every project without one, sorted by
@@ -73,10 +78,9 @@ impl Registry {
     ) -> Result<Vec<EnvironmentRecord>, ChangeError> {
         self.change(move |transaction| {
             transaction
-                .prepare(
-                    "SELECT id, project, last_known_path, last_used FROM environment
-                     WHERE ?1 IS NULL OR project = ?1 ORDER BY project, id",
-                )?
+                .prepare(&format!(
+                    "{SELECT} WHERE ?1 IS NULL OR project = ?1 ORDER BY project, id"
+                ))?
                 .query_map([project], record)?
                 .collect()
         })
@@ -99,28 +103,53 @@ impl Registry {
             Values::new(transaction, &vault, &id).destroy_all()?;
             vault_value::destroy_all_of(transaction, &id)?;
             hooks::forget_all_of(transaction, &id)?;
-            let removed = transaction
-                .query_row(
-                    "DELETE FROM environment WHERE id = ?1
-                     RETURNING id, project, last_known_path, last_used",
-                    [id],
-                    record,
-                )
-                .optional()?;
+            let removed = find(transaction, &id)?;
+            suspension::forget(transaction, &id)?;
+            transaction.execute("DELETE FROM environment WHERE id = ?1", [id])?;
             Ok::<_, ChangeError>(removed)
         })
         .await
     }
 }
 
-/// Reads `id`, `project`, `last_known_path` and `last_used`, in that order.
+/// The columns that `record` reads, in that order.
+const SELECT: &str = "SELECT id, project, last_known_path, last_used, since, is_finished
+    FROM environment LEFT JOIN suspension ON environment = id";
+
 fn record(row: &Row<'_>) -> rusqlite::Result<EnvironmentRecord> {
+    let since: Option<i64> = row.get(4)?;
+    let suspension = match since {
+        Some(since) => Some(Suspension {
+            since,
+            finished: row.get(5)?,
+        }),
+        None => None,
+    };
     Ok(EnvironmentRecord {
         id: row.get(0)?,
         project: row.get(1)?,
         last_known_path: row.get(2)?,
         last_used: row.get(3)?,
+        suspension,
     })
+}
+
+pub(crate) fn find(
+    transaction: &Transaction<'_>,
+    id: &str,
+) -> rusqlite::Result<Option<EnvironmentRecord>> {
+    transaction
+        .query_row(&format!("{SELECT} WHERE id = ?1"), [id], record)
+        .optional()
+}
+
+/// Fails when there is no such environment.
+pub(crate) fn require(transaction: &Transaction<'_>, id: &str) -> Result<(), ChangeError> {
+    if exists(transaction, id)? {
+        Ok(())
+    } else {
+        Err(ChangeError::NoEnvironment)
+    }
 }
 
 pub(crate) fn exists(transaction: &Transaction<'_>, id: &str) -> rusqlite::Result<bool> {
@@ -215,9 +244,10 @@ mod tests {
                 answer.map(|record| record.id),
                 was_there.then(|| removed.clone())
             );
-            assert!(!registry.has_environment(removed.clone()).await.unwrap());
+            let gone = registry.environment(removed.clone()).await.unwrap();
+            assert_eq!(gone, None);
         }
-        assert!(registry.has_environment(kept).await.unwrap());
+        assert!(registry.environment(kept).await.unwrap().is_some());
     }
 
     #[tokio::test]
@@ -243,13 +273,19 @@ mod tests {
         // A minute ago, or set back an hour.
         for seconds in [61, -3600] {
             let before = used_ago(&registry, seconds).await;
-            assert!(registry.use_environment(id.clone()).await.unwrap());
+            assert!(
+                registry
+                    .use_environment(id.clone())
+                    .await
+                    .unwrap()
+                    .is_some()
+            );
             let after = last_used().await;
             assert!((before + seconds - 1..=before + seconds + 1).contains(&after));
         }
 
         let recent = used_ago(&registry, 30).await;
-        assert!(registry.use_environment(id.clone()).await.unwrap());
+        registry.use_environment(id.clone()).await.unwrap();
         let made = registry
             .make_values(id.clone(), Vec::new(), InUse::Replace, None)
             .await;
@@ -257,7 +293,7 @@ mod tests {
         assert_eq!(last_used().await, recent);
 
         let old = used_ago(&registry, 61).await;
-        assert!(registry.has_environment(id.clone()).await.unwrap());
+        registry.environment(id.clone()).await.unwrap();
         registry.environments(None).await.unwrap();
         assert_eq!(last_used().await, old);
     }

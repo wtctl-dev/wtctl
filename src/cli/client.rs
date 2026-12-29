@@ -7,12 +7,14 @@ use tokio::time::{sleep, timeout};
 use wtctl_model::{
     EnvironmentRecord, GeneratedValue, Id, InUse, ListedResource, ListedValue, ListedVaultValue,
     ResourceName, ResourceRecord, ResourceSecret, Rotation, Scope, SettingsHash, StoredResource,
-    StoredVaultValue, VaultName, VaultScope, VaultValue, WantedResourceValue, WantedValue,
+    StoredVaultValue, Suspension, VaultName, VaultScope, VaultValue, WantedResourceValue,
+    WantedValue,
 };
-use wtctl_platform::{ConnectError, Directories, Stream};
+use wtctl_platform::{ConnectError, Directories, EnvironmentLock, Stream};
 
+use super::environment_lock;
 use super::error::Error;
-use crate::orchestrator::{Records, ValueRecords};
+use crate::orchestrator::{Records, SuspensionRecords, ValueRecords};
 use crate::protocol::{self, Answer, Asker, Database, ErrorKind, Found, Reply, Request};
 
 /// How often a request is sent when the connection is reset.
@@ -125,11 +127,20 @@ pub(super) async fn require_server() -> Result<(), Error> {
     send(&socket, Request::Status).await.map(drop)
 }
 
-/// Asks whether the server knows the environment.
-pub(super) async fn find_environment(environment: String, asker: Asker) -> Result<bool, Error> {
+/// What the server keeps of the environment, if it knows it.
+pub(super) async fn find_environment(
+    environment: String,
+    asker: Asker,
+) -> Result<Option<EnvironmentRecord>, Error> {
     let socket = Directories::from_env()?.socket();
     let request = Request::FindEnvironment { environment, asker };
-    Ok(!send(&socket, request).await?.found.environments.is_empty())
+    Ok(send(&socket, request).await?.found.records.pop())
+}
+
+/// The suspension of the environment, if there is one. It fails when the environment is gone.
+pub(super) async fn suspension(environment: String) -> Result<Option<Suspension>, Error> {
+    let found = find_environment(environment, Asker::Onlooker).await?;
+    Ok(found.ok_or(Error::EnvironmentGone)?.suspension)
 }
 
 /// What the server keeps of every environment of `project`, or of every project
@@ -173,6 +184,11 @@ pub(super) struct EnvironmentRecords {
 impl Records for EnvironmentRecords {
     type Error = Error;
     type Dropped = Removal;
+    type Lock = EnvironmentLock;
+
+    async fn lock(&self) -> Result<EnvironmentLock, Error> {
+        environment_lock::take(&self.environment).await
+    }
 
     async fn read(&self) -> Result<Vec<StoredResource>, Error> {
         let socket = Directories::from_env()?.socket();
@@ -235,6 +251,34 @@ impl Records for EnvironmentRecords {
 
     async fn drop_environment(&self, left: &[ResourceRecord]) -> Result<Option<Removal>, Error> {
         remove_environment(self.environment.clone(), left.to_vec()).await
+    }
+}
+
+impl SuspensionRecords for EnvironmentRecords {
+    async fn suspension(&self) -> Result<Option<Suspension>, Error> {
+        suspension(self.environment.clone()).await
+    }
+
+    async fn begin_suspension(&self) -> Result<(), Error> {
+        let socket = Directories::from_env()?.socket();
+        let environment = self.environment.clone();
+        send(&socket, Request::BeginSuspension { environment }).await?;
+        Ok(())
+    }
+
+    async fn finish_suspension(&self) -> Result<Suspension, Error> {
+        let socket = Directories::from_env()?.socket();
+        let environment = self.environment.clone();
+        let finished = send(&socket, Request::FinishSuspension { environment }).await?;
+        let suspension = finished.found.suspension;
+        suspension.ok_or_else(|| unreachable(&socket, "its answer holds no suspension"))
+    }
+
+    async fn end_suspension(&self) -> Result<(), Error> {
+        let socket = Directories::from_env()?.socket();
+        let environment = self.environment.clone();
+        send(&socket, Request::EndSuspension { environment }).await?;
+        Ok(())
     }
 }
 

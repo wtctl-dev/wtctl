@@ -465,7 +465,9 @@ and may change until 1.0.
   a resource can be created, create it, give it new values, and remove it. All
   of these can be repeated, and finish what was cut short. From phase 3, an
   adapter can also start a resource that has stopped, which keeps the data.
-  `wtctl attach` does this for every resource that is ready.
+  `wtctl attach` does this for every resource that is ready. From phase 4, an
+  adapter can also stop a resource and start it again as it was, for
+  environments that are suspended.
 - **RES-3** (phase 1). wtctl, and not the adapter, records what an environment
   owns and decides what happens to it. When the settings of a resource change,
   it is removed and created.

@@ -38,3 +38,25 @@ there. A container that is missing SHALL be created. The command SHALL wait for 
 - **WHEN** the environment is suspended, `docker container prune` deletes its containers, and `wtctl exec` runs a program
   that reads the database
 - **THEN** the program finds the data of the volume, at the same port
+
+#### Scenario: Services without data
+- **WHEN** no service of the resource has a volume, the environment is suspended, `docker container prune` deletes its
+  containers, and `wtctl exec` or `wtctl attach` is run
+- **THEN** the services run again
+
+## MODIFIED Requirements
+
+### Requirement: Services that are gone
+When the engine has no container and no volume of a ready resource any more, and its services keep data in a volume,
+`attach` SHALL fail with the error code `resource_failed` and create nothing for it. The message SHALL name `wtctl detach`
+and `wtctl attach`, which start afresh. A volume that only the image of a service asks for SHALL count too, and so SHALL an
+image that the engine does not have. Services that keep no data in a volume SHALL be created again.
+
+#### Scenario: Deleted by hand
+- **WHEN** the containers and volumes of the environment were deleted with `docker compose down --volumes`, and
+  `wtctl attach` is run
+- **THEN** the command fails, and the engine has no new volume
+
+#### Scenario: Nothing to lose
+- **WHEN** no service of the resource has a volume, its containers were deleted, and `wtctl attach` is run
+- **THEN** the services run again

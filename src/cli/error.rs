@@ -64,6 +64,12 @@ pub(super) enum Error {
     BranchNotFound(String),
 
     #[error(
+        "no worktree of this repository has the branch `{0}` checked out; `wtctl status --all` \
+         shows the branch of each"
+    )]
+    BranchNotCheckedOut(String),
+
+    #[error(
         "there is a branch `{0}` already, and `--from` is only for a new one; leave `--from` out \
          to go on with the branch as it is"
     )]
@@ -195,6 +201,14 @@ pub(super) enum Error {
     #[error("{0}")]
     ResourceFailed(String),
 
+    /// At least one environment is not suspended, or not all of it. The others were seen to.
+    #[error("{}", suspend_message(failures, suspended))]
+    SuspendIncomplete {
+        failures: Vec<NotSuspended>,
+        /// The worktrees whose environments were suspended.
+        suspended: Vec<String>,
+    },
+
     #[error("{0}")]
     HookFailed(FailedStep),
 
@@ -272,6 +286,13 @@ pub(super) enum Error {
     },
 }
 
+/// Why the environment of a worktree is not suspended.
+#[derive(Debug)]
+pub(super) struct NotSuspended {
+    pub(super) worktree: PathBuf,
+    pub(super) error: Error,
+}
+
 /// What a person is shown about a command line wtctl cannot accept. It is
 /// never part of the JSON output.
 #[derive(Debug)]
@@ -342,7 +363,7 @@ impl Error {
             Self::NotInWorktree => ErrorCode::NotInWorktree,
             Self::GitFailed(_) => ErrorCode::GitFailed,
             Self::BaseBranchNotFound { .. } => ErrorCode::BaseBranchNotFound,
-            Self::BranchNotFound(_) => ErrorCode::BranchNotFound,
+            Self::BranchNotFound(_) | Self::BranchNotCheckedOut(_) => ErrorCode::BranchNotFound,
             Self::BranchExists(_) | Self::BranchOfRemote { .. } => ErrorCode::BranchExists,
             Self::BranchInUse { .. } => ErrorCode::BranchInUse,
             Self::NoMainCheckout => ErrorCode::NoMainCheckout,
@@ -361,6 +382,9 @@ impl Error {
             Self::DatabaseFailed { .. } => ErrorCode::DatabaseFailed,
             Self::NoFreePort => ErrorCode::NoFreePort,
             Self::ResourceFailed(_) => ErrorCode::ResourceFailed,
+            Self::SuspendIncomplete { failures, .. } => failures
+                .first()
+                .map_or(ErrorCode::ResourceFailed, |failed| failed.error.code()),
             Self::HookFailed(_) => ErrorCode::HookFailed,
             Self::HookInvalid(_) => ErrorCode::HookInvalid,
             Self::InsideHook { .. } => ErrorCode::InsideHook,
@@ -492,6 +516,21 @@ fn skill_message(failures: &[wtctl_skill::Error], done: &[String]) -> String {
         failures
     } else {
         format!("{failures}; apart from that, {}", done.join("; "))
+    }
+}
+
+fn suspend_message(failures: &[NotSuspended], suspended: &[String]) -> String {
+    let failures = failures.iter().map(|NotSuspended { worktree, error }| {
+        format!("cannot suspend {}: {error}", worktree.display())
+    });
+    let failures = failures.collect::<Vec<_>>().join("; ");
+    if suspended.is_empty() {
+        failures
+    } else {
+        format!(
+            "{failures}; apart from that, suspended {}",
+            suspended.join(", ")
+        )
     }
 }
 

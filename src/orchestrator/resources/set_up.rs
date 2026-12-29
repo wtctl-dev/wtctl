@@ -10,21 +10,28 @@ use super::given::Given;
 use super::order::{Linked, sorted};
 use super::{
     Action, Declared, Details, Folders, Leftover, NotSetUp, Reason, Records, Removed, Report,
-    Resources,
+    Resources, SuspensionRecords,
 };
 
-/// What there is to do, after a look at what there is. Nothing is changed yet.
-pub(crate) struct Prepared {
+/// What there is to do, after a look at what there is. No resource was created or removed yet.
+/// `L` is the lock of the environment. As long as it is held, nobody else changes what this goes
+/// by.
+pub(crate) struct Prepared<L> {
+    todo: Todo,
+    lock: L,
+}
+
+struct Todo {
     steps: Vec<Step>,
     stale: Vec<Stale>,
     folders: Folders,
 }
 
-impl Prepared {
+impl<L> Prepared<L> {
     /// The resources that the create hooks have not known yet: those that are about to be
     /// created, and those that were created since the hooks last succeeded.
     pub(crate) fn new_resources(&self) -> BTreeSet<ResourceName> {
-        let new = self.steps.iter().filter_map(|step| match step {
+        let new = self.todo.steps.iter().filter_map(|step| match step {
             Step::Create { declared, .. } => Some(&declared.name),
             Step::Keep { stored, .. } => stored.is_new.then_some(&stored.record.name),
         });
@@ -60,28 +67,68 @@ impl Linked for Stale {
     }
 }
 
-impl<R: Records> Resources<R> {
+impl Todo {
+    /// Whether a resource that is to be created or removed uses one that stays, which then has to
+    /// run. A database is an example, whose server is in a container.
+    fn needs_what_stays(&self) -> bool {
+        let mut kept = BTreeSet::new();
+        let mut changing = Vec::new();
+        for step in &self.steps {
+            match step {
+                Step::Create { declared, .. } => changing.push(&declared.uses),
+                Step::Keep { stored, .. } => {
+                    kept.insert(&stored.record.name);
+                }
+            }
+        }
+        changing.extend(self.stale.iter().map(Linked::uses));
+        let mut used = changing.iter().flat_map(|uses| &uses.resources);
+        used.any(|name| kept.contains(name))
+    }
+}
+
+impl<R: SuspensionRecords> Resources<R> {
     /// Compares the resources that the config asks for with those of the environment, and
-    /// checks all that are to be created.
+    /// checks all that are to be created. The caller takes the `lock` before it reads any value
+    /// that `declared` holds, because another command could replace it.
+    ///
+    /// When the environment is suspended and that needs a resource which stays, everything is
+    /// started again before. If this fails, `not_resumed` says why, and it goes on: another
+    /// setting can be the very thing that puts it right.
     pub(crate) async fn prepare(
         &self,
+        lock: R::Lock,
         declared: Vec<Declared>,
         folders: Folders,
-    ) -> Result<Prepared, NotSetUp<R::Error>> {
+        not_resumed: &mut Option<NotSetUp<R::Error>>,
+    ) -> Result<Prepared<R::Lock>, NotSetUp<R::Error>> {
         let recorded = self.records.read().await.map_err(NotSetUp::Records)?;
         let (steps, stale) = compare(declared, recorded);
+        let todo = Todo {
+            steps,
+            stale,
+            folders,
+        };
+        if todo.needs_what_stays() {
+            match self.resume_locked(&todo.folders).await {
+                // `set_up` finishes those that are unfinished.
+                Ok(_) => {}
+                Err(error @ NotSetUp::NotStarted { .. }) => *not_resumed = Some(error),
+                Err(error) => return Err(error),
+            }
+        }
 
         // Each step comes after those whose outputs it can use, and sees them as `set_up`
         // will leave them.
         let mut given = Given::new(&self.adapters);
-        for step in &steps {
+        for step in &todo.steps {
             match step {
                 // One that is recorded is not checked. Its server was chosen when it was
                 // begun, and the settings could lead to another one by now.
                 Step::Create { declared, .. } => {
                     let not_created = not_created(&declared.name);
                     let values = declared.fill(&given).map_err(&not_created)?.values();
-                    let folder = folders.of(&declared.name).map_err(&not_created)?;
+                    let folder = todo.folders.of(&declared.name).map_err(&not_created)?;
                     let (kind, settings) = (&declared.kind, &declared.settings);
                     let checked = self.adapters.check(kind, settings, &values, folder);
                     checked.await.map_err(&not_created)?;
@@ -102,41 +149,58 @@ impl<R: Records> Resources<R> {
                 }
             }
         }
-        Ok(Prepared {
-            steps,
-            stale,
-            folders,
-        })
+        Ok(Prepared { todo, lock })
     }
 
     /// Brings the resources of the environment in line with those that the config asks
-    /// for. When it is cut short, the next run goes on from there. What is done is added to
-    /// `report`, also when this fails.
+    /// for, and starts those that have stopped. When it is cut short, the next run goes on from
+    /// there. What is done is added to `report`, also when this fails.
     pub(crate) async fn set_up(
         &self,
         project: &Id,
         environment: &Id,
-        Prepared {
+        Prepared { todo, lock: _lock }: Prepared<R::Lock>,
+        report: &mut Report,
+    ) -> Result<(), NotSetUp<R::Error>> {
+        let was_suspended = self.begin_to_resume().await?;
+        self.bring_in_line(project, environment, todo, report)
+            .await?;
+        if was_suspended {
+            self.end_suspension().await?;
+        }
+        Ok(())
+    }
+}
+
+impl<R: Records> Resources<R> {
+    async fn bring_in_line(
+        &self,
+        project: &Id,
+        environment: &Id,
+        Todo {
             steps,
             stale,
             folders,
-        }: Prepared,
+        }: Todo,
         report: &mut Report,
     ) -> Result<(), NotSetUp<R::Error>> {
-        for Stale { stored, reason } in stale {
-            let parts = self.remove(&stored).await.map_err(NotSetUp::NotRemoved)?;
-            let ResourceRecord { name, kind, .. } = stored.record;
-            report.leftovers.extend(parts);
+        let all_stale: Vec<_> = stale.iter().map(|stale| &stale.stored).collect();
+        for Stale { stored, reason } in &stale {
+            let (name, kind, reason) = (&stored.record.name, &stored.record.kind, *reason);
+            let parts = self.remove_among(stored, &all_stale).await;
+            report
+                .leftovers
+                .extend(parts.map_err(NotSetUp::NotRemoved)?);
             report.removed.push(Removed {
                 resource: name.clone(),
                 reason,
             });
             // The server must not call it ready any longer. If the config were changed
             // back, nobody would create it again.
-            let forgotten = self.records.forget(&name).await;
+            let forgotten = self.records.forget(name).await;
             forgotten.map_err(NotSetUp::Records)?;
             match reason {
-                Reason::NotInConfig => report.add(name, kind, Action::Removed),
+                Reason::NotInConfig => report.add(name.clone(), kind.clone(), Action::Removed),
                 // It is done when it is there again.
                 Reason::SettingsChanged => {}
             }
@@ -204,7 +268,8 @@ impl<R: Records> Resources<R> {
         let settings = &declared.settings;
         let planned = self.adapters.plan(kind, settings, &values, name, folder);
         let Plan { record, wanted } = planned.await.map_err(&not_created)?;
-        let details = Details::new(record, &declared).to_json();
+        let hosts = declared.hosts(|setting| self.adapters.is_place(kind, setting));
+        let details = Details::new(record, &declared, hosts).to_json();
         let details = details.map_err(&not_created)?;
 
         let secrets = filled.secrets();
@@ -376,7 +441,9 @@ fn compare(declared: Vec<Declared>, recorded: Vec<StoredResource>) -> (Vec<Step>
 mod tests {
     use serde_json::json;
 
-    use super::super::testing::{Event, FakeStep, World, actions, declared, name, using_dev};
+    use super::super::testing::{
+        Event, FakeStep, World, actions, declared, name, on_pg, using_dev,
+    };
     use super::*;
 
     const NOTHING: [&str; 0] = [];
@@ -447,6 +514,82 @@ mod tests {
         );
         assert_eq!(world.take_log(), NOTHING);
         assert_eq!((world.recorded().await, world.files()), before);
+    }
+
+    #[tokio::test]
+    async fn a_suspended_environment_runs_before_something_in_it_is_created_or_removed() {
+        let pg = |size: &str| declared("api.pg", json!({ "size": size }), &[]);
+        for (wanted, log) in [
+            (
+                vec![pg("1")],
+                ["resume api_pg", "resume api_dev", "remove api_dev"].as_slice(),
+            ),
+            (
+                vec![pg("1"), on_pg("api.dev"), on_pg("api.test")],
+                &[
+                    "resume api_pg",
+                    "resume api_dev",
+                    "plan api_test",
+                    "create api_test",
+                ],
+            ),
+            // These need nothing that is there.
+            (vec![], &["remove api_dev", "remove api_pg"]),
+            (
+                vec![
+                    pg("1"),
+                    on_pg("api.dev"),
+                    declared("web.dev", json!({}), &[]),
+                ],
+                &[
+                    "start api_pg",
+                    "start api_dev",
+                    "plan web_dev",
+                    "create web_dev",
+                ],
+            ),
+        ] {
+            let world = World::new().await;
+            let before = vec![pg("1"), on_pg("api.dev")];
+            world.set_up(before).await.unwrap();
+            world.resources.suspend().await.unwrap();
+            world.take_log();
+            if wanted.is_empty() {
+                // Its server has stopped.
+                world.fail(FakeStep::Remove, "api_dev");
+            }
+
+            world.set_up(wanted).await.unwrap();
+            assert_eq!(world.take_log(), log);
+            let suspension = world.resources.records.suspension().await;
+            assert_eq!(suspension.unwrap(), None);
+        }
+    }
+
+    #[tokio::test]
+    async fn what_cannot_be_resumed_does_not_keep_attach_from_putting_it_right() {
+        let world = World::new().await;
+        let pg = || declared("api.pg", json!({}), &[]);
+        world.set_up(vec![pg()]).await.unwrap();
+        world.resources.suspend().await.unwrap();
+        world.fail(FakeStep::Resume, "api_pg");
+
+        let mut not_resumed = None;
+        let lock = world.resources.records.lock().await.unwrap();
+        let wanted = vec![pg(), on_pg("api.dev")];
+        let folders = world.folders();
+        let prepared = world
+            .resources
+            .prepare(lock, wanted, folders, &mut not_resumed);
+        prepared.await.unwrap();
+        assert!(
+            matches!(&not_resumed, Some(NotSetUp::NotStarted { resource, .. })
+                if *resource == name("api.pg")),
+            "{not_resumed:?}"
+        );
+        world.set_up(vec![pg(), on_pg("api.dev")]).await.unwrap();
+        let ready = ["api.dev ready", "api.pg ready"];
+        assert_eq!(world.recorded().await, ready);
     }
 
     #[tokio::test]

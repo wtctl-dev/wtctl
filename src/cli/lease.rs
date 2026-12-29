@@ -147,7 +147,7 @@ impl Source {
 
 /// Takes the one worktree that has the branch. Git checks it out in no other.
 async fn take_holder(holder: &Listed, branch: &str, current: &Path) -> Result<Free, Error> {
-    let free = if is_same(&holder.path, current) {
+    let free = if folder::is_same(&holder.path, current) {
         None
     } else {
         Free::take(&holder.path).await
@@ -168,7 +168,7 @@ async fn check_out_in_free(
     source: &Source,
 ) -> Option<Free> {
     for Listed { path, .. } in listed {
-        if !is_same(path, current)
+        if !folder::is_same(path, current)
             && let Some(free) = Free::take(path).await
             // Something in this one can be in the way, such as a lock that git left there.
             && check_out(&free, branch, source).await.is_ok()
@@ -177,11 +177,6 @@ async fn check_out_in_free(
         }
     }
     None
-}
-
-fn is_same(path: &Path, other: &Path) -> bool {
-    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
-    real(path) == real(other)
 }
 
 /// Checks the branch out. When that fails, the worktree is as free as before.

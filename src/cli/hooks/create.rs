@@ -9,8 +9,10 @@ use wtctl_model::ResourceName;
 
 use super::super::client;
 use super::super::error::Error;
-use super::ListedStep;
+use super::super::output::Warning;
+use super::super::resources;
 use super::steps::Runner;
+use super::{ListedStep, has_steps};
 use crate::orchestrator::{self, FoundHooks, Hook, NamespaceHooks};
 
 /// The namespaces whose create hooks are due, sorted by name. A worktree without an environment
@@ -80,7 +82,26 @@ impl<'a> CreateHooks<'a> {
         }))
     }
 
-    pub(in crate::cli) async fn before_create(&self) -> Result<(), Error> {
+    /// Whether there is a step to run before the resources are created.
+    pub(in crate::cli) fn has_before_create(&self) -> bool {
+        has_steps(&self.namespaces, Hook::BeforeCreate)
+    }
+
+    /// A step can need a resource that was there before. So a suspended environment is started
+    /// first, and a warning is added when that fails.
+    pub(in crate::cli) async fn before_create(
+        &self,
+        warnings: &mut Vec<Warning>,
+    ) -> Result<(), Error> {
+        match self.runner.resume().await {
+            // `attach` finishes those that it warns about.
+            Ok(_) => {}
+            // It can be the very thing that `attach` is about to put right.
+            Err(error @ Error::ResourceFailed(_)) => {
+                warnings.push(resources::not_started_first(&error));
+            }
+            Err(error) => return Err(error),
+        }
         for hooks in &self.namespaces {
             if hooks.steps(Hook::BeforeCreate).next().is_none() {
                 continue;

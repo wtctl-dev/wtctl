@@ -146,6 +146,15 @@ pub(super) enum Command {
         confirmation: Confirmation,
     },
 
+    /// Stop the containers of the current worktree's environment, and keep their data
+    ///
+    /// Nothing is lost, and every port stays the same. `wtctl attach`, `exec`, `shell` and
+    /// `rotate` start the containers again. An app that runs in the worktree goes on, without
+    /// its databases.
+    ///
+    /// It does not touch what wtctl does not run, such as a database on a Postgres server.
+    Suspend(Suspend),
+
     /// Print the environment of the current worktree
     Status {
         /// Print every worktree of the project, and the environments that none
@@ -231,6 +240,18 @@ pub(super) struct Confirmation {
     /// Do not ask, and go on
     #[arg(short, long)]
     pub(super) yes: bool,
+}
+
+#[derive(Args)]
+pub(super) struct Suspend {
+    /// Do so in the worktree that has this branch checked out, in place of the current one.
+    /// `wtctl status --all` shows the branch of each
+    pub(super) branch: Option<String>,
+
+    /// Do so in every worktree of the repository but the current one, also where somebody is
+    /// at work
+    #[arg(long, conflicts_with = "branch")]
+    pub(super) others: bool,
 }
 
 // Every command that runs create hooks has it.

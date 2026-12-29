@@ -75,6 +75,12 @@ pub(super) fn read(root: &Path) -> Result<Claim, Error> {
     })
 }
 
+/// Whether both paths lead to the same folder.
+pub(super) fn is_same(path: &Path, other: &Path) -> bool {
+    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    real(path) == real(other)
+}
+
 /// The path of the folder, whether or not it is there. Neither it nor the one around it is a link.
 pub(super) fn locate(root: &Path) -> Result<PathBuf, Error> {
     refuse_link(&root.join(WORKTREE_FOLDER))?;

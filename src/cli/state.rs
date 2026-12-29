@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
 
+use wtctl_model::EnvironmentRecord;
+
 use super::client;
 use super::error::Error;
 use super::folder::{self, Claim};
@@ -8,7 +10,7 @@ use crate::protocol::Asker;
 /// How a worktree stands with the environment its folder names.
 pub(super) enum State {
     Attached {
-        environment: String,
+        environment: EnvironmentRecord,
         /// The config that was chosen for the worktree.
         config: Option<PathBuf>,
     },
@@ -28,29 +30,28 @@ impl State {
         Self::of_claim(folder::read(root)?, &[], Asker::OwnWorktree).await
     }
 
-    /// `known` are environments the server is known to have. It is asked about
-    /// any other one.
+    /// `known` are environments that the server has told of already. It is asked about any other
+    /// one.
     pub(super) async fn of_claim(
         claim: Claim,
-        known: &[String],
+        known: &[EnvironmentRecord],
         asker: Asker,
     ) -> Result<Self, Error> {
-        let is_found = match &claim {
-            Claim::Environment { id, .. } if !known.contains(id) => {
-                client::find_environment(id.clone(), asker).await?
-            }
-            _ => false,
+        let (id, config) = match claim {
+            Claim::NoEnvironment => return Ok(Self::NotAttached),
+            Claim::Copied => return Ok(Self::Copied),
+            Claim::Environment { id, config } => (id, config),
         };
-        Ok(match claim {
-            Claim::NoEnvironment => Self::NotAttached,
-            Claim::Copied => Self::Copied,
-            Claim::Environment { id, config } if is_found || known.contains(&id) => {
-                Self::Attached {
-                    environment: id,
-                    config,
-                }
-            }
-            Claim::Environment { config, .. } => Self::Unknown { config },
+        let found = match known.iter().find(|record| record.id == id) {
+            Some(record) => Some(record.clone()),
+            None => client::find_environment(id, asker).await?,
+        };
+        Ok(match found {
+            Some(environment) => Self::Attached {
+                environment,
+                config,
+            },
+            None => Self::Unknown { config },
         })
     }
 
@@ -62,13 +63,19 @@ impl State {
             Self::Attached {
                 environment,
                 config,
-            } => Ok((environment, config)),
+            } => Ok((environment.id, config)),
             Self::Copied => Err(Error::WorktreeCopied { worktree }),
             Self::NotAttached | Self::Unknown { .. } => Err(Error::NotAttached { worktree }),
         }
     }
 
+    /// The ID of the environment.
     pub(super) fn environment(&self) -> Option<&str> {
+        self.record().map(|record| record.id.as_str())
+    }
+
+    /// What the server keeps of the environment.
+    pub(super) const fn record(&self) -> Option<&EnvironmentRecord> {
         match self {
             Self::Attached { environment, .. } => Some(environment),
             Self::NotAttached | Self::Copied | Self::Unknown { .. } => None,

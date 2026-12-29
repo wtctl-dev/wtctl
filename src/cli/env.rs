@@ -24,9 +24,11 @@ pub(super) struct Env {
     /// Without one, the variables have their default values.
     variant: Option<String>,
     variables: Vec<Variable>,
-    /// One for each variable that the config declares and that has no value.
-    #[serde(rename = "warnings")]
-    not_set: Vec<Warning>,
+    /// The names of those that the config declares and that have no value.
+    #[serde(skip)]
+    not_set: Vec<String>,
+    /// One for each variable without a value, and one when the environment is suspended.
+    warnings: Vec<Warning>,
 }
 
 #[derive(Serialize)]
@@ -50,13 +52,15 @@ impl Env {
             variant: set.variant.map(ToOwned::to_owned),
             variables: Vec::new(),
             not_set: Vec::new(),
+            warnings: Vec::new(),
         };
         for (name, resolved) in resolve(config, environment, set, generated).await? {
             match resolved {
                 Resolved::Value(value) => env.variables.push(Variable { name, value }),
                 Resolved::Missing(reason) => {
                     let message = not_set(&set.variable(&name), &reason);
-                    env.not_set.push(Warning { name, message });
+                    env.not_set.push(name.clone());
+                    env.warnings.push(Warning { name, message });
                 }
             }
         }
@@ -72,12 +76,12 @@ impl Env {
         let set = self.variables.iter();
         let set = set.map(|Variable { name, value }| (name.as_str(), Some(value.as_ref())));
         let not_set = self.not_set.iter();
-        let not_set = not_set.map(|variable| (variable.name.as_str(), None));
+        let not_set = not_set.map(|name| (name.as_str(), None));
         set.chain(not_set).chain(about.variables())
     }
 
     pub(super) fn warnings(&self) -> &[Warning] {
-        &self.not_set
+        &self.warnings
     }
 }
 
@@ -104,8 +108,8 @@ impl Attached {
             }),
             Err(error) => {
                 // Without an environment, the config does not matter.
-                let is_known = client::find_environment(environment, Asker::OwnWorktree).await?;
-                Err(if is_known {
+                let known = client::find_environment(environment, Asker::OwnWorktree).await?;
+                Err(if known.is_some() {
                     error
                 } else {
                     Error::NotAttached { worktree: root }
@@ -127,13 +131,35 @@ impl Attached {
 
 /// The variables of a namespace or of a variant.
 pub(super) async fn env(target: Target) -> Result<Env, Error> {
-    Attached::find().await?.env(&target).await
+    let attached = Attached::find().await?;
+    let mut env = attached.env(&target).await?;
+    if client::suspension(attached.environment).await?.is_some() {
+        env.warnings.push(Warning {
+            name: "environment".to_owned(),
+            message: "the environment is suspended, so nothing may answer at the addresses in \
+                      these variables; run `wtctl attach` to start it again"
+                .to_owned(),
+        });
+    }
+    Ok(env)
 }
 
 /// The same for a program that is about to run in the worktree, with what it is told about that.
+/// When the environment is suspended, it is started first.
 pub(super) async fn env_and_worktree(target: Target) -> Result<(Env, AboutWorktree), Error> {
     let attached = Attached::find().await?;
-    let env = attached.env(&target).await?;
+    // This comes first, so that nothing is started when somebody has mistyped a namespace.
+    let mut env = attached.env(&target).await?;
+    let Attached {
+        root,
+        environment,
+        in_force,
+    } = &attached;
+    if let Some(warnings) = resources::resume(root, &in_force.config, environment).await? {
+        // While this command waited for another one, `rotate` can have replaced a value.
+        env = attached.env(&target).await?;
+        env.warnings.extend(warnings);
+    }
     let about = AboutWorktree::of(&attached.root, &attached.environment).await?;
     Ok((env, about))
 }

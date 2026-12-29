@@ -75,6 +75,11 @@ pub(super) async fn validate(root: &Path, config: &Config) -> Result<Vec<ListedS
     Ok(steps)
 }
 
+fn has_steps(namespaces: &[NamespaceHooks], hook: Hook) -> bool {
+    let mut steps = namespaces.iter().flat_map(|hooks| hooks.steps(hook));
+    steps.next().is_some()
+}
+
 fn require_none(mistakes: Vec<Mistake>) -> Result<(), Error> {
     if mistakes.is_empty() {
         return Ok(());

@@ -5,6 +5,7 @@ use wtctl_model::EnvironmentRecord;
 
 use super::client;
 use super::error::Error;
+use super::shown_suspension::ShownSuspension;
 use super::table::table;
 use super::time::Time;
 
@@ -27,6 +28,7 @@ struct Environment {
     /// server knowing.
     last_known_path: Option<String>,
     last_used: Option<Time>,
+    suspended: Option<ShownSuspension>,
 }
 
 impl Environment {
@@ -43,6 +45,7 @@ impl From<EnvironmentRecord> for Environment {
             id: record.id,
             last_known_path: record.last_known_path,
             last_used: record.last_used.map(Time::from_seconds),
+            suspended: record.suspension.map(ShownSuspension::from),
         }
     }
 }
@@ -64,7 +67,15 @@ impl fmt::Display for Environments {
         if self.environments.is_empty() {
             return f.write_str("the server knows no environment");
         }
-        let header = ["", "PROJECT", "ENVIRONMENT", "LAST USED", "LAST KNOWN PATH"];
+        let is_any_suspended = self.environments.iter().any(|e| e.suspended.is_some());
+        let header = [
+            "",
+            "PROJECT",
+            "ENVIRONMENT",
+            "LAST USED",
+            if is_any_suspended { "SUSPENDED" } else { "" },
+            "LAST KNOWN PATH",
+        ];
         let mut rows = vec![header.map(str::to_owned)];
         for environment in &self.environments {
             let last_used = environment.last_used.map(|t| t.ago(self.now).to_string());
@@ -73,6 +84,11 @@ impl fmt::Display for Environments {
                 environment.project.clone(),
                 environment.id.clone(),
                 last_used.unwrap_or_else(|| "-".to_owned()),
+                match environment.suspended {
+                    Some(suspended) => suspended.in_table(self.now),
+                    None if is_any_suspended => "-".to_owned(),
+                    None => String::new(),
+                },
                 environment
                     .last_known_path
                     .clone()

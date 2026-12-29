@@ -1,7 +1,7 @@
 //! The file that Compose reads after that of the project. It replaces what two copies of the
 //! project would both want to have.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::Deserialize;
@@ -28,6 +28,17 @@ struct Service {
     build: Option<Build>,
     #[serde(default)]
     ports: Vec<IgnoredAny>,
+    #[serde(default)]
+    volumes: Vec<Mount>,
+}
+
+/// What a service sees at a path, such as a volume or a folder of this machine.
+#[derive(Debug, Deserialize)]
+struct Mount {
+    r#type: String,
+    /// A volume without one belongs to the container.
+    source: Option<String>,
+    target: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -107,6 +118,23 @@ pub(super) fn without_env_files<'a>(services: impl Iterator<Item = &'a str>) -> 
 impl ComposeFile {
     pub(super) fn has(&self, service: &str) -> bool {
         self.services.contains_key(service)
+    }
+
+    /// Whether a service has a volume that goes with the project.
+    pub(super) fn has_own_volumes(&self) -> bool {
+        let is_external = |name: &String| self.volumes.get(name).is_some_and(|it| it.external);
+        let mut mounts = self.services.values().flat_map(|service| &service.volumes);
+        mounts.any(|mount| {
+            mount.r#type == "volume" && !mount.source.as_ref().is_some_and(is_external)
+        })
+    }
+
+    /// The image of each service, with the paths at which the service mounts something itself.
+    pub(super) fn images(&self) -> impl Iterator<Item = (&str, BTreeSet<&String>)> {
+        self.services.values().filter_map(|service| {
+            let mounted = service.volumes.iter().map(|mount| &mount.target);
+            Some((service.image.as_deref()?, mounted.collect()))
+        })
     }
 
     /// The second file for the copy that is called `project`.

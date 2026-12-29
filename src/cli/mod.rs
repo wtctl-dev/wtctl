@@ -16,6 +16,7 @@ mod detach;
 mod detach_lock;
 mod env;
 mod env_files;
+mod environment_lock;
 mod environments;
 mod error;
 mod exec;
@@ -31,9 +32,11 @@ mod rotate;
 mod schema;
 mod server;
 mod service;
+mod shown_suspension;
 mod skill;
 mod state;
 mod status;
+mod suspend;
 mod table;
 mod time;
 mod validate;
@@ -111,6 +114,7 @@ pub(crate) async fn run(args: &[OsString]) -> Outcome {
             let cleaned_up = cleanup::cleanup(environments, confirmation);
             report_with_warnings(cleaned_up.await, Cleanup::warnings, format)
         }
+        Command::Suspend(args) => report(suspend::suspend(args).await, format),
         Command::Status { all: false } => report(status::current().await, format),
         Command::Status { all: true } => report(status::all().await, format),
         Command::Env { target } => {

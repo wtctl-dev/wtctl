@@ -17,7 +17,8 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use wtctl_model::{
     EnvironmentRecord, GeneratedValue, InUse, ListedResource, ListedValue, ListedVaultValue,
     ResourceName, ResourceRecord, ResourceSecret, Rotation, Scope, SettingsHash, StoredResource,
-    StoredVaultValue, VaultName, VaultScope, VaultValue, WantedResourceValue, WantedValue,
+    StoredVaultValue, Suspension, VaultName, VaultScope, VaultValue, WantedResourceValue,
+    WantedValue,
 };
 
 pub(crate) use line::Error;
@@ -44,7 +45,7 @@ pub(crate) enum Request {
         attempt: String,
         path: String,
     },
-    /// The answer holds the ID if the server knows it.
+    /// The answer holds what the server keeps of the environment, if it knows it.
     FindEnvironment {
         environment: String,
         asker: Asker,
@@ -155,6 +156,19 @@ pub(crate) enum Request {
     ReadResources {
         environment: String,
     },
+    /// Records that the resources of the environment are about to be stopped, or started again.
+    /// Sent again, it changes nothing.
+    BeginSuspension {
+        environment: String,
+    },
+    /// Records that everything in the environment has stopped. The answer holds the suspension.
+    FinishSuspension {
+        environment: String,
+    },
+    /// Records that everything in the environment runs again. Sent again, it changes nothing.
+    EndSuspension {
+        environment: String,
+    },
     /// The answer holds the namespaces whose create hooks have succeeded in the environment.
     ReadHooks {
         environment: String,
@@ -235,11 +249,12 @@ pub(crate) enum Answer {
 /// What the answer to a request about the registry holds.
 #[derive(Default, Serialize, Deserialize)]
 pub(crate) struct Found {
-    /// The IDs that a request about environments asked for.
+    /// The IDs that `Request::CreateEnvironment` and `Request::MakeValues` ask for.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) environments: Vec<String>,
     /// What the server keeps of environments, which the answers to
-    /// `Request::ListEnvironments` and `Request::RemoveEnvironment` hold.
+    /// `Request::FindEnvironment`, `Request::ListEnvironments` and
+    /// `Request::RemoveEnvironment` hold.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) records: Vec<EnvironmentRecord>,
     /// Only the answer to `Request::MakeValues` holds them.
@@ -273,6 +288,9 @@ pub(crate) struct Found {
     /// resource.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub(crate) resource_recorded: bool,
+    /// Only the answer to `Request::FinishSuspension` holds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) suspension: Option<Suspension>,
     /// Only the answer to `Request::ReadHooks` holds them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) finished_hooks: Vec<String>,
@@ -294,7 +312,7 @@ pub(crate) enum ErrorKind {
     DatabaseFailed,
     NoFreePort,
     /// The server does not know the environment whose value was to be stored, removed
-    /// or read, whose resource was to be recorded, or whose hooks the request is about.
+    /// or read, whose resource was to be recorded, or whose hooks or suspension the request is about.
     NoEnvironment,
     /// The environment that was to be removed has a resource that is not in the request.
     HasResources,

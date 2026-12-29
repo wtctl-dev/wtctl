@@ -10,13 +10,15 @@ use wtctl_model::{
     StoredResource, StoredVaultValue, ValueOwner, VaultName, WantedValue, affected_by,
 };
 
-use super::resources::{Declared, Folders, Leftover, NotSetUp, Records, Resources};
+use super::resources::{
+    Declared, Folders, Leftover, NotSetUp, Resources, Resumed, SuspensionRecords,
+};
 use super::settings::{SettingsError, declared, missing_for_resources};
 use super::variables::{Missing, Sources, wanted_values};
 use super::vault::needed_from_vault_by_resources;
 
 /// What the server keeps of the values of one environment, next to its resources.
-pub(crate) trait ValueRecords: Records {
+pub(crate) trait ValueRecords: SuspensionRecords {
     /// The values of these variables. One that a resource uses is not replaced.
     async fn values(&self, wanted: Vec<WantedValue>) -> Result<Vec<GeneratedValue>, Self::Error>;
 
@@ -35,6 +37,16 @@ pub(crate) trait ValueRecords: Records {
         project: &Id,
         names: Vec<VaultName>,
     ) -> Result<Vec<StoredVaultValue>, Self::Error>;
+}
+
+/// What a person should know after values were replaced, or after that failed. Nothing else knows
+/// of it any more.
+#[derive(Debug, Default)]
+pub(crate) struct RotationReport {
+    /// There is something when the environment was suspended.
+    pub(crate) resumed: Option<Resumed>,
+    /// What stays of a resource whose environment is gone.
+    pub(crate) leftovers: Vec<Leftover>,
 }
 
 /// Why values were not replaced, or did not get to every resource.
@@ -69,7 +81,8 @@ impl<E> From<NotSetUp<E>> for NotRotated<E> {
 impl<R: ValueRecords> Resources<R> {
     /// Replaces the generated values in the scope, and renews each resource that needs a new
     /// one. `environment` is the ID of the environment, and `worktree` the folder that it is
-    /// for. What stays of a resource whose environment is gone is added to `leftovers`.
+    /// for. When the environment is suspended, all of it is started first. What a person should
+    /// know is added to `report`, also when this fails.
     pub(crate) async fn rotate(
         &self,
         mut config: Config,
@@ -77,10 +90,13 @@ impl<R: ValueRecords> Resources<R> {
         environment: &str,
         worktree: &Path,
         shell: impl Fn(&str) -> Option<OsString>,
-        leftovers: &mut Vec<Leftover>,
+        report: &mut RotationReport,
     ) -> Result<Rotation, NotRotated<R::Error>> {
         let wanted = wanted_values(&config);
         let folders = Folders::new(worktree, &config);
+        let _lock = self.records.lock().await.map_err(NotSetUp::Records)?;
+        // Renewing starts a resource, and would leave the others stopped.
+        report.resumed = self.resume_locked(&folders).await?;
         let recorded = self.records.read().await.map_err(NotSetUp::Records)?;
         let replaced = replaced(&recorded, &wanted, scope);
         let affected = affected(&recorded, &replaced);
@@ -122,7 +138,7 @@ impl<R: ValueRecords> Resources<R> {
             sources.generated = self.values_of(&used).await?;
             let declared = declared(&config, &self.adapters, &sources);
             let declared = declared.map_err(NotRotated::Settings)?;
-            let renewed = self.renew(declared, &rotation.renewed, &folders, leftovers);
+            let renewed = self.renew(declared, &rotation.renewed, &folders, &mut report.leftovers);
             renewed.await?;
         }
         Ok(rotation)
@@ -384,6 +400,31 @@ resources:
         let outputs = world.resources.outputs().await.unwrap();
         let url = outputs[&name("app.dev")].as_ref().unwrap()[&"URL".into()].as_str();
         assert!(world.content("local/app_web").contains(url));
+    }
+
+    #[tokio::test]
+    async fn a_suspended_environment_runs_before_a_value_is_replaced() {
+        let world = attached().await;
+        let running = FILES.map(|file| world.content(file));
+        world.resources.suspend().await.unwrap();
+        let stopped = FILES.map(|file| world.content(file));
+        world.take_log();
+
+        world.fail(FakeStep::Resume, "app_dev");
+        assert!(world.rotate(CONFIG, key()).await.is_err());
+        assert_eq!(FILES.map(|file| world.content(file)), stopped);
+
+        world.take_log();
+        world.rotate(CONFIG, key()).await.unwrap();
+        let log = [
+            "resume app_dev",
+            "resume app_job",
+            "resume app_web",
+            "renew app_job",
+        ];
+        assert_eq!(world.take_log(), log);
+        let after = FILES.map(|file| world.content(file));
+        assert_eq!(changed(&running, &after), ["app_job password"]);
     }
 
     #[tokio::test]

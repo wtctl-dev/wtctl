@@ -29,7 +29,7 @@ pub enum ErrorCode {
     /// Git is missing, or failed in a way the command does not expect.
     GitFailed,
     BaseBranchNotFound,
-    /// The branch that a new one was to start from.
+    /// The branch that a new one was to start from, or that a worktree was to have checked out.
     BranchNotFound,
     /// A branch that was to be created is there already.
     BranchExists,
@@ -63,13 +63,13 @@ pub enum ErrorCode {
     DatabaseFailed,
     /// Every port that wtctl can give is taken or in use.
     NoFreePort,
-    /// A resource cannot be created or removed, or what it needs is missing.
+    /// A resource cannot be created, started, stopped or removed, or what it needs is missing.
     ResourceFailed,
     /// A step of a hook cannot be started, or has failed.
     HookFailed,
     /// Something in the folder of the hooks would make a step silently not run.
     HookInvalid,
-    /// The command would run hooks, and was run by a step of one.
+    /// The command would run hooks or take away what they need, and was run by a step of one.
     InsideHook,
     /// A resource needs a value that the shell or the vault does not have, or that cannot
     /// be decrypted.

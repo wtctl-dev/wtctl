@@ -1,6 +1,7 @@
 //! Everything that differs between operating systems: where the home folder is, and where
-//! wtctl keeps its files, the locks that keep out a second server and a second lease of one
-//! worktree, the local endpoint that only its owner can use, the signals that ask a program to stop, what makes a
+//! wtctl keeps its files, the locks that keep out a second server, a second lease of one
+//! worktree and a second command that starts or stops what an environment runs, the local
+//! endpoint that only its owner can use, the signals that ask a program to stop, what makes a
 //! program independent of whoever started it, how a program takes the place of
 //! this one, how to find out whether a port is in use, and what it takes to have
 //! the server started at login. It also holds the number that tells a file from its
@@ -44,7 +45,7 @@ pub use endpoint::{Caller, ConnectError, Listener, Stream, connect};
 pub use file_number::file_number;
 pub use hidden_cursor::HiddenCursor;
 pub use hidden_input::{AskError, HiddenInput};
-pub use lock::{AutoStartLock, ServerLock, WorktreeLock};
+pub use lock::{AutoStartLock, EnvironmentLock, ServerLock, WorktreeLock};
 pub use log_file::open_log;
 pub use path::path_from_bytes;
 pub use port::is_port_in_use;

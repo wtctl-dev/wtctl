@@ -737,18 +737,18 @@ fn status_says_how_each_worktree_stands_in_the_pool() {
         .wtctl_in(&main, &["status", "--all"])
         .code(0)
         .stdout_eq(str![[r#"
-  WORKTREE [..]  BRANCH  ENVIRONMENT   POOL
-* [DIR]/shop [..]  main    not attached  -
-  [DIR]/shop/.wtctl/local/worktrees/shop-1  a       [..]      leased
-  [DIR]/shop/.wtctl/local/worktrees/shop-2  -       not attached  free
-  [DIR]/shop/.wtctl/local/worktrees/shop-3  c       not attached  unfinished
+  WORKTREE [..]  BRANCH  ENVIRONMENT   LAST USED               POOL
+* [DIR]/shop [..]  main    not attached  -                       -
+  [DIR]/shop/.wtctl/local/worktrees/shop-1  a       [..]      less than a minute ago  leased
+  [DIR]/shop/.wtctl/local/worktrees/shop-2  -       not attached  -                       free
+  [DIR]/shop/.wtctl/local/worktrees/shop-3  c       not attached  -                       unfinished
 
 "#]]);
     sandbox
         .wtctl_in(&main, &["status", "--all", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktrees":[{"worktree":"[DIR]/shop","branch":"main","environment":null,"state":"not_attached","current":true,"config":null,"pool":null},{"worktree":"[DIR]/shop/.wtctl/local/worktrees/shop-1","branch":"a","environment":"[..]","state":"attached","current":false,"config":null,"pool":"leased"},{"worktree":"[DIR]/shop/.wtctl/local/worktrees/shop-2","branch":null,"environment":null,"state":"not_attached","current":false,"config":null,"pool":"free"},{"worktree":"[DIR]/shop/.wtctl/local/worktrees/shop-3","branch":"c","environment":null,"state":"not_attached","current":false,"config":null,"pool":"unfinished"}],"unmatched":[]}}
+{"schema_version":1,"data":{"worktrees":[{"worktree":"[DIR]/shop","branch":"main","environment":null,"state":"not_attached","suspended":null,"current":true,"config":null,"pool":null,"last_used":null},{"worktree":"[DIR]/shop/.wtctl/local/worktrees/shop-1","branch":"a","environment":"[..]","state":"attached","suspended":null,"current":false,"config":null,"pool":"leased","last_used":"[..]"},{"worktree":"[DIR]/shop/.wtctl/local/worktrees/shop-2","branch":null,"environment":null,"state":"not_attached","suspended":null,"current":false,"config":null,"pool":"free","last_used":null},{"worktree":"[DIR]/shop/.wtctl/local/worktrees/shop-3","branch":"c","environment":null,"state":"not_attached","suspended":null,"current":false,"config":null,"pool":"unfinished","last_used":null}],"unmatched":[]}}
 
 "#]]);
 

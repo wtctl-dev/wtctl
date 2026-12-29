@@ -72,7 +72,8 @@ None of those in `docs/prd.md`. These answers were agreed in review:
 
 ### Modified Capabilities
 
-- `compose`: what suspending stops and keeps, and what resuming starts.
+- `compose`: what suspending stops and keeps, what resuming starts, and that services without data are created again.
+- `resources`: no warning about a resource that goes with the one it is inside of.
 - `variables`: a warning of `env` that is not about a variable.
 - `environments`: the last use in `wtctl status --all`.
 - `agent-skill`: what the skill says about a suspended environment.

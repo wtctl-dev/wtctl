@@ -18,9 +18,9 @@ context: |
   The CLI does everything a person or an agent asks for, in the caller's own
   shell: it runs adapters and hooks and creates resources. The server keeps
   the registry and the vault, allocates what must be unique across the
-  machine, such as ports, and runs unattended jobs. The server removes and
-  suspends, and never creates. It is the only writer of the registry and the
-  vault.
+  machine, such as ports, and runs unattended jobs. The server can remove
+  resources, and never creates, starts or stops one. It is the only writer of
+  the registry and the vault.
 
   The core of wtctl, not the adapters, owns environment state, ordering and
   cleanup. Adapters call each tool's own CLI, return values and never call

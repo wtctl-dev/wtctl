@@ -228,6 +228,27 @@ A container can be stopped, such as after the machine was restarted, while the
 registry says that it is ready. `attach` calls `start` for every ready resource,
 which starts it again. See [The interface](#the-interface).
 
+### Suspending
+
+`wtctl suspend` stops what an environment runs, and keeps its data, ports and
+records. Only a person starts it: nothing tells reliably whether an environment
+is still needed.
+
+- The server records the suspension of an environment, not the state of each
+  resource. All of them stop and start together, and one that has stopped is
+  still ready.
+- The suspension is recorded before anything stops, and deleted when everything
+  runs again. In between it counts as unfinished. So a finished one always means
+  that wtctl has left nothing running.
+- Resources stop in the reverse of the order in which they start.
+- `attach` resumes with `start`, which also applies changes. When it has to check,
+  create or remove something that uses a resource which stays, such as a database
+  on a server in a container, it resumes with `resume` before that. `exec`, `shell`,
+  `rotate`, and `detach` before its steps, resume with `resume`, which starts
+  everything as it was.
+- An adapter says whether its resources can stop. A database on a server of the
+  developer cannot, so an environment with nothing else is never suspended.
+
 ### Attaching again
 
 An `attach` that fails keeps the environment and what was made, and fails with
@@ -284,16 +305,27 @@ A missing value that only variables need is a warning, as before.
 
 ### Two commands at once
 
-One developer or one agent works in a worktree, so two commands that change the
-same environment at once are rare. There is no lock for it, and no command
-waits for another.
+Each environment has a lock, a file in the state directory. Whoever starts, stops
+or removes its resources holds it: `attach`, `lease`, `rotate`, `suspend`, `detach`
+and `cleanup`, and also `exec` and `shell` when they resume. Compose would otherwise
+leave some containers running and others not, when one command stops a project and
+another starts it.
 
-- Two runs of `attach` do no harm, because creating a resource can be repeated.
-  If both are the first in their worktree, one environment can be left without
-  a worktree. `wtctl status --all` shows it, and `cleanup` removes it.
-- When `attach` has created or started a resource and its record is gone, because
-  `detach` ran in between, `attach` removes the resource again. One that ran already
-  is left alone.
+- A command that has to wait says so. Afterwards it asks the server again, because
+  the environment can be suspended, resumed or gone by then.
+- The programs that the holder starts hold the lock too, because `docker` goes on
+  when wtctl is killed.
+- Nobody holds it while hooks or the program of `exec` run. A step can call
+  `wtctl exec`.
+- `attach` takes it before it reads the generated values, so it never puts back one
+  that `rotate` replaces meanwhile.
+- Commands in different environments never wait for each other, and the server holds
+  nothing between requests.
+- Two runs of `attach` that are both the first in their worktree have an environment
+  each, and one can be left without a worktree. `wtctl status --all` shows it, and
+  `cleanup` removes it.
+- When `attach` has created or started a resource and its record is gone, `attach`
+  removes the resource again. One that ran already is left alone.
 
 ### What `exec` does
 
@@ -301,6 +333,9 @@ waits for another.
 missing, as before. They do not check whether a resource is ready, and they
 create and change none.
 
+- `exec` and `shell` start the resources of a suspended environment before the
+  program. They ask only the server whether it is suspended, and never the tool,
+  because `exec` runs often. `env` starts nothing, and warns.
 - The outputs of a resource are known once it is recorded, before it is created.
   A program that starts too early gets the right address and fails to connect,
   as with any service that is still starting.
@@ -401,6 +436,7 @@ the same when a value from another file or from the shell changes.
        |
        +--> create    then the server marks it "ready"
        +--> start     when it is ready, and stays so
+       +--> stop      the same, and resume starts it again
        +--> renew     the same as create, for a new value
        +--> remove    then the server forgets it
        +--> outputs   (URL, HOST, PORT ...)
@@ -428,17 +464,21 @@ A sketch, to show what each side knows:
 trait Adapter {
     const KIND: &'static str;
     const SCHEMA: &'static str; // the JSON Schema of its settings
+    const CAN_STOP: bool; // false by default
     type Settings; // the adapter's part of the config, parsed
     type Record; // enough to find the resource again
 
     fn parse(written) -> Result<Settings, Problems>;
     fn output_names(settings) -> Names;
+    fn is_place(setting) -> bool; // such as the address of a server; false by default
     fn outputs(record, values) -> Outputs; // says which are secret
 
     async fn check(settings, values, folder);
     async fn plan(settings, values, name, folder) -> Plan;
     async fn create(record, values, folder);
     async fn start(record, values, folder) -> Effect; // does nothing by default
+    async fn stop(record); // does nothing by default
+    async fn resume(record, values, folder); // does nothing by default
     async fn renew(record, values, folder);
     async fn remove(record, values) -> LeftBehind;
 }
@@ -461,6 +501,10 @@ trait Adapter {
 - `start` makes sure that a resource which was created runs, and keeps its data. It
   fails when the data is gone, and says whether it changed anything. When it fails, the
   resource stays ready, and the next `attach` tries again.
+- `stop` keeps all data. Like `remove`, it needs no worktree, and it succeeds when
+  nothing runs.
+- `resume` starts a resource as it was when it was stopped, and applies no change of the
+  worktree. It fails like `start` when the data is gone.
 - `remove` succeeds when the resource is already gone. It returns what it had to
   leave behind because the application created it.
 - `renew` keeps the data.
@@ -504,11 +548,10 @@ There are two kinds of link:
 - **Lives inside:** a database lives inside the server it is on. The adapter
   says which of its settings names that place.
 
-The second kind comes with containers, in phase 3. Before that, no kind of
-resource can hold another, so only the first is stored, and it decides the
-order. From then on, removing a resource also removes what lives inside it.
-wtctl then does not connect to a container only to drop a database that goes
-with it.
+Both are stored, and both decide the order. When something is to be removed
+and cannot be, such as a database whose server is suspended, this is no error and
+no warning if what it lives inside is removed too. wtctl still tries, because the
+server can keep its data in a folder or an external volume, which stays.
 
 ### Which server psql reached
 
@@ -536,7 +579,7 @@ These are made in the change that delivers each requirement, once agreed.
 
 | Requirement | Correction | Follows from |
 | --- | --- | --- |
-| RES-2, RES-3 | Two new operations, `renew` and `start`. No operation that resets a resource or lists what an adapter owns, because nothing calls them | [The interface](#the-interface) |
+| RES-2, RES-3 | New operations: `renew`, `start`, and `stop` with `resume`. No operation that resets a resource or lists what an adapter owns, because nothing calls them | [The interface](#the-interface) |
 | RES-7 | The config chooses how environments are kept apart only where an adapter offers a choice. Postgres offers none | [The role and the names of a database](#the-role-and-the-names-of-a-database) |
 | RES-8, RES-9 | Dropped. A resource always starts empty, and the project's hooks fill it | [The interface](#the-interface) |
 | ENV-8 | The main checkout needs no flag of its own. That the server never releases or removes its environment on its own stays | [Asking before something is destroyed](#asking-before-something-is-destroyed) |

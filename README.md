@@ -172,6 +172,30 @@ Compose file has changed, run `wtctl attach` again. The volumes keep their data.
 Two worktrees still clash over what wtctl does not replace: a fixed subnet, a service with
 `network_mode: host`, and a folder that is mounted by an absolute path.
 
+### Stop what you do not need right now
+
+The containers of every worktree take memory, also of one that nobody has touched for
+days. Suspending stops them. Their data and their ports stay:
+
+```sh
+wtctl suspend                                 # the current worktree
+wtctl suspend login-page                      # the worktree with this branch
+wtctl suspend --others                        # every worktree but the current one
+wtctl status --all                            # which are suspended, and when each was last used
+```
+
+`wtctl attach`, `wtctl exec`, `wtctl shell` and `wtctl rotate` start them again and wait until
+they can be used. So does `wtctl detach` when it has a `before-destroy` hook to run. For an app
+that you start without `wtctl exec`, run `wtctl attach` first.
+
+- **wtctl never suspends anything on its own**, because it cannot tell whether you still need
+  it. An app that is running loses its database, also in the worktrees that `--others` reaches.
+- **Only `wtctl attach` applies a change of the Compose file.** The other commands start the
+  containers as they were.
+- **Use `restart: unless-stopped`** and not `restart: always`. With `always`, Docker starts the
+  containers again when it starts itself, also suspended ones.
+- A database on a Postgres server that you run yourself goes on. wtctl does not stop your server.
+
 ## Env files
 
 `wtctl exec` gives a program its variables. For a tool that reads them from a

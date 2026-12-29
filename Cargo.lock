@@ -1414,6 +1414,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
+ "wtctl-model",
 ]
 
 [[package]]

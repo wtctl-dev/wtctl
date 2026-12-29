@@ -4,27 +4,30 @@ use super::{Leftover, Records, Resources};
 impl<R: Records> Resources<R> {
     /// Removes every resource, and then the environment. A resource that cannot be removed
     /// does not stop it, and is forgotten with the environment. What stays is added to
-    /// `leftovers`, also when this fails.
+    /// `leftovers`, also when this fails. Nothing of a suspended environment is started for it.
     pub(crate) async fn take_down(
         &self,
         leftovers: &mut Vec<Leftover>,
     ) -> Result<R::Dropped, R::Error> {
+        let _lock = self.records.lock().await?;
         // The names would not do. Another command can have created one of them anew, in
         // another place than the one that a warning names.
         let mut left = Vec::new();
         loop {
-            for stored in sorted(self.records.read().await?).into_iter().rev() {
+            let recorded = sorted(self.records.read().await?);
+            let all: Vec<_> = recorded.iter().collect();
+            for stored in recorded.iter().rev() {
                 if left.contains(&stored.record) {
                     continue;
                 }
-                match self.remove(&stored).await {
+                match self.remove_among(stored, &all).await {
                     Ok(parts) => {
                         leftovers.extend(parts);
                         self.records.forget(&stored.record.name).await?;
                     }
                     Err(whole) => {
                         leftovers.push(Leftover::Whole(whole));
-                        left.push(stored.record);
+                        left.push(stored.record.clone());
                     }
                 }
             }
@@ -40,7 +43,7 @@ impl<R: Records> Resources<R> {
 mod tests {
     use serde_json::json;
 
-    use super::super::testing::{Event, FakeStep, World, declared, name};
+    use super::super::testing::{Event, FakeStep, World, declared, name, on_pg};
     use super::super::{Declared, Unremovable};
     use super::*;
 
@@ -66,6 +69,28 @@ mod tests {
         assert_eq!(world.take_log(), ["remove api_dev", "remove web_pg"]);
         assert_eq!(world.files(), ["local/api_dev"]);
         assert!(!world.has_environment().await);
+    }
+
+    #[tokio::test]
+    async fn what_cannot_be_removed_goes_with_the_one_that_it_is_inside_of() {
+        for host_fails in [false, true] {
+            let world = World::new().await;
+            let wanted = vec![on_pg("api.dev"), declared("api.pg", json!({}), &[])];
+            world.set_up(wanted).await.unwrap();
+            world.resources.suspend().await.unwrap();
+            world.take_log();
+            world.fail(FakeStep::Remove, "api_dev");
+            if host_fails {
+                world.fail(FakeStep::Remove, "api_pg");
+            }
+
+            let leftovers = world.take_down().await.unwrap();
+            let left: Vec<_> = leftovers.iter().map(Leftover::resource).collect();
+            let pg = name("api.pg");
+            assert_eq!(left, if host_fails { vec![&pg] } else { vec![] });
+            assert_eq!(world.take_log(), ["remove api_dev", "remove api_pg"]);
+            assert!(!world.has_environment().await);
+        }
     }
 
     #[tokio::test]

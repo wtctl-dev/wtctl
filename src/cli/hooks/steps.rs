@@ -12,7 +12,8 @@ use wtctl_model::SetName;
 use super::super::about::AboutWorktree;
 use super::super::env::{self, Env};
 use super::super::error::Error;
-use super::super::output;
+use super::super::output::{self, Warning};
+use super::super::resources;
 use super::HOOK;
 use crate::orchestrator::{Hook, NamespaceHooks, Step};
 
@@ -57,6 +58,12 @@ impl<'a> Runner<'a> {
             environment: environment.to_owned(),
             about: AboutWorktree::of(root, environment).await?,
         })
+    }
+
+    /// Starts the environment again when it is suspended, and returns the warnings about that.
+    pub(super) async fn resume(&self) -> Result<Vec<Warning>, Error> {
+        let resumed = resources::resume(self.root, self.config, &self.environment);
+        Ok(resumed.await?.unwrap_or_default())
     }
 
     /// Runs the steps of one hook of a namespace as `wtctl exec` would, and stops at the first

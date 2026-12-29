@@ -1,8 +1,10 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io;
 use std::process::Output;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::Failure;
 
@@ -40,6 +42,21 @@ impl Engine {
         answer.map(drop).map_err(|reason| {
             Failure::new(format!("the engine at {self} does not answer: {reason}"))
         })
+    }
+
+    /// The paths at which an image wants volumes, or nothing when the engine does not have it.
+    pub(super) async fn volumes_of_image(&self, image: &str) -> Option<BTreeSet<String>> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Config {
+            volumes: Option<BTreeMap<String, Value>>,
+        }
+
+        let args = ["image", "inspect", "--format", "{{json .Config}}", image];
+        let printed = self.docker(&args, Given::default()).await.ok()?;
+        let config: Config = serde_json::from_str(&printed).ok()?;
+        let volumes = config.volumes.unwrap_or_default();
+        Some(volumes.into_keys().collect())
     }
 
     /// Runs `docker` with this engine, and returns what it printed.
@@ -160,7 +177,7 @@ fn said(ran: &Output, secrets: &[&str]) -> String {
 /// Takes the secrets out, also where they are quoted.
 fn without(text: &str, secrets: &[&str]) -> String {
     let quoted = secrets.iter().map(|secret| {
-        let quoted = serde_json::Value::from(*secret).to_string();
+        let quoted = Value::from(*secret).to_string();
         quoted.trim_matches('"').to_owned()
     });
     let plain = secrets.iter().map(|secret| (*secret).to_owned());

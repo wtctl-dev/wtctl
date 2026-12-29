@@ -88,6 +88,14 @@ impl Settings {
     }
 }
 
+/// Whether the setting is a part of the address of the server.
+pub(super) fn is_address_of_server(setting: &SettingPath) -> bool {
+    let server = SettingPath::default().key("server");
+    ["host", "port"]
+        .iter()
+        .any(|key| *setting == server.key(key))
+}
+
 /// Where the password for the server is.
 pub(super) fn password_path() -> SettingPath {
     SettingPath::default().key("server").key("password")

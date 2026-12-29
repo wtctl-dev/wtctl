@@ -102,6 +102,11 @@ environment SHALL NOT count as suspended after that. `exec` and `shell` SHALL sa
 - **WHEN** an environment is suspended, there is no step of `before-destroy`, and `wtctl detach --yes` is run
 - **THEN** the environment is removed without having been resumed
 
+#### Scenario: Another database on a server that has stopped
+- **WHEN** an environment with a database on a server in a container is suspended, another database on that server is added
+  to the config, taken out of it or changed, and `wtctl attach` is run
+- **THEN** it succeeds, and the server has the databases that the config asks for
+
 #### Scenario: Suspend was killed
 - **WHEN** `wtctl suspend` is killed when one of two resources has stopped, and `wtctl exec` is run
 - **THEN** both run before the program starts
@@ -169,6 +174,13 @@ SHALL go on only when every resource runs. Commands in different environments SH
 #### Scenario: Suspend during a long program
 - **WHEN** `wtctl exec` has resumed an environment and runs a dev server, and `wtctl suspend` is run
 - **THEN** it stops the containers without waiting for the dev server
+
+### Requirement: Attach and rotate at the same time
+`attach` SHALL NOT give a resource a value that `rotate` replaces at the same time.
+
+#### Scenario: Attach during rotate
+- **WHEN** an environment is suspended, and `wtctl attach` is run while `wtctl rotate` starts its containers
+- **THEN** the containers have the new values once both have ended
 
 ### Requirement: The suspension in the output
 In JSON, each worktree that `wtctl status` reports, each environment in `unmatched` and each one of `wtctl server environments`

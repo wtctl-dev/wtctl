@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
+use tokio::task::spawn_blocking;
 use tracing::warn;
-use wtctl_platform::Stream;
+use wtctl_model::Id;
+use wtctl_platform::{Directories, EnvironmentLock, Stream};
 use wtctl_registry::{ChangeError, MadeValues, RecordedResource, Registry};
 
 use crate::protocol::{self, Answer, Asker, Database, ErrorKind, Found, Incoming, Request};
@@ -12,6 +14,7 @@ use crate::protocol::{self, Answer, Asker, Database, ErrorKind, Found, Incoming,
 pub(super) async fn handle(
     mut stream: Stream,
     registry: Arc<Registry>,
+    directories: Arc<Directories>,
     stopping: bool,
 ) -> Option<Stream> {
     let (answer, wait) = match protocol::read_request(&mut stream).await {
@@ -21,7 +24,7 @@ pub(super) async fn handle(
                 path: registry.path().display().to_string(),
                 layout: registry.layout(),
             });
-            let answer = match carry_out(*request, &registry).await {
+            let answer = match carry_out(*request, &registry, &directories).await {
                 Ok(found) => Answer::Ok {
                     stopping,
                     database,
@@ -72,7 +75,11 @@ pub(super) async fn handle(
     clippy::too_many_lines,
     reason = "it has one short arm for each request, and nothing else"
 )]
-async fn carry_out(request: Request, registry: &Registry) -> Result<Found, ChangeError> {
+async fn carry_out(
+    request: Request,
+    registry: &Registry,
+    directories: &Arc<Directories>,
+) -> Result<Found, ChangeError> {
     let mut found = Found::default();
     match request {
         Request::Status | Request::Stop => {}
@@ -85,14 +92,11 @@ async fn carry_out(request: Request, registry: &Registry) -> Result<Found, Chang
             found.environments = vec![created.await?];
         }
         Request::FindEnvironment { environment, asker } => {
-            let id = environment.clone();
-            let is_known = match asker {
-                Asker::OwnWorktree => registry.use_environment(id).await?,
-                Asker::Onlooker => registry.has_environment(id).await?,
+            let record = match asker {
+                Asker::OwnWorktree => registry.use_environment(environment).await?,
+                Asker::Onlooker => registry.environment(environment).await?,
             };
-            if is_known {
-                found.environments = vec![environment];
-            }
+            found.records = record.into_iter().collect();
         }
         Request::ListEnvironments { project } => {
             found.records = registry.environments(project).await?;
@@ -101,8 +105,9 @@ async fn carry_out(request: Request, registry: &Registry) -> Result<Found, Chang
             environment,
             resources,
         } => {
-            let removed = registry.remove_environment(environment, resources).await?;
-            found.records = removed.into_iter().collect();
+            let removed = registry.remove_environment(environment.clone(), resources);
+            found.records = removed.await?.into_iter().collect();
+            delete_lock(&environment, directories).await;
         }
         Request::MakeValues {
             environment,
@@ -180,6 +185,15 @@ async fn carry_out(request: Request, registry: &Registry) -> Result<Found, Chang
         Request::ReadResources { environment } => {
             found.resources = registry.read_resources(environment).await?;
         }
+        Request::BeginSuspension { environment } => {
+            registry.begin_suspension(environment).await?;
+        }
+        Request::FinishSuspension { environment } => {
+            found.suspension = registry.finish_suspension(environment).await?;
+        }
+        Request::EndSuspension { environment } => {
+            registry.end_suspension(environment).await?;
+        }
         Request::ReadHooks { environment } => {
             found.finished_hooks = registry.finished_hooks(environment).await?;
         }
@@ -199,6 +213,19 @@ async fn carry_out(request: Request, registry: &Registry) -> Result<Found, Chang
         }
     }
     Ok(found)
+}
+
+/// Deletes the file with the lock of an environment that is gone.
+async fn delete_lock(environment: &str, directories: &Arc<Directories>) {
+    // Anybody can ask for any text.
+    let Some(id) = Id::parse(environment) else {
+        return;
+    };
+    let directories = Arc::clone(directories);
+    let deleted = spawn_blocking(move || EnvironmentLock::delete(&directories, &id));
+    if let Ok(Err(error)) = deleted.await {
+        warn!("could not delete the lock of environment {environment}: {error}");
+    }
 }
 
 /// Says how many secrets of the environment were made again, if there were any.

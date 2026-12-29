@@ -67,12 +67,17 @@ it is stopped. So whoever starts or stops the resources of an environment holds 
 | --- | --- |
 | `suspend` | From before the record until everything has stopped. |
 | `exec`, `shell` | Only when the server says that the environment is suspended, until it is resumed. |
-| `attach`, `rotate`, `lease` | While they set up or renew resources. Not during hooks, whose steps can call `wtctl exec`. |
+| `attach`, `lease` | From before they read the values until the resources are set up. Not during hooks, whose steps can call `wtctl exec`. |
+| `rotate` | While it resumes the environment and renews resources. |
 | `detach` | While it resumes the environment for its steps, and again while it removes the resources. Not during hooks. |
 | `cleanup` | While it removes the resources of the environment. |
 
 Without the lock in `detach` and `cleanup`, an `exec` that resumes could start containers that were just removed, and
 nobody would know of them any more.
+
+`attach` takes the lock before it reads the generated values. Otherwise it could wait for a `rotate`, and then put the
+old values back into the containers. When steps of `before-create` run, it lets go of the lock, and afterwards reads
+everything again.
 
 Whoever had to wait asks the server again. So of ten `exec` that start at once, one starts the containers, and the
 others find them running. A command says on standard error that it waits.
@@ -122,8 +127,28 @@ it, and the next `attach` removes it.
 
 `rotate` resumes first and then renews. Renewing alone would start some containers and leave the others stopped.
 
+When steps of `before-create` are due, `attach` resumes in the same way before them, because they can need a resource
+that was there before. If that fails, it warns and goes on: a changed setting can be the very thing that puts it right,
+and `attach` starts or rebuilds every resource after the steps anyway.
+
+`attach` also resumes in this way before it checks, creates or removes a resource that uses one which stays. Such as a
+new database on a server in a container: `attach` checks it before it changes anything, and that needs the server. A
+failure is a warning here too. Everything else starts only once all checks have succeeded.
+
+`detach` without steps resumes nothing, so it cannot reach a database on a server in a stopped container. It tries, and
+does not warn when that fails, because the database goes with the volume of the server. For this, an adapter says which
+of its settings name the place of a resource, and the record of a resource names the other resources that such a setting
+uses. It tries also when the server runs, because the data can be in a folder or in an external volume, which stays.
+
+*Alternative:* resuming for `detach` too. It would start containers only to delete them.
+
 `resume` starts a resource as it was when it was stopped. By default it does nothing, which is right for a kind that
 cannot stop. It gets the same as `start`, and fails like it when the data is gone.
+
+For `compose`, the data is gone when there is neither a container nor a volume any more. A project without volumes looks
+the same after `docker container prune`, and has lost nothing. So wtctl then asks Compose whether a service has a volume,
+and Docker whether an image asks for one. Only if one does, it fails. It fails too when the image is not there, because
+nobody can tell then.
 
 For `compose`, `start` is `up` with `--build` and `--remove-orphans`, and `resume` is `up --no-recreate` without those
 two. After a change of the branch, `wtctl exec npm test` therefore does not build an image, replace a container or remove
@@ -202,5 +227,7 @@ registry. The Compose tests check that data and ports survive a suspension.
 - [After a change of the Compose file, `exec` resumes the old containers] → As with a changed setting, until the next
   `attach`.
 - [`exec` can still build an image or create a container when it resumes] → Only one that somebody has deleted.
+- [`detach` leaves a database behind without a warning when the environment is suspended, and its server keeps the data in
+  a folder or an external volume] → Accepted. Nothing uses it any more. In an environment that runs, it is dropped.
 - [`detach` waits for a `suspend` that runs] → For as long as the containers take to end. It says so.
 - [Two runs of `attach` in one worktree now wait for each other] → They would create the same resources anyway.

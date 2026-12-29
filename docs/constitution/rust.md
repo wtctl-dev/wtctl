@@ -177,11 +177,15 @@ its place. This section says where tests go and how they run.
   | --- | --- | --- |
   | `test-postgres` | A Postgres server and `psql` | `scripts/test-postgres.sh`, which starts a server in Docker, or `cargo test --features test-postgres` |
   | `test-compose` | Docker with Docker Compose | `cargo test --features test-compose` |
-  | `test-apps` | The example apps' toolchains | `cargo test --features test-apps` |
+  | `test-apps` | A Postgres server, `psql`, and the toolchain of each app: `uv` for Django | `scripts/test-apps.sh`, which starts a server in Docker, or `cargo test --features test-apps --test apps`. The name of an app runs only that one. |
 
   Features combine, so Postgres tests can run without Compose tests and the
   other way round. A test that needs both services is built only when both
   features are on: `cargo test --features test-compose,test-postgres --test compose`.
+- **Real apps are tested in one scenario.** `tests/apps.rs` runs it in two
+  worktrees at once, and each folder in `tests/apps` is a small app for it. An app
+  is added for what its framework does differently, and has only what the scenario
+  needs.
 - **A tagged test never skips.** If its feature is on and its service cannot
   be reached, it fails.
 - A test cleans up what it creates, and does not depend on another test or on

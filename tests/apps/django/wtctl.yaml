@@ -1,0 +1,13 @@
+project: d2j4n6g8
+namespace: root
+resources:
+  dev:
+    kind: postgres
+variables:
+  PORT:
+    generate: port
+  DB_HOST: ${resource.dev.HOST}
+  DB_PORT: ${resource.dev.PORT}
+  DB_NAME: ${resource.dev.NAME}
+  DB_USER: ${resource.dev.USER}
+  DB_PASSWORD: ${resource.dev.PASSWORD}

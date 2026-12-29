@@ -49,7 +49,8 @@ Counting the notes is not enough. On a shared database, the second suite deletes
 count one. The experiment with Phoenix passed in this way although it shared a database. With a note for each worktree, at least one
 of the two always fails.
 
-The folder comes in the variable `MEETING`. Without it the suite does not wait, so that a person or an agent can run it alone.
+The folder comes in the variable `MEETING`. Without it the suite does not wait, so that a person or an agent can run it alone. The
+scenario checks that both files are there, because a suite that finds no tests, or does not wait, also succeeds.
 
 The tasks check once with the finished app that a shared database makes the test fail. That is not kept as a test, because it tests the
 scenario and not wtctl.
@@ -68,15 +69,17 @@ they are given. `add-phoenix-app-test` covers that.
 
 ### 4. A hook installs the dependencies
 
-The first step of `after-create` runs `uv sync --locked`. A virtual environment holds absolute paths, so copying it from the main
-checkout is not a good habit to test. With a warm cache, the step takes well under a second. The other apps test `copy`, which suits
-`node_modules` and compiled files.
+The first step of `after-create` runs `uv sync --frozen`, which takes the lock file as it is, whatever index the person who runs the
+test has set. A virtual environment holds absolute paths, so copying it from the main checkout is not a good habit to test. With a
+warm cache, the step takes well under a second. The other apps test `copy`, which suits `node_modules` and compiled files.
 
 ### 5. The toolchain of the person who runs it
 
 An app needs a shell and its toolchain. The scenario adds the `PATH` of the machine behind that of the sandbox, and gives the commands
 the real home folder. Version managers such as asdf find their tools through it, and fail with another one. The caches of the package
-managers are there too, so only the first run downloads.
+managers are there too, so only the first run downloads. mise looks for its config where the sandbox has its own, so it is told the
+real place. An app also names the variables that would lead its toolchain out of the worktree, such as `UV_PROJECT_ENVIRONMENT`. The
+scenario removes them.
 
 wtctl's own files stay in the sandbox, because the `XDG_` variables name their places. The server also keeps the home folder of the
 sandbox, because it renews the installed copies of the skill in the home folder when it starts. The sandbox hides the programs of the
@@ -85,8 +88,8 @@ machine so that no test reaches the service manager. Only `wtctl server auto-sta
 ### 6. Stopping an app
 
 `uv` starts Python as a child, so ending the first process would leave the app running. The app gets a process group of its own, and
-the whole group is ended, also when the test fails. Process groups are only on Unix, as are hooks with `#!/bin/sh`. On Windows, a job
-object would take their place.
+the whole group is ended. The shell around the app does this when its input ends, which also happens when the test fails or is
+interrupted. Process groups are only on Unix, as are hooks with `#!/bin/sh`. On Windows, a job object would take their place.
 
 ### 7. How it is run
 

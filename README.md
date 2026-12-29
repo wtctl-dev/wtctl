@@ -104,9 +104,11 @@ wtctl detach                                  # removes the databases
 A database starts empty. Migrate and seed it with `wtctl exec`, or let
 [hooks](#hooks) do it in every new worktree. Your app has to take the address from
 its variables. Besides `URL`, a database has `HOST`, `PORT`, `NAME`, `USER` and
-`PASSWORD`. If a framework names its test database
-itself, point it at the one that wtctl made. wtctl never deletes a database that
-your app created. It then leaves the role there too, and says so.
+`PASSWORD`. A framework that creates and deletes its test database itself, as Django
+does, needs no second one: it makes the name from that of `dev`, which differs in each
+worktree. Do not point it at one that wtctl made, because it would delete it. wtctl
+never deletes a database that your app created. It then leaves the role there too, and
+says so.
 
 ## Services from your Compose file
 
@@ -685,6 +687,7 @@ cd wtctl
 cargo build
 cargo test
 scripts/test-postgres.sh    # needs Docker and psql
+scripts/test-apps.sh        # needs Docker, psql and uv
 cargo test --features test-compose --test compose    # needs Docker with Docker Compose
 ```
 

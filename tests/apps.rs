@@ -1,0 +1,286 @@
+//! Real apps, each in two worktrees at once, from `wtctl attach` to `wtctl detach`.
+//!
+//! An app is a folder in `apps`, with its config and hooks as a user would commit them. All of
+//! them offer the same: `GET /notes` answers with the notes, one on each line, and `POST /notes`
+//! adds one. A new database holds the note `seeded`. The test suite of an app fails unless its
+//! database has only what it wrote itself. When `MEETING` names a folder, it leaves a file there
+//! with the name of its worktree, and waits for that of the other before it looks.
+//!
+//! They need a Postgres server that `psql` reaches as a superuser, and their toolchains.
+//! `scripts/test-apps.sh` brings the server.
+
+mod postgres_server;
+#[expect(dead_code, reason = "each test file uses only a part of it")]
+mod sandbox;
+
+use std::ffi::OsString;
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use snapbox::cmd::{Command, OutputAssert, cargo_bin};
+
+use postgres_server::OnTheServer;
+use sandbox::{Sandbox, Server};
+
+/// Long enough for a slow machine, because only a test that fails waits for all of it.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+#[test]
+fn django() {
+    works_in_two_worktrees(&App {
+        folder: "django",
+        start: "exec uv run --no-sync manage.py runserver --noreload \"$PORT\"",
+        test: "exec uv run --no-sync manage.py test --noinput",
+        unset: &["PYTHONSAFEPATH", "UV_PROJECT_ENVIRONMENT"],
+    });
+}
+
+struct App {
+    folder: &'static str,
+    /// Both are run by a shell, with the variables of the worktree.
+    start: &'static str,
+    test: &'static str,
+    /// Variables of the person who runs the test that would lead the toolchain out of the
+    /// worktree, or keep it from finding the app.
+    unset: &'static [&'static str],
+}
+
+fn works_in_two_worktrees(app: &App) {
+    let project = Project::new(app);
+    let worktrees = ["one", "two"].map(|name| project.worktree(name));
+
+    at_once(&worktrees, |worktree| worktree.wtctl(&["attach"]).code(0));
+    let databases = project.on_the_server.databases();
+    assert_eq!(databases.len(), 2, "{databases:?}");
+    let [first, second] = at_once(&worktrees, |worktree| worktree.start(app.start));
+    assert_eq!(first.notes(), "seeded\n");
+    assert_eq!(second.notes(), "seeded\n");
+    first.add("hello");
+    assert_eq!(first.notes(), "seeded\nhello\n");
+    assert_eq!(second.notes(), "seeded\n");
+
+    let meeting = project.sandbox.path.join("meeting");
+    fs::create_dir(&meeting).unwrap();
+    at_once(&worktrees, |worktree| {
+        let command = worktree.command(&["exec", "/bin/sh", "-c", app.test]);
+        command.env("MEETING", &meeting).assert().code(0)
+    });
+    for worktree in ["one", "two"] {
+        let came = meeting.join(worktree).exists();
+        assert!(came, "the suite of {worktree} did not wait for the other");
+    }
+    assert_eq!(first.notes(), "seeded\nhello\n");
+    assert_eq!(second.notes(), "seeded\n");
+    assert_eq!(project.on_the_server.databases(), databases);
+
+    let [one, two] = &worktrees;
+    drop(first);
+    one.wtctl(&["detach", "--yes"]).code(0).stderr_eq("");
+    assert_eq!(second.notes(), "seeded\n");
+    drop(second);
+    two.wtctl(&["detach", "--yes"]).code(0).stderr_eq("");
+    project.on_the_server.assert_nothing_is_left();
+}
+
+/// Does the same in both worktrees at the same time.
+fn at_once<'a, T: Send>(
+    worktrees: &'a [Worktree; 2],
+    run: impl Fn(&'a Worktree) -> T + Sync,
+) -> [T; 2] {
+    let run = &run;
+    thread::scope(|scope| {
+        worktrees
+            .each_ref()
+            .map(|worktree| scope.spawn(move || run(worktree)))
+            .map(|thread| thread.join().unwrap())
+    })
+}
+
+/// The repository of an app, with a server of wtctl that knows only this one.
+struct Project {
+    on_the_server: OnTheServer,
+    _server: Server,
+    sandbox: Sandbox,
+    checkout: PathBuf,
+    unset: &'static [&'static str],
+}
+
+impl Project {
+    fn new(app: &App) -> Self {
+        let on_the_server = OnTheServer::new();
+        let sandbox = Sandbox::new();
+        let checkout = sandbox.repository("main", "main");
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/apps");
+        Command::new("cp")
+            .arg("-R")
+            .arg(source.join(app.folder).join("."))
+            .arg(&checkout)
+            .assert()
+            .success();
+
+        let file = checkout.join("wtctl.yaml");
+        let config = fs::read_to_string(&file).unwrap();
+        let (project, rest) = config.split_once('\n').unwrap();
+        assert!(project.starts_with("project: "), "{project}");
+        let config = format!("project: {}\n{rest}", on_the_server.project);
+        fs::write(&file, config).unwrap();
+        sandbox.commit(&checkout);
+
+        Self {
+            on_the_server,
+            _server: sandbox.serve(&[]),
+            sandbox,
+            checkout,
+            unset: app.unset,
+        }
+    }
+
+    fn worktree(&self, name: &str) -> Worktree<'_> {
+        let folder = self.sandbox.path.join(name);
+        let args = ["worktree", "add", "--quiet", folder.to_str().unwrap()];
+        self.sandbox.git(&self.checkout, &args);
+        Worktree {
+            sandbox: &self.sandbox,
+            folder,
+            unset: self.unset,
+        }
+    }
+}
+
+struct Worktree<'a> {
+    sandbox: &'a Sandbox,
+    folder: PathBuf,
+    unset: &'static [&'static str],
+}
+
+impl Worktree<'_> {
+    fn command(&self, args: &[&str]) -> Command {
+        let command = self
+            .sandbox
+            .command(cargo_bin!("wtctl"))
+            .envs(self.toolchain())
+            .current_dir(&self.folder)
+            .args(args);
+        self.unset.iter().fold(command, Command::env_remove)
+    }
+
+    fn wtctl(&self, args: &[&str]) -> OutputAssert {
+        self.command(args).assert()
+    }
+
+    /// Version managers find the programs of a toolchain through the home folder, and package
+    /// managers keep their caches there. The files of wtctl stay in the sandbox, because
+    /// the other variables name their places. One of these also hides the config of mise.
+    fn toolchain(&self) -> [(&'static str, OsString); 3] {
+        let [path, home] = ["PATH", "HOME"].map(|name| std::env::var_os(name).unwrap());
+        let mise = std::env::var_os("MISE_CONFIG_DIR").unwrap_or_else(|| {
+            let config = std::env::var_os("XDG_CONFIG_HOME")
+                .map_or_else(|| Path::new(&home).join(".config"), PathBuf::from);
+            config.join("mise").into()
+        });
+        let folders = std::iter::once(self.sandbox.bin()).chain(std::env::split_paths(&path));
+        [
+            ("PATH", std::env::join_paths(folders).unwrap()),
+            ("HOME", home),
+            ("MISE_CONFIG_DIR", mise),
+        ]
+    }
+
+    /// Starts the app, and returns once it takes connections.
+    ///
+    /// It ends when its input does, so that it does not outlive a test that was interrupted. A
+    /// toolchain can start it as a child of its own, so the whole group is ended.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "snapbox cannot run a program in the background, and an app does not say when it is ready"
+    )]
+    fn start(&self, start: &str) -> Running {
+        let print = ["exec", "/bin/sh", "-c", "printf %s \"$PORT\""];
+        let port = self.wtctl(&print).code(0);
+        let port = String::from_utf8(port.get_output().stdout.clone()).unwrap();
+
+        let log = self.folder.with_extension("log");
+        let output = File::create(&log).unwrap();
+        let script =
+            format!("exec 3<&0 </dev/null\n(read -r _ <&3; kill -s KILL 0) &\nexec 3<&-\n{start}");
+        let mut command = std::process::Command::new(cargo_bin!("wtctl"));
+        command
+            .args(["exec", "/bin/sh", "-c", &script])
+            .envs(self.sandbox.env())
+            .envs(self.toolchain())
+            .current_dir(&self.folder)
+            .stdin(Stdio::piped())
+            .stdout(output.try_clone().unwrap())
+            .stderr(output)
+            .process_group(0);
+        for name in self.unset {
+            command.env_remove(name);
+        }
+        let process = command.spawn().unwrap();
+        let mut running = Running {
+            process,
+            port: port.parse().unwrap(),
+        };
+        let started = Instant::now();
+        while running.connect().is_err() {
+            let waits = running.process.try_wait().unwrap().is_none();
+            assert!(
+                waits && started.elapsed() < PATIENCE,
+                "the app does not listen:\n{}",
+                fs::read_to_string(&log).unwrap()
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
+        running
+    }
+}
+
+/// An app that runs, and does not outlive its test.
+struct Running {
+    process: Child,
+    port: u16,
+}
+
+impl Running {
+    fn connect(&self) -> std::io::Result<TcpStream> {
+        TcpStream::connect(("127.0.0.1", self.port))
+    }
+
+    fn notes(&self) -> String {
+        self.request("GET", "")
+    }
+
+    fn add(&self, note: &str) {
+        self.request("POST", note);
+    }
+
+    /// Returns the body of the answer.
+    fn request(&self, method: &str, body: &str) -> String {
+        let mut stream = self.connect().unwrap();
+        stream.set_read_timeout(Some(PATIENCE)).unwrap();
+        let request = format!(
+            "{method} /notes HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\
+             Content-Type: text/plain\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        let (head, body) = answer.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with("HTTP/1.1 200 "), "{answer}");
+        body.to_owned()
+    }
+}
+
+impl Drop for Running {
+    /// This closes the input of the app first.
+    fn drop(&mut self) {
+        let _ = self.process.wait();
+    }
+}

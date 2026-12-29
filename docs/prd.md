@@ -776,8 +776,8 @@ their own.
 2. Hooks, from phase 2. They are built.
 3. Phase 4, up to the user's own settings. See
    [Phase 4 in detail](#phase-4-in-detail).
-4. What is left of phase 1: the website, the example apps with the test of two
-   agents, macOS, and the first release.
+4. What is left of phase 1: the website, the test of two agents with the example
+   apps, macOS, and the first release.
 5. The rest of phase 2: `wtctl check`, then attaching only some namespaces.
 
 The place of the rest of phase 4 among the others is not decided.

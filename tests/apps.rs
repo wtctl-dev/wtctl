@@ -6,9 +6,11 @@
 //! database has only what it wrote itself. When `MEETING` names a folder, it leaves a file there
 //! with the name of its worktree, and waits for that of the other before it looks.
 //!
-//! They need a Postgres server that `psql` reaches as a superuser, and their toolchains.
-//! `scripts/test-apps.sh` brings the server.
+//! They need `psql` and their toolchains, and either a Postgres server that `psql` reaches as a
+//! superuser, or Docker with Docker Compose. `scripts/test-apps.sh` brings the server.
 
+#[expect(dead_code, reason = "each test file uses only a part of it")]
+mod docker_engine;
 mod postgres_server;
 #[expect(dead_code, reason = "each test file uses only a part of it")]
 mod sandbox;
@@ -17,6 +19,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::net::TcpStream;
+use std::os::unix::fs::symlink;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
@@ -24,7 +27,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use snapbox::cmd::{Command, OutputAssert, cargo_bin};
+use wtctl_model::Id;
 
+use docker_engine::OnTheEngine;
 use postgres_server::OnTheServer;
 use sandbox::{Sandbox, Server};
 
@@ -33,29 +38,29 @@ const PATIENCE: Duration = Duration::from_secs(60);
 
 #[test]
 fn django() {
-    works_in_two_worktrees(&App {
+    works_in_two_worktrees::<OnTheServer>(&App {
         folder: "django",
         prepare: None,
         start: "exec uv run --no-sync manage.py runserver --noreload \"$PORT\"",
         test: "exec uv run --no-sync manage.py test --noinput",
         variant: None,
-        databases: 1,
+        belongings: 1,
         unset: &["PYTHONSAFEPATH", "UV_PROJECT_ENVIRONMENT"],
     });
 }
 
 #[test]
 fn phoenix() {
-    works_in_two_worktrees(&App {
+    works_in_two_worktrees::<OnTheServer>(&App {
         folder: "phoenix",
         prepare: Some(Prepare {
             script: "mix deps.get && mix compile && MIX_ENV=test mix compile",
-            shows_work: "==> ",
+            shows_work: Some("==> "),
         }),
         start: "exec mix phx.server",
         test: "exec mix test",
         variant: Some("test"),
-        databases: 2,
+        belongings: 2,
         unset: &[
             "MIX_BUILD_PATH",
             "MIX_BUILD_ROOT",
@@ -68,6 +73,29 @@ fn phoenix() {
     });
 }
 
+#[test]
+fn express() {
+    works_in_two_worktrees::<OnTheEngine>(&App {
+        folder: "express",
+        prepare: Some(Prepare {
+            script: "npm ci",
+            // Nothing in a worktree installs what is missing, so the hooks fail without the copy.
+            shows_work: None,
+        }),
+        // Without the variables, the app has only its env file.
+        start: "exec env -u PORT -u DATABASE_URL npm start",
+        test: "exec npm test",
+        variant: Some("test"),
+        // A container, a network and a volume.
+        belongings: 3,
+        unset: &[
+            "DOTENV_CONFIG_OVERRIDE",
+            "DOTENV_CONFIG_PATH",
+            "NODE_TEST_CONTEXT",
+        ],
+    });
+}
+
 struct App {
     folder: &'static str,
     prepare: Option<Prepare>,
@@ -76,8 +104,8 @@ struct App {
     test: &'static str,
     /// The variant that the tests run with.
     variant: Option<&'static str>,
-    /// How many each worktree gets from wtctl.
-    databases: usize,
+    /// How many things each worktree gets from wtctl where the services are.
+    belongings: usize,
     /// Variables of the person who runs the test that would lead the toolchain out of the
     /// worktree, keep it from finding the app, or hide what the scenario looks for.
     unset: &'static [&'static str],
@@ -86,17 +114,64 @@ struct App {
 /// What brings the dependencies into the main checkout, from where `copy` takes them.
 struct Prepare {
     script: &'static str,
-    /// The toolchain prints this for each dependency that it compiles.
-    shows_work: &'static str,
+    /// The toolchain prints this for each dependency that it compiles, which it would also do in
+    /// a worktree without telling anybody.
+    shows_work: Option<&'static str>,
 }
 
-fn works_in_two_worktrees(app: &App) {
-    let project = Project::new(app);
+/// Where wtctl creates the services of an app. All that a project has there goes with the value,
+/// also when the test fails.
+trait Services {
+    /// Makes a project that no other test has.
+    fn new() -> Self;
+    fn project(&self) -> &Id;
+    fn belongings(&self) -> Vec<String>;
+    fn assert_nothing_is_left(&self);
+}
+
+impl Services for OnTheServer {
+    fn new() -> Self {
+        Self::new()
+    }
+
+    fn project(&self) -> &Id {
+        &self.project
+    }
+
+    fn belongings(&self) -> Vec<String> {
+        self.databases()
+    }
+
+    fn assert_nothing_is_left(&self) {
+        self.assert_nothing_is_left();
+    }
+}
+
+impl Services for OnTheEngine {
+    fn new() -> Self {
+        Self::new()
+    }
+
+    fn project(&self) -> &Id {
+        &self.project
+    }
+
+    fn belongings(&self) -> Vec<String> {
+        self.all().into_iter().map(|(_, line)| line).collect()
+    }
+
+    fn assert_nothing_is_left(&self) {
+        self.assert_nothing_is_left();
+    }
+}
+
+fn works_in_two_worktrees<S: Services>(app: &App) {
+    let project = Project::<S>::new(app);
     let worktrees = ["one", "two"].map(|name| project.worktree(name));
 
     let attached = at_once(&worktrees, |worktree| worktree.wtctl(&["attach"]).code(0));
-    let databases = project.on_the_server.databases();
-    assert_eq!(databases.len(), 2 * app.databases, "{databases:?}");
+    let belongings = project.services.belongings();
+    assert_eq!(belongings.len(), 2 * app.belongings, "{belongings:?}");
     let [first, second] = at_once(&worktrees, |worktree| worktree.start(app.start));
     assert_eq!(first.notes(), "seeded\n");
     assert_eq!(second.notes(), "seeded\n");
@@ -114,9 +189,9 @@ fn works_in_two_worktrees(app: &App) {
             .args(["/bin/sh", "-c", app.test]);
         command.env("MEETING", &meeting).assert().code(0)
     });
-    if let Some(prepare) = &app.prepare {
+    if let Some(shows_work) = app.prepare.as_ref().and_then(|prepare| prepare.shows_work) {
         for output in attached.iter().chain(&tested).map(printed) {
-            assert!(!output.contains(prepare.shows_work), "{output}");
+            assert!(!output.contains(shows_work), "{output}");
         }
     }
     for worktree in ["one", "two"] {
@@ -125,7 +200,7 @@ fn works_in_two_worktrees(app: &App) {
     }
     assert_eq!(first.notes(), "seeded\nhello\n");
     assert_eq!(second.notes(), "seeded\n");
-    assert_eq!(project.on_the_server.databases(), databases);
+    assert_eq!(project.services.belongings(), belongings);
 
     let [one, two] = &worktrees;
     drop(first);
@@ -133,7 +208,7 @@ fn works_in_two_worktrees(app: &App) {
     assert_eq!(second.notes(), "seeded\n");
     drop(second);
     two.wtctl(&["detach", "--yes"]).code(0).stderr_eq("");
-    project.on_the_server.assert_nothing_is_left();
+    project.services.assert_nothing_is_left();
 }
 
 fn printed(output: &OutputAssert) -> String {
@@ -158,18 +233,20 @@ fn at_once<'a, T: Send>(
 }
 
 /// The repository of an app, with a server of wtctl that knows only this one.
-struct Project {
-    on_the_server: OnTheServer,
+struct Project<S> {
+    services: S,
     _server: Server,
     sandbox: Sandbox,
     checkout: PathBuf,
     unset: &'static [&'static str],
 }
 
-impl Project {
+impl<S: Services> Project<S> {
     fn new(app: &App) -> Self {
-        let on_the_server = OnTheServer::new();
+        let services = S::new();
         let sandbox = Sandbox::new();
+        // The steps of hooks call it.
+        symlink(cargo_bin!("wtctl"), sandbox.bin().join("wtctl")).unwrap();
         let checkout = sandbox.repository("main", "main");
         let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/apps");
         let source = source.join(app.folder);
@@ -188,12 +265,12 @@ impl Project {
         let config = fs::read_to_string(&file).unwrap();
         let (project, rest) = config.split_once('\n').unwrap();
         assert!(project.starts_with("project: "), "{project}");
-        let config = format!("project: {}\n{rest}", on_the_server.project);
+        let config = format!("project: {}\n{rest}", services.project());
         fs::write(&file, config).unwrap();
         sandbox.commit(&checkout);
 
         let project = Self {
-            on_the_server,
+            services,
             _server: sandbox.serve(&[]),
             sandbox,
             checkout,
@@ -203,7 +280,8 @@ impl Project {
             let main = project.folder(project.checkout.clone());
             let prepared = main.program("/bin/sh").args(["-c", prepare.script]);
             let output = printed(&prepared.assert().success());
-            assert!(output.contains(prepare.shows_work), "{output}");
+            let shows_work = prepare.shows_work.unwrap_or_default();
+            assert!(output.contains(shows_work), "{output}");
         }
         project
     }

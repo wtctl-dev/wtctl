@@ -691,7 +691,7 @@ cd wtctl
 cargo build
 cargo test
 scripts/test-postgres.sh    # needs Docker and psql
-scripts/test-apps.sh        # needs Docker, psql, uv and Elixir
+scripts/test-apps.sh        # needs Docker with Docker Compose, psql, uv, Elixir and Node
 cargo test --features test-compose --test compose    # needs Docker with Docker Compose
 ```
 

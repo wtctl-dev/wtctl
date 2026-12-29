@@ -10,7 +10,22 @@ cd "$(dirname "$0")/.."
 # its app. The path is short, because that of a socket has a limit.
 TMPDIR="$(mktemp -d /tmp/wtctl-apps.XXXXXX)"
 export TMPDIR
-trap 'rm -rf "$TMPDIR"' EXIT
+
+# It also leaves the containers of its app. Compose gives each the folder of its
+# project as a label. The path of that starts with /private on macOS.
+clean_up() {
+  docker container ls --all --format \
+    '{{.Label "com.docker.compose.project"}} {{.Label "com.docker.compose.project.working_dir"}}' |
+    while read -r project folder; do
+      case "$folder" in
+        *"$TMPDIR"/*)
+          docker compose --project-name "$project" down --volumes </dev/null >/dev/null 2>&1 || true
+          ;;
+      esac
+    done
+  rm -rf "$TMPDIR"
+}
+trap clean_up EXIT
 
 scripts/with-postgres.sh \
   cargo test --locked --features test-apps --test apps -- "$@"

@@ -172,12 +172,12 @@ stay so.
 `wtctl rotate` SHALL throw away every generated value that the current
 worktree's environment has for the root namespace, those of its resources
 included, and SHALL make a new one for each that the config in force or a
-resource asks for there. It SHALL do so in any folder of the worktree, and
-SHALL NOT ask for confirmation. It SHALL replace all of them or none.
+resource asks for there. It SHALL NOT ask for confirmation. It SHALL replace
+all of them or none.
 
 #### Scenario: The root namespace
 - **WHEN** an environment has a port for `root.PORT` and one for `web.PORT`, a
-  program listens on each, and `wtctl rotate` is run in the folder of `web`
+  program listens on each, and `wtctl rotate` is run at the root of the worktree
 - **THEN** `root.PORT` has another port than before
 - **AND** `web.PORT` is the same as before
 
@@ -209,7 +209,7 @@ of that namespace. None of them SHALL touch another value.
 
 #### Scenario: One port of the root namespace
 - **WHEN** a program listens on the port of `root.PORT`, and `wtctl rotate PORT`
-  is run in the folder of `web`
+  is run at the root of the worktree
 - **THEN** `root.PORT` has another port than before
 - **AND** every other value is the same as before
 
@@ -459,3 +459,22 @@ flag for a variant.
 #### Scenario: There is no flag
 - **WHEN** `wtctl rotate --variant test` is run
 - **THEN** the command fails with the error code `usage`
+
+### Requirement: Rotate in the folder of an app
+When the config in force has a root namespace, and `wtctl rotate` is run without `--namespace` and `--all` in the folder of another
+namespace or below it, the command SHALL fail with the error code `namespace_required`, as `env` does there. Every value SHALL stay as it
+is.
+
+#### Scenario: Without a flag
+- **WHEN** `root` has the folder `.` and `web` has `apps/web`, and `wtctl rotate` is run in `apps/web`
+- **THEN** the command fails with the error code `namespace_required`
+- **AND** every value is the same as before
+
+#### Scenario: One variable
+- **WHEN** both namespaces have a generated `PORT`, and `wtctl rotate PORT` is run in `apps/web`
+- **THEN** the command fails with the error code `namespace_required`
+- **AND** both ports are the same as before
+
+#### Scenario: Every namespace
+- **WHEN** `wtctl rotate --all` is run in `apps/web`
+- **THEN** the values of both namespaces are replaced

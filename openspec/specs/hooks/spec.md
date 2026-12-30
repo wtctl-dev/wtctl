@@ -228,7 +228,7 @@ When `WTCTL_HOOK` is set and not empty, `attach`, `lease` and `detach` SHALL cha
 - **THEN** that command fails with the error code `inside_hook`, and no step is started again
 
 #### Scenario: Exec in a step
-- **WHEN** a step runs `wtctl exec --variant test npm run migrate`
+- **WHEN** a step of the root namespace runs `wtctl exec --variant test npm run migrate`
 - **THEN** the program runs with the variables of the variant
 
 ### Requirement: Hooks in the output of attach

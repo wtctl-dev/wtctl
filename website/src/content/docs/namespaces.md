@@ -114,10 +114,14 @@ resources:
       user: postgres
       password: dev
 variables:
+  PORT:
+    generate: port
   DATABASE_URL: ${resource.dev.URL}
 ```
 
 The password is the one in your Compose file. Every worktree then starts one server, with a database for each app.
+
+The config at the root has no variables here. So name the app in every command, also at the root of the repo.
 
 ## Run an app
 

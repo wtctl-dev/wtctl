@@ -42,7 +42,10 @@ const PATIENCE: Duration = Duration::from_secs(60);
 #[test]
 fn django() {
     works_in_two_worktrees::<OnTheServer>(&Repository {
-        sources: &[("django", ".")],
+        sources: &[Source {
+            app: "django",
+            target: ".",
+        }],
         prepare: None,
         apps: &[DJANGO],
         belongings: 1,
@@ -52,7 +55,10 @@ fn django() {
 #[test]
 fn phoenix() {
     works_in_two_worktrees::<OnTheServer>(&Repository {
-        sources: &[("phoenix", ".")],
+        sources: &[Source {
+            app: "phoenix",
+            target: ".",
+        }],
         prepare: Some(Prepare {
             script: "mix deps.get && mix compile && MIX_ENV=test mix compile",
             shows_work: Some("==> "),
@@ -65,7 +71,10 @@ fn phoenix() {
 #[test]
 fn express() {
     works_in_two_worktrees::<OnTheEngine>(&Repository {
-        sources: &[("express", ".")],
+        sources: &[Source {
+            app: "express",
+            target: ".",
+        }],
         prepare: Some(Prepare {
             script: "npm ci",
             // Nothing in a worktree installs what is missing, so the hooks fail without the copy.
@@ -81,9 +90,18 @@ fn express() {
 fn monorepo() {
     works_in_two_worktrees::<OnTheEngine>(&Repository {
         sources: &[
-            ("django", "apps/api"),
-            ("express", "apps/web"),
-            ("monorepo", "."),
+            Source {
+                app: "django",
+                target: "apps/api",
+            },
+            Source {
+                app: "express",
+                target: "apps/web",
+            },
+            Source {
+                app: "monorepo",
+                target: ".",
+            },
         ],
         prepare: Some(Prepare {
             script: "cd apps/web && npm ci",
@@ -155,13 +173,19 @@ const EXPRESS: App = App {
 };
 
 struct Repository {
-    /// Folders in `apps`, each with the one in the repository that it is copied to. A file takes
-    /// the place of one that an earlier folder has brought.
-    sources: &'static [(&'static str, &'static str)],
+    /// A file takes the place of one that an earlier source has brought.
+    sources: &'static [Source],
     prepare: Option<Prepare>,
     apps: &'static [App],
     /// How many things each worktree gets from wtctl where the services are.
     belongings: usize,
+}
+
+struct Source {
+    /// A folder in `apps`.
+    app: &'static str,
+    /// The folder in the repository that it is copied to.
+    target: &'static str,
 }
 
 struct App {
@@ -180,7 +204,7 @@ struct App {
     unset: &'static [&'static str],
 }
 
-/// What brings the dependencies into the main checkout, from where `copy` takes them.
+/// What brings the dependencies into the main checkout, from where the setting `copy` takes them.
 struct Prepare {
     script: &'static str,
     /// The toolchain prints this for each dependency that it compiles, which it would also do in
@@ -237,17 +261,17 @@ impl Services for OnTheEngine {
 fn works_in_two_worktrees<S: Services>(repository: &Repository) {
     let project = Project::<S>::new(repository);
     let worktrees = ["one", "two"].map(|name| project.worktree(name));
-    let [apps_of_one, apps_of_two] = worktrees.each_ref().map(|worktree| {
+    let [in_one, in_two] = worktrees.each_ref().map(|worktree| {
         let apps = repository.apps.iter();
         apps.map(|app| Place { worktree, app }).collect::<Vec<_>>()
     });
-    let apps: Vec<_> = apps_of_one.iter().chain(&apps_of_two).collect();
+    let places: Vec<_> = in_one.iter().chain(&in_two).collect();
 
     let attached = at_once(&worktrees, |worktree| worktree.wtctl(&["attach"]).code(0));
     let belongings = project.services.belongings();
     let expected = 2 * repository.belongings;
     assert_eq!(belongings.len(), expected, "{belongings:?}");
-    let mut running = at_once(&apps, |app| app.start());
+    let mut running = at_once(&places, |place| place.start());
     for app in &running {
         assert_eq!(app.notes(), "seeded\n", "{}", app.name);
     }
@@ -255,23 +279,23 @@ fn works_in_two_worktrees<S: Services>(repository: &Repository) {
         app.add(&app.name);
     }
     running.iter().for_each(Running::assert_own_notes);
-    for apps in [&apps_of_one, &apps_of_two] {
-        for app in apps {
-            if let Some(script) = app.app.asks_the_first {
-                let answer = app.exec(None, script).assert().code(0);
-                answer.stdout_eq(own_notes(&apps[0].name()));
+    for places in [&in_one, &in_two] {
+        for place in places {
+            if let Some(script) = place.app.asks_the_first {
+                let answer = place.exec(None, script).assert().code(0);
+                answer.stdout_eq(own_notes(&places[0].name()));
             }
         }
     }
 
     let meeting = project.sandbox.path.join("meeting");
     fs::create_dir(&meeting).unwrap();
-    let tested = at_once(&apps, |app| {
-        let command = app.exec(app.app.variant, app.app.test);
+    let tested = at_once(&places, |place| {
+        let command = place.exec(place.app.variant, place.app.test);
         let command = command
             .env("MEETING", &meeting)
-            .env("SUITE", app.name())
-            .env("SUITES", apps.len().to_string());
+            .env("SUITE", place.name())
+            .env("SUITES", places.len().to_string());
         command.assert().code(0)
     });
     if let Some(shows_work) = repository.prepare.as_ref().and_then(|p| p.shows_work) {
@@ -279,19 +303,16 @@ fn works_in_two_worktrees<S: Services>(repository: &Repository) {
             assert!(!output.contains(shows_work), "{output}");
         }
     }
-    for app in &apps {
-        let came = meeting.join(app.name()).exists();
-        assert!(
-            came,
-            "the suite of {} did not wait for the others",
-            app.name()
-        );
+    for place in &places {
+        let name = place.name();
+        let came = meeting.join(&name).exists();
+        assert!(came, "the suite of {name} did not come to the meeting");
     }
     running.iter().for_each(Running::assert_own_notes);
     assert_eq!(project.services.belongings(), belongings);
 
     let [one, two] = &worktrees;
-    let running_in_two = running.split_off(apps_of_one.len());
+    let running_in_two = running.split_off(in_one.len());
     drop(running);
     one.wtctl(&["detach", "--yes"]).code(0).stderr_eq("");
     running_in_two.iter().for_each(Running::assert_own_notes);
@@ -341,11 +362,9 @@ impl<S: Services> Project<S> {
         // The steps of hooks call it.
         symlink(cargo_bin!("wtctl"), sandbox.bin().join("wtctl")).unwrap();
         let checkout = sandbox.repository("main", "main");
-        for (source, folder) in repository.sources {
-            let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/apps")
-                .join(source);
-            copy(&sandbox, &source, &checkout.join(folder));
+        let apps = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/apps");
+        for Source { app, target } in repository.sources {
+            copy_app(&sandbox, &apps.join(app), &checkout.join(target));
         }
 
         let file = checkout.join("wtctl.yaml");
@@ -391,7 +410,7 @@ impl<S: Services> Project<S> {
 
 /// Copies the files of an app, without what somebody has built there, because the test would find
 /// it done already.
-fn copy(sandbox: &Sandbox, source: &Path, target: &Path) {
+fn copy_app(sandbox: &Sandbox, source: &Path, target: &Path) {
     let args = ["ls-files", "--cached", "--others", "--exclude-standard"];
     for file in sandbox.git(source, &args).lines() {
         let [from, to] = [source, target].map(|folder| folder.join(file));

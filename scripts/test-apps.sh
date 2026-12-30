@@ -13,8 +13,7 @@ export TMPDIR
 
 # It also leaves the containers of its app. Compose gives each the folder of its
 # project as a label. The path of that starts with /private on macOS.
-clean_up() {
-  local status=$?
+remove_containers() {
   docker container ls --all --format \
     '{{.Label "com.docker.compose.project"}} {{.Label "com.docker.compose.project.working_dir"}}' |
     while read -r project folder; do
@@ -24,12 +23,24 @@ clean_up() {
           ;;
       esac
     done
+}
+
+clean_up() {
+  local status=$?
+  # Whoever is impatient must not stop this half way.
+  trap '' HUP INT TERM
+  # Compose does not ignore Ctrl-C, even when it is told to. With `-m`, a job in
+  # the background is out of its reach.
+  set -m
+  remove_containers &
+  wait $! || true
   # What was interrupted, such as npm, goes on writing for a moment.
   if [ "$status" -ne 0 ]; then sleep 2; fi
   rm -rf "$TMPDIR"
 }
 trap clean_up EXIT
 # Without it, the status would be 0 there.
+trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 

@@ -18,5 +18,6 @@ class Migration(migrations.Migration):
                 ),
                 ("text", models.TextField(unique=True)),
             ],
+            options={"db_table": "Note"},
         )
     ]

@@ -19,8 +19,10 @@ test("nobody else uses the database", async () => {
 /** Waits until every other suite has come this far too. */
 async function meet(meeting: string, mine: string) {
   await writeFile(join(meeting, mine), "");
+  const suites = Number(process.env.SUITES);
+  assert(suites > 0, "SUITES has no number");
   const end = Date.now() + 60_000;
-  while ((await readdir(meeting)).length < Number(process.env.SUITES)) {
+  while ((await readdir(meeting)).length < suites) {
     assert(Date.now() < end, "another suite did not come");
     await setTimeout(50);
   }

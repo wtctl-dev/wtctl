@@ -47,8 +47,8 @@ None.
 
 ## Impact
 
-- **Code:** only `tests/`. Nothing in `src/` or `crates/`.
-- **Documents:** the guide "Namespaces", and `docs/prd.md` for the list of apps.
+- **Code:** only `tests/`, and the cleanup in `scripts/test-apps.sh`. Nothing in `src/` or `crates/`.
+- **Documents:** the guide "Namespaces", and `docs/prd.md` and `docs/constitution/rust.md` for the list of apps.
 - **Dependencies:** none are new. The test needs what those with Django and Express need.
 
 ## Depends on

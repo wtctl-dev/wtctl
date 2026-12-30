@@ -1,10 +1,13 @@
-//! Real apps, each in two worktrees at once, from `wtctl attach` to `wtctl detach`.
+//! Real apps, in two worktrees at once, from `wtctl attach` to `wtctl detach`.
 //!
 //! An app is a folder in `apps`, with its config and hooks as a user would commit them. All of
 //! them offer the same: `GET /notes` answers with the notes, one on each line, and `POST /notes`
 //! adds one. A new database holds the note `seeded`. The test suite of an app fails unless its
-//! database has only what it wrote itself. When `MEETING` names a folder, it leaves a file there
-//! with the name of its worktree, and waits for that of the other before it looks.
+//! database has only what it wrote itself, which is the name that `SUITE` gives it. When `MEETING`
+//! names a folder, it leaves a file with that name there, and waits until there are as many as
+//! `SUITES` says before it looks.
+//!
+//! The folder `monorepo` is no app. It has what two of them need to share a repository.
 //!
 //! They need `psql` and their toolchains, and either a Postgres server that `psql` reaches as a
 //! superuser, or Docker with Docker Compose. `scripts/test-apps.sh` brings the server.
@@ -38,74 +41,140 @@ const PATIENCE: Duration = Duration::from_secs(60);
 
 #[test]
 fn django() {
-    works_in_two_worktrees::<OnTheServer>(&App {
-        folder: "django",
+    works_in_two_worktrees::<OnTheServer>(&Repository {
+        sources: &[("django", ".")],
         prepare: None,
-        start: "exec uv run --no-sync manage.py runserver --noreload \"$PORT\"",
-        test: "exec uv run --no-sync manage.py test --noinput",
-        variant: None,
+        apps: &[DJANGO],
         belongings: 1,
-        unset: &["PYTHONSAFEPATH", "UV_PROJECT_ENVIRONMENT"],
     });
 }
 
 #[test]
 fn phoenix() {
-    works_in_two_worktrees::<OnTheServer>(&App {
-        folder: "phoenix",
+    works_in_two_worktrees::<OnTheServer>(&Repository {
+        sources: &[("phoenix", ".")],
         prepare: Some(Prepare {
             script: "mix deps.get && mix compile && MIX_ENV=test mix compile",
             shows_work: Some("==> "),
         }),
-        start: "exec mix phx.server",
-        test: "exec mix test",
-        variant: Some("test"),
+        apps: &[PHOENIX],
         belongings: 2,
-        unset: &[
-            "MIX_BUILD_PATH",
-            "MIX_BUILD_ROOT",
-            "MIX_DEPS_PATH",
-            "MIX_ENV",
-            "MIX_EXS",
-            "MIX_QUIET",
-            "MIX_TARGET",
-        ],
     });
 }
 
 #[test]
 fn express() {
-    works_in_two_worktrees::<OnTheEngine>(&App {
-        folder: "express",
+    works_in_two_worktrees::<OnTheEngine>(&Repository {
+        sources: &[("express", ".")],
         prepare: Some(Prepare {
             script: "npm ci",
             // Nothing in a worktree installs what is missing, so the hooks fail without the copy.
             shows_work: None,
         }),
-        // Without the variables, the app has only its env file.
-        start: "exec env -u PORT -u DATABASE_URL npm start",
-        test: "exec npm test",
-        variant: Some("test"),
+        apps: &[EXPRESS],
         // A container, a network and a volume.
         belongings: 3,
-        unset: &[
-            "DOTENV_CONFIG_OVERRIDE",
-            "DOTENV_CONFIG_PATH",
-            "NODE_TEST_CONTEXT",
-        ],
     });
 }
 
-struct App {
-    folder: &'static str,
+#[test]
+fn monorepo() {
+    works_in_two_worktrees::<OnTheEngine>(&Repository {
+        sources: &[
+            ("django", "apps/api"),
+            ("express", "apps/web"),
+            ("monorepo", "."),
+        ],
+        prepare: Some(Prepare {
+            script: "cd apps/web && npm ci",
+            shows_work: None,
+        }),
+        apps: &[
+            App {
+                namespace: Some("api"),
+                folder: "apps/api",
+                ..DJANGO
+            },
+            App {
+                namespace: Some("web"),
+                folder: "apps/web",
+                asks_the_first: Some(
+                    "exec node -e 'fetch(`${process.env.API_URL}/notes`)
+                        .then((answer) => answer.text())
+                        .then((notes) => process.stdout.write(notes))'",
+                ),
+                ..EXPRESS
+            },
+        ],
+        // Both apps use the one server.
+        belongings: 3,
+    });
+}
+
+const DJANGO: App = App {
+    namespace: None,
+    folder: ".",
+    start: "exec uv run --no-sync manage.py runserver --noreload \"$PORT\"",
+    test: "exec uv run --no-sync manage.py test --noinput",
+    variant: None,
+    asks_the_first: None,
+    unset: &["PYTHONSAFEPATH", "UV_PROJECT_ENVIRONMENT"],
+};
+
+const PHOENIX: App = App {
+    namespace: None,
+    folder: ".",
+    start: "exec mix phx.server",
+    test: "exec mix test",
+    variant: Some("test"),
+    asks_the_first: None,
+    unset: &[
+        "MIX_BUILD_PATH",
+        "MIX_BUILD_ROOT",
+        "MIX_DEPS_PATH",
+        "MIX_ENV",
+        "MIX_EXS",
+        "MIX_QUIET",
+        "MIX_TARGET",
+    ],
+};
+
+const EXPRESS: App = App {
+    namespace: None,
+    folder: ".",
+    // Without the variables, the app has only its env file.
+    start: "exec env -u PORT -u DATABASE_URL npm start",
+    test: "exec npm test",
+    variant: Some("test"),
+    asks_the_first: None,
+    unset: &[
+        "DOTENV_CONFIG_OVERRIDE",
+        "DOTENV_CONFIG_PATH",
+        "NODE_TEST_CONTEXT",
+    ],
+};
+
+struct Repository {
+    /// Folders in `apps`, each with the one in the repository that it is copied to. A file takes
+    /// the place of one that an earlier folder has brought.
+    sources: &'static [(&'static str, &'static str)],
     prepare: Option<Prepare>,
-    /// Both are run by a shell, with the variables of the worktree.
+    apps: &'static [App],
+    /// How many things each worktree gets from wtctl where the services are.
+    belongings: usize,
+}
+
+struct App {
+    /// Without one, it is the root namespace.
+    namespace: Option<&'static str>,
+    folder: &'static str,
+    /// Both are run by a shell in that folder, with the variables of the app.
     start: &'static str,
     test: &'static str,
     /// The variant that the tests run with.
     variant: Option<&'static str>,
-    /// How many things each worktree gets from wtctl where the services are.
-    belongings: usize,
+    /// Prints the notes that the first app of the repository gives to this one.
+    asks_the_first: Option<&'static str>,
     /// Variables of the person who runs the test that would lead the toolchain out of the
     /// worktree, keep it from finding the app, or hide what the scenario looks for.
     unset: &'static [&'static str],
@@ -165,50 +234,75 @@ impl Services for OnTheEngine {
     }
 }
 
-fn works_in_two_worktrees<S: Services>(app: &App) {
-    let project = Project::<S>::new(app);
+fn works_in_two_worktrees<S: Services>(repository: &Repository) {
+    let project = Project::<S>::new(repository);
     let worktrees = ["one", "two"].map(|name| project.worktree(name));
+    let [apps_of_one, apps_of_two] = worktrees.each_ref().map(|worktree| {
+        let apps = repository.apps.iter();
+        apps.map(|app| Place { worktree, app }).collect::<Vec<_>>()
+    });
+    let apps: Vec<_> = apps_of_one.iter().chain(&apps_of_two).collect();
 
     let attached = at_once(&worktrees, |worktree| worktree.wtctl(&["attach"]).code(0));
     let belongings = project.services.belongings();
-    assert_eq!(belongings.len(), 2 * app.belongings, "{belongings:?}");
-    let [first, second] = at_once(&worktrees, |worktree| worktree.start(app.start));
-    assert_eq!(first.notes(), "seeded\n");
-    assert_eq!(second.notes(), "seeded\n");
-    first.add("hello");
-    assert_eq!(first.notes(), "seeded\nhello\n");
-    assert_eq!(second.notes(), "seeded\n");
+    let expected = 2 * repository.belongings;
+    assert_eq!(belongings.len(), expected, "{belongings:?}");
+    let mut running = at_once(&apps, |app| app.start());
+    for app in &running {
+        assert_eq!(app.notes(), "seeded\n", "{}", app.name);
+    }
+    for app in &running {
+        app.add(&app.name);
+    }
+    running.iter().for_each(Running::assert_own_notes);
+    for apps in [&apps_of_one, &apps_of_two] {
+        for app in apps {
+            if let Some(script) = app.app.asks_the_first {
+                let answer = app.exec(None, script).assert().code(0);
+                answer.stdout_eq(own_notes(&apps[0].name()));
+            }
+        }
+    }
 
     let meeting = project.sandbox.path.join("meeting");
     fs::create_dir(&meeting).unwrap();
-    let tested = at_once(&worktrees, |worktree| {
-        let variant = app.variant.map(|variant| ["--variant", variant]);
-        let command = worktree
-            .command(&["exec"])
-            .args(variant.iter().flatten())
-            .args(["/bin/sh", "-c", app.test]);
-        command.env("MEETING", &meeting).assert().code(0)
+    let tested = at_once(&apps, |app| {
+        let command = app.exec(app.app.variant, app.app.test);
+        let command = command
+            .env("MEETING", &meeting)
+            .env("SUITE", app.name())
+            .env("SUITES", apps.len().to_string());
+        command.assert().code(0)
     });
-    if let Some(shows_work) = app.prepare.as_ref().and_then(|prepare| prepare.shows_work) {
+    if let Some(shows_work) = repository.prepare.as_ref().and_then(|p| p.shows_work) {
         for output in attached.iter().chain(&tested).map(printed) {
             assert!(!output.contains(shows_work), "{output}");
         }
     }
-    for worktree in ["one", "two"] {
-        let came = meeting.join(worktree).exists();
-        assert!(came, "the suite of {worktree} did not wait for the other");
+    for app in &apps {
+        let came = meeting.join(app.name()).exists();
+        assert!(
+            came,
+            "the suite of {} did not wait for the others",
+            app.name()
+        );
     }
-    assert_eq!(first.notes(), "seeded\nhello\n");
-    assert_eq!(second.notes(), "seeded\n");
+    running.iter().for_each(Running::assert_own_notes);
     assert_eq!(project.services.belongings(), belongings);
 
     let [one, two] = &worktrees;
-    drop(first);
+    let running_in_two = running.split_off(apps_of_one.len());
+    drop(running);
     one.wtctl(&["detach", "--yes"]).code(0).stderr_eq("");
-    assert_eq!(second.notes(), "seeded\n");
-    drop(second);
+    running_in_two.iter().for_each(Running::assert_own_notes);
+    drop(running_in_two);
     two.wtctl(&["detach", "--yes"]).code(0).stderr_eq("");
     project.services.assert_nothing_is_left();
+}
+
+/// What an app answers when nobody else has written into its database.
+fn own_notes(name: &str) -> String {
+    format!("seeded\n{name}\n")
 }
 
 fn printed(output: &OutputAssert) -> String {
@@ -218,47 +312,40 @@ fn printed(output: &OutputAssert) -> String {
         .concat()
 }
 
-/// Does the same in both worktrees at the same time.
-fn at_once<'a, T: Send>(
-    worktrees: &'a [Worktree; 2],
-    run: impl Fn(&'a Worktree) -> T + Sync,
-) -> [T; 2] {
+/// Does the same with each of them at the same time.
+fn at_once<I: Sync, T: Send>(items: &[I], run: impl Fn(&I) -> T + Sync) -> Vec<T> {
     let run = &run;
     thread::scope(|scope| {
-        worktrees
-            .each_ref()
-            .map(|worktree| scope.spawn(move || run(worktree)))
-            .map(|thread| thread.join().unwrap())
+        let threads: Vec<_> = items
+            .iter()
+            .map(|item| scope.spawn(move || run(item)))
+            .collect();
+        let results = threads.into_iter().map(|thread| thread.join().unwrap());
+        results.collect()
     })
 }
 
-/// The repository of an app, with a server of wtctl that knows only this one.
+/// A repository with apps, with a server of wtctl that knows only this one.
 struct Project<S> {
     services: S,
     _server: Server,
     sandbox: Sandbox,
     checkout: PathBuf,
-    unset: &'static [&'static str],
+    apps: &'static [App],
 }
 
 impl<S: Services> Project<S> {
-    fn new(app: &App) -> Self {
+    fn new(repository: &Repository) -> Self {
         let services = S::new();
         let sandbox = Sandbox::new();
         // The steps of hooks call it.
         symlink(cargo_bin!("wtctl"), sandbox.bin().join("wtctl")).unwrap();
         let checkout = sandbox.repository("main", "main");
-        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/apps");
-        let source = source.join(app.folder);
-        // Without what somebody has built there, because the test would find it done already.
-        let args = ["ls-files", "--cached", "--others", "--exclude-standard"];
-        for file in sandbox.git(&source, &args).lines() {
-            let [from, to] = [&source, &checkout].map(|folder| folder.join(file));
-            // Git also lists a file that is deleted, until the deletion is staged.
-            if from.exists() {
-                fs::create_dir_all(to.parent().unwrap()).unwrap();
-                fs::copy(from, to).unwrap();
-            }
+        for (source, folder) in repository.sources {
+            let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/apps")
+                .join(source);
+            copy(&sandbox, &source, &checkout.join(folder));
         }
 
         let file = checkout.join("wtctl.yaml");
@@ -274,9 +361,9 @@ impl<S: Services> Project<S> {
             _server: sandbox.serve(&[]),
             sandbox,
             checkout,
-            unset: app.unset,
+            apps: repository.apps,
         };
-        if let Some(prepare) = &app.prepare {
+        if let Some(prepare) = &repository.prepare {
             let main = project.folder(project.checkout.clone());
             let prepared = main.program("/bin/sh").args(["-c", prepare.script]);
             let output = printed(&prepared.assert().success());
@@ -297,7 +384,21 @@ impl<S: Services> Project<S> {
         Worktree {
             sandbox: &self.sandbox,
             folder,
-            unset: self.unset,
+            apps: self.apps,
+        }
+    }
+}
+
+/// Copies the files of an app, without what somebody has built there, because the test would find
+/// it done already.
+fn copy(sandbox: &Sandbox, source: &Path, target: &Path) {
+    let args = ["ls-files", "--cached", "--others", "--exclude-standard"];
+    for file in sandbox.git(source, &args).lines() {
+        let [from, to] = [source, target].map(|folder| folder.join(file));
+        // Git also lists a file that is deleted, until the deletion is staged.
+        if from.exists() {
+            fs::create_dir_all(to.parent().unwrap()).unwrap();
+            fs::copy(from, to).unwrap();
         }
     }
 }
@@ -305,7 +406,7 @@ impl<S: Services> Project<S> {
 struct Worktree<'a> {
     sandbox: &'a Sandbox,
     folder: PathBuf,
-    unset: &'static [&'static str],
+    apps: &'static [App],
 }
 
 impl Worktree<'_> {
@@ -319,11 +420,15 @@ impl Worktree<'_> {
             .command(program)
             .envs(self.toolchain())
             .current_dir(&self.folder);
-        self.unset.iter().fold(command, Command::env_remove)
+        self.unset().fold(command, Command::env_remove)
     }
 
     fn wtctl(&self, args: &[&str]) -> OutputAssert {
         self.command(args).assert()
+    }
+
+    fn unset(&self) -> impl Iterator<Item = &'static str> {
+        self.apps.iter().flat_map(|app| app.unset).copied()
     }
 
     /// Version managers find the programs of a toolchain through the home folder, and package
@@ -345,6 +450,41 @@ impl Worktree<'_> {
             ("TMPDIR", self.sandbox.path.clone().into()),
         ]
     }
+}
+
+/// An app in one of the worktrees.
+struct Place<'a> {
+    worktree: &'a Worktree<'a>,
+    app: &'static App,
+}
+
+impl Place<'_> {
+    /// No other app of the test has this name.
+    fn name(&self) -> String {
+        let worktree = self.worktree.folder.file_name().unwrap().to_str().unwrap();
+        match self.app.namespace {
+            Some(namespace) => format!("{worktree}-{namespace}"),
+            None => worktree.to_owned(),
+        }
+    }
+
+    fn folder(&self) -> PathBuf {
+        self.worktree.folder.join(self.app.folder)
+    }
+
+    fn args(&self, variant: Option<&'static str>) -> Vec<&'static str> {
+        let namespace = self.app.namespace.map(|name| ["--namespace", name]);
+        let variant = variant.map(|name| ["--variant", name]);
+        let flags = [namespace, variant].into_iter().flatten().flatten();
+        ["exec"].into_iter().chain(flags).collect()
+    }
+
+    fn exec(&self, variant: Option<&'static str>, script: &str) -> Command {
+        self.worktree
+            .command(&self.args(variant))
+            .args(["/bin/sh", "-c", script])
+            .current_dir(self.folder())
+    }
 
     /// Starts the app, and returns once it takes connections.
     ///
@@ -354,30 +494,34 @@ impl Worktree<'_> {
         clippy::disallowed_methods,
         reason = "snapbox cannot run a program in the background, and an app does not say when it is ready"
     )]
-    fn start(&self, start: &str) -> Running {
-        let print = ["exec", "/bin/sh", "-c", "printf %s \"$PORT\""];
-        let port = self.wtctl(&print).code(0);
+    fn start(&self) -> Running {
+        let port = self.exec(None, "printf %s \"$PORT\"").assert().code(0);
         let port = String::from_utf8(port.get_output().stdout.clone()).unwrap();
 
-        let log = self.folder.with_extension("log");
+        let Worktree { sandbox, .. } = self.worktree;
+        let log = sandbox.path.join(self.name()).with_extension("log");
         let output = File::create(&log).unwrap();
-        let script =
-            format!("exec 3<&0 </dev/null\n(read -r _ <&3; kill -s KILL 0) &\nexec 3<&-\n{start}");
+        let script = format!(
+            "exec 3<&0 </dev/null\n(read -r _ <&3; kill -s KILL 0) &\nexec 3<&-\n{}",
+            self.app.start
+        );
         let mut command = std::process::Command::new(cargo_bin!("wtctl"));
         command
-            .args(["exec", "/bin/sh", "-c", &script])
-            .envs(self.sandbox.env())
-            .envs(self.toolchain())
-            .current_dir(&self.folder)
+            .args(self.args(None))
+            .args(["/bin/sh", "-c", &script])
+            .envs(sandbox.env())
+            .envs(self.worktree.toolchain())
+            .current_dir(self.folder())
             .stdin(Stdio::piped())
             .stdout(output.try_clone().unwrap())
             .stderr(output)
             .process_group(0);
-        for name in self.unset {
+        for name in self.worktree.unset() {
             command.env_remove(name);
         }
         let process = command.spawn().unwrap();
         let mut running = Running {
+            name: self.name(),
             process,
             port: port.parse().unwrap(),
         };
@@ -386,7 +530,8 @@ impl Worktree<'_> {
             let waits = running.process.try_wait().unwrap().is_none();
             assert!(
                 waits && started.elapsed() < PATIENCE,
-                "the app does not listen:\n{}",
+                "{} does not listen:\n{}",
+                running.name,
                 fs::read_to_string(&log).unwrap()
             );
             thread::sleep(Duration::from_millis(50));
@@ -397,6 +542,7 @@ impl Worktree<'_> {
 
 /// An app that runs, and does not outlive its test.
 struct Running {
+    name: String,
     process: Child,
     port: u16,
 }
@@ -408,6 +554,10 @@ impl Running {
 
     fn notes(&self) -> String {
         self.request("GET", "")
+    }
+
+    fn assert_own_notes(&self) {
+        assert_eq!(self.notes(), own_notes(&self.name), "{}", self.name);
     }
 
     fn add(&self, note: &str) {

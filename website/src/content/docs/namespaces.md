@@ -63,6 +63,62 @@ right one in every worktree.
 This also works for databases. With `DATABASE_URL: ${api.resource.dev.URL}` among its variables, the website uses the
 database of the API.
 
+## Share the services of one Compose file
+
+If several apps use the same Postgres server, such as a shop and its back office, put your [Compose
+file](/docs/docker-compose/) at the root, and name it in the config there. That config then needs `namespace: root`, also
+when there is no app at the root:
+
+```yaml title="wtctl.yaml"
+project: w8n3r6ty
+base_branch: main
+namespace: root
+include:
+  - apps/shop
+  - apps/office
+resources:
+  stack:
+    kind: compose
+    file: compose.yaml
+    ports:
+      db: { service: db, port: 5432 }
+```
+
+An app gets databases of its own on that server. The address starts with `root`, because the server belongs to the config
+at the root:
+
+```yaml title="apps/shop/wtctl.yaml"
+namespace: shop
+resources:
+  dev:
+    kind: postgres
+    server:
+      host: localhost
+      port: ${root.resource.stack.ports.db}
+      user: postgres
+      password: dev
+variables:
+  PORT:
+    generate: port
+  DATABASE_URL: ${resource.dev.URL}
+```
+
+```yaml title="apps/office/wtctl.yaml"
+namespace: office
+resources:
+  dev:
+    kind: postgres
+    server:
+      host: localhost
+      port: ${root.resource.stack.ports.db}
+      user: postgres
+      password: dev
+variables:
+  DATABASE_URL: ${resource.dev.URL}
+```
+
+The password is the one in your Compose file. Every worktree then starts one server, with a database for each app.
+
 ## Run an app
 
 Commit the configs on your base branch, and attach a worktree. This sets up all apps at once:
@@ -103,7 +159,7 @@ folder:
 ## Everything in one file
 
 If you prefer a single config, write all apps under `namespaces` in the one at the root, each with its folder as `path`.
-This does the same as the three files above:
+This does the same as the three files of the first example:
 
 ```yaml title="wtctl.yaml"
 project: w8n3r6ty

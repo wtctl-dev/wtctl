@@ -8,7 +8,7 @@ defmodule Shop.NoteTest do
   # It limits the wait itself, and then says what happened.
   @tag timeout: :infinity
   test "nobody else uses the database" do
-    mine = Path.basename(File.cwd!())
+    mine = System.get_env("SUITE", "alone")
 
     Sandbox.unboxed_run(Repo, fn ->
       Repo.delete_all(Note)
@@ -18,15 +18,17 @@ defmodule Shop.NoteTest do
     end)
   end
 
-  # Waits until the suite of the other worktree has come this far too.
+  # Waits until every other suite has come this far too.
   defp meet(meeting, mine) do
     File.touch!(Path.join(meeting, mine))
 
+    suites = String.to_integer(System.fetch_env!("SUITES"))
+
     came? = fn _ ->
       Process.sleep(50)
-      length(File.ls!(meeting)) == 2
+      length(File.ls!(meeting)) == suites
     end
 
-    assert Enum.any?(1..1_200, came?), "the other suite did not come"
+    assert Enum.any?(1..1_200, came?), "another suite did not come"
   end
 end

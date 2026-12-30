@@ -177,7 +177,7 @@ its place. This section says where tests go and how they run.
   | --- | --- | --- |
   | `test-postgres` | A Postgres server and `psql` | `scripts/test-postgres.sh`, which starts a server in Docker, or `cargo test --features test-postgres` |
   | `test-compose` | Docker with Docker Compose | `cargo test --features test-compose` |
-  | `test-apps` | A Postgres server, `psql`, and the toolchain of each app: `uv` for Django, Elixir with Hex and Rebar for Phoenix, and Docker Compose with Node 22 (from 22.18) or Node 24 and newer for Express | `scripts/test-apps.sh`, which starts a server in Docker, or `cargo test --features test-apps --test apps`. The name of an app runs only that one: `scripts/test-apps.sh django`. Without Docker, `django` and `phoenix` run with `cargo test` on a server of your own. |
+  | `test-apps` | A Postgres server, `psql`, and the toolchain of each app: `uv` for Django, Elixir with Hex and Rebar for Phoenix, and Docker Compose with Node 22 (from 22.18) or Node 24 and newer for Express. `monorepo` needs what Django and Express need | `scripts/test-apps.sh`, which starts a server in Docker, or `cargo test --features test-apps --test apps`. The name of an app runs only that one: `scripts/test-apps.sh django`. Without Docker, `django` and `phoenix` run with `cargo test` on a server of your own. |
 
   Features combine, so Postgres tests can run without Compose tests and the
   other way round. A test that needs both services is built only when both
@@ -185,7 +185,8 @@ its place. This section says where tests go and how they run.
 - **Real apps are tested in one scenario.** `tests/apps.rs` runs it in two
   worktrees at once, and each folder in `tests/apps` is a small app for it. An app
   is added for what its framework does differently, and has only what the scenario
-  needs.
+  needs. `monorepo` is no app: it has what two of the others need to share a
+  repository.
 - **A tagged test never skips.** If its feature is on and its service cannot
   be reached, it fails.
 - A test cleans up what it creates, and does not depend on another test or on

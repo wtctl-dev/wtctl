@@ -792,7 +792,8 @@ The place of the rest of phase 4 among the others is not decided.
 - Phase 1 is checked with small apps in Django, in Phoenix with Ecto, and in
   Express with Prisma. A test runs each of them in two worktrees at once. The
   first two use a Postgres server that already runs, and the last one gets its
-  server from Docker Compose.
+  server from Docker Compose. Another test does the same with a monorepo of the
+  apps in Django and Express, which share a server from Docker Compose.
 - **Phase 1 is done when** two agents, each in its own worktree, run the same
   example app's tests at the same time without clashing, on both macOS and
   Linux. The test passes with Claude Code and with Codex.

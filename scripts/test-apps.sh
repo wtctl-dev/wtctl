@@ -14,6 +14,7 @@ export TMPDIR
 # It also leaves the containers of its app. Compose gives each the folder of its
 # project as a label. The path of that starts with /private on macOS.
 clean_up() {
+  local status=$?
   docker container ls --all --format \
     '{{.Label "com.docker.compose.project"}} {{.Label "com.docker.compose.project.working_dir"}}' |
     while read -r project folder; do
@@ -23,9 +24,14 @@ clean_up() {
           ;;
       esac
     done
+  # What was interrupted, such as npm, goes on writing for a moment.
+  if [ "$status" -ne 0 ]; then sleep 2; fi
   rm -rf "$TMPDIR"
 }
 trap clean_up EXIT
+# Without it, the status would be 0 there.
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 scripts/with-postgres.sh \
   cargo test --locked --features test-apps --test apps -- "$@"

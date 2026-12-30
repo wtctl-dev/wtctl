@@ -1,0 +1,11 @@
+project: m7n2k4p6
+namespace: root
+include:
+  - apps/api
+  - apps/web
+resources:
+  stack:
+    kind: compose
+    file: compose.yaml
+    ports:
+      db: { service: db, port: 5432 }

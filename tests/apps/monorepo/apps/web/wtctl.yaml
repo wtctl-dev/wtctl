@@ -1,0 +1,25 @@
+namespace: web
+copy:
+  - node_modules/
+env_files:
+  - .env
+resources:
+  dev:
+    kind: postgres
+    server: &server
+      host: localhost
+      port: ${root.resource.stack.ports.db}
+      user: postgres
+      password: postgres
+  test:
+    kind: postgres
+    server: *server
+variables:
+  PORT:
+    generate: port
+  API_URL: http://localhost:${api.PORT}
+  DATABASE_URL: ${resource.dev.URL}
+variants:
+  test:
+    variables:
+      DATABASE_URL: ${resource.test.URL}

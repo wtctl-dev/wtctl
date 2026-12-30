@@ -1,0 +1,17 @@
+namespace: api
+resources:
+  dev:
+    kind: postgres
+    server:
+      host: localhost
+      port: ${root.resource.stack.ports.db}
+      user: postgres
+      password: postgres
+variables:
+  PORT:
+    generate: port
+  DB_HOST: ${resource.dev.HOST}
+  DB_PORT: ${resource.dev.PORT}
+  DB_NAME: ${resource.dev.NAME}
+  DB_USER: ${resource.dev.USER}
+  DB_PASSWORD: ${resource.dev.PASSWORD}

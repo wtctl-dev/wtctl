@@ -54,10 +54,16 @@ suites that meet in `SUITES`. All three suites change in this way. Without the v
 
 ### 5. The website asks its API
 
-The scenario adds a note to the `api` of one worktree. Then it runs a line of Node with the variables of `web`, which fetches
-`API_URL`, in both worktrees. This shows where the variable leads, and the app in Express needs no route that only this test would use.
+The scenario adds a note with its own name to each of the four apps. Then it runs a line of Node with the variables of `web`, which
+fetches `API_URL`, in both worktrees, and each time it has to get the note of the `api` in the same worktree. This shows where the variable leads, and the app in Express needs no route that only this test would use.
 
-### 6. Platforms
+### 6. After Ctrl-C
+
+`scripts/test-apps.sh` could leave its folder in `/tmp` when it was interrupted while `npm ci` was at work, because npm goes on writing for
+a moment. The test with Express had this before. The script now waits two seconds after a failure or an interruption before it deletes
+the folder.
+
+### 7. Platforms
 
 Nothing differs from the test with Express: it needs Docker on Linux and macOS, about 1 GB in `/tmp`, and ends process groups, which
 only Unix has.

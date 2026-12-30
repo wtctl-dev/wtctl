@@ -491,12 +491,16 @@ fn a_hook_of_the_repository_that_fails_leaves_no_worktree() {
     let main = sandbox.project("");
     let hook = main.join(".git/hooks/post-checkout");
     fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    fs::write(&hook, "#!/bin/sh\necho no >&2\nexit 1\n").unwrap();
+    // Git says the same when another worktree is being added. Run again after this, it would
+    // only complain about what it has created.
+    let script = "#!/bin/sh\necho \"fatal: failed to read $PWD/a.json\" >&2\nexit 1\n";
+    fs::write(&hook, script).unwrap();
     fs::set_permissions(&hook, Permissions::from_mode(0o755)).unwrap();
     let before = sandbox.everything(&main);
 
-    let (code, _) = sandbox.error(&main, &["lease", "login-page"]);
+    let (code, message) = sandbox.error(&main, &["lease", "login-page"]);
     assert_eq!(code, "git_failed");
+    assert!(message.contains("a.json"), "{message}");
     assert_eq!(sandbox.everything(&main), before);
     assert!(!main.join(".wtctl/local/worktrees/shop-1").exists());
 
@@ -507,8 +511,9 @@ fn a_hook_of_the_repository_that_fails_leaves_no_worktree() {
     sandbox.detach(&worktree);
     fs::rename(&hook_aside, &hook).unwrap();
     let before = sandbox.everything(&main);
-    let (code, _) = sandbox.error(&main, &["lease", "login-page"]);
+    let (code, message) = sandbox.error(&main, &["lease", "login-page"]);
     assert_eq!(code, "git_failed");
+    assert!(message.contains("a.json"), "{message}");
     assert_eq!(sandbox.everything(&main), before);
 }
 
@@ -852,6 +857,35 @@ fn leases_at_once_keep_to_the_maximum() {
     assert_eq!((leased, refused), (3, 2), "{codes:?}");
     let trees = sandbox.path.join("trees");
     assert_eq!(fs::read_dir(trees).unwrap().count(), 3);
+}
+
+/// Another command can add or remove a worktree at any moment, and git fails when it finds one half
+/// written.
+#[test]
+fn a_worktree_that_is_being_added_stops_no_lease() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let main = sandbox.project("");
+    let entry = main.join(".git/worktrees/other");
+    fs::create_dir_all(&entry).unwrap();
+    fs::write(entry.join("gitdir"), "/nonexistent/.git\n").unwrap();
+    fs::write(entry.join("commondir"), "").unwrap();
+    // The entry is gone as soon as git has failed because of it.
+    let git = sandbox.bin().join("git");
+    // It keeps its name, because the one of macOS finds out by it which tool it is.
+    let real = fs::read_link(&git).unwrap();
+    fs::remove_file(&git).unwrap();
+    let script = format!(
+        "'{}' \"$@\"; status=$?\n\
+         case \"$status $*\" in \"128 worktree list\"*) /bin/rm -r '{}';; esac\n\
+         exit $status",
+        real.display(),
+        entry.display()
+    );
+    write_program(&git, &script);
+
+    sandbox.lease(&main, &["fix-cart"]);
+    assert!(!entry.exists(), "git could read the entry");
 }
 
 #[test]

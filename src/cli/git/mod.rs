@@ -7,6 +7,9 @@ use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Output;
+use std::time::Duration;
+
+use tokio::time::{Instant, sleep};
 
 use super::error::{Error, program_failure};
 pub(super) use checkout::{
@@ -38,6 +41,24 @@ const VARIABLES: [(&str, Option<&str>); 10] = [
     // It is the index of one worktree, and git is asked about another one too.
     ("GIT_INDEX_FILE", None),
 ];
+
+/// What git says when a worktree is added or removed while it reads its entries, or adds one.
+///
+/// `could not open` is not here. `git worktree prune` can take a new entry for a stale one, and git
+/// can have deleted the folder of the new worktree before it says so. Another command can have a
+/// worktree of its own there by the next try.
+const CHANGE_SIGNS: [&str; 4] = [
+    "failed to read",
+    "Invalid path",
+    "could not create directory of",
+    "could not create leading directories of",
+];
+/// The status that git exits with after a line that starts with `fatal: `.
+const GAVE_UP: i32 = 128;
+/// How long to wait for such a change to end. It takes only a moment, but an entry that a crash has
+/// left half written stays like that.
+const CHANGE_LIMIT: Duration = Duration::from_secs(1);
+const CHANGE_PAUSE: Duration = Duration::from_millis(20);
 
 /// Where the current folder is.
 enum Place {
@@ -374,8 +395,38 @@ async fn git(args: &[&str]) -> Result<Output, Error> {
     git_in(Path::new("."), args).await
 }
 
-/// Runs git in another folder.
+/// Runs git in another folder. Some of its commands read an entry of every worktree, and fail when
+/// another program is adding or removing one. They have changed nothing by then, and work a moment
+/// later.
 async fn git_in(folder: &Path, args: &[impl AsRef<OsStr>]) -> Result<Output, Error> {
+    let started = Instant::now();
+    loop {
+        let output = run_git(folder, args).await?;
+        if !met_a_change(&output) || started.elapsed() >= CHANGE_LIMIT {
+            return Ok(output);
+        }
+        sleep(CHANGE_PAUSE).await;
+    }
+}
+
+/// Whether git has failed because another program was adding or removing a worktree.
+fn met_a_change(output: &Output) -> bool {
+    // A hook of the repository can print the same, and git has made changes before it runs one. But
+    // only git itself is likely to exit with this status.
+    if output.status.code() != Some(GAVE_UP) {
+        return false;
+    }
+    let error = String::from_utf8_lossy(&output.stderr);
+    let is_sign = |line: &str| {
+        let words = line.strip_prefix("fatal: ");
+        words.is_some_and(|words| CHANGE_SIGNS.iter().any(|sign| words.starts_with(sign)))
+    };
+    // With the last worktree, git also removes the folder that holds the entries.
+    let is_entry = |line: &str| line.contains("/worktrees/") || line.contains("/worktrees'");
+    error.lines().any(|line| is_sign(line) && is_entry(line))
+}
+
+async fn run_git(folder: &Path, args: &[impl AsRef<OsStr>]) -> Result<Output, Error> {
     let output = wtctl_exec::run_in(folder, "git", args, &VARIABLES);
     output.await.map_err(|error| {
         Error::GitFailed(if error.kind() == io::ErrorKind::NotFound {

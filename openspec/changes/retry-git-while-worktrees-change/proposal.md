@@ -18,8 +18,8 @@ Running several agents at once is what wtctl is for. This change corrects what p
 
 ## What Changes
 
-- When git fails because the entry of a worktree could not be read, wtctl runs the same git command again, for up to a second. Only when
-  that does not help does the command fail, with the same error as today.
+- When git fails because the entry of a worktree was just being added or removed, wtctl runs the same git command again, for up to a
+  second. Only when that does not help does the command fail, with the same error as today.
 - This holds for every wtctl command that uses git, and not only for `lease`. `status` and `suspend` list the worktrees too. The other
   worktree can also come from git itself, or from the tool that runs the agents.
 

@@ -67,6 +67,17 @@ impl Sandbox {
         self.data(worktree, &["detach", "--yes"])
     }
 
+    /// Puts a script in place of git, which can call the real one as `real`.
+    fn replace_git(&self, script: &str) {
+        let git = self.bin().join("git");
+        // It keeps its name, because the one of macOS finds out by it which tool it is.
+        let real = fs::read_link(&git).unwrap();
+        // Otherwise the script would be written through the link.
+        fs::remove_file(&git).unwrap();
+        let real = format!("real() {{ '{}' \"$@\"; }}", real.display());
+        write_program(&git, &format!("{real}\n{script}"));
+    }
+
     /// The branch that is checked out, or nothing.
     fn branch(&self, worktree: &Path) -> String {
         let branch = self.git(worktree, &["branch", "--show-current"]);
@@ -871,21 +882,77 @@ fn a_worktree_that_is_being_added_stops_no_lease() {
     fs::write(entry.join("gitdir"), "/nonexistent/.git\n").unwrap();
     fs::write(entry.join("commondir"), "").unwrap();
     // The entry is gone as soon as git has failed because of it.
-    let git = sandbox.bin().join("git");
-    // It keeps its name, because the one of macOS finds out by it which tool it is.
-    let real = fs::read_link(&git).unwrap();
-    fs::remove_file(&git).unwrap();
-    let script = format!(
-        "'{}' \"$@\"; status=$?\n\
+    sandbox.replace_git(&format!(
+        "real \"$@\"; status=$?\n\
          case \"$status $*\" in \"128 worktree list\"*) /bin/rm -r '{}';; esac\n\
          exit $status",
-        real.display(),
         entry.display()
-    );
-    write_program(&git, &script);
+    ));
 
     sandbox.lease(&main, &["fix-cart"]);
     assert!(!entry.exists(), "git could read the entry");
+}
+
+/// Git deletes the folder of a new worktree when it fails halfway, and the name is free again.
+#[test]
+fn a_lease_that_fails_leaves_the_worktree_of_another_alone() {
+    // After the second one, git is run again as long as the folder is there.
+    for words in ["could not open", "failed to read"] {
+        let sandbox = Sandbox::new();
+        let _server = sandbox.serve(&[]);
+        let main = sandbox.project("");
+        let worktree = main.join(".wtctl/local/worktrees/shop-1");
+        let other = sandbox.path.join("other.json");
+        // The second lease comes and goes before the first one learns that git has failed.
+        sandbox.replace_git(&format!(
+            "case \"$*\" in \"worktree add\"*) if ! [ -e '{other}' ]; then\n\
+             /bin/rmdir '{worktree}'; '{wtctl}' lease b --json > '{other}'\n\
+             echo \"fatal: {words} '.git/worktrees/shop-1/commondir'\" >&2; exit 128\n\
+             fi;; esac\n\
+             real \"$@\"",
+            other = other.display(),
+            worktree = worktree.display(),
+            wtctl = cargo_bin!("wtctl").display(),
+        ));
+
+        let (code, message) = sandbox.error(&main, &["lease", "a"]);
+        assert_eq!(code, "git_failed");
+        assert!(message.contains(words), "{message}");
+
+        let other: Value = serde_json::from_slice(&fs::read(other).unwrap()).unwrap();
+        assert_eq!(other["data"]["worktree"], worktree.to_str().unwrap());
+        assert_eq!(sandbox.branch(&worktree), "b");
+        assert_eq!(sandbox.pool(&main)["shop-1"], "leased");
+    }
+}
+
+/// The name of a worktree is free as soon as git has deleted it.
+#[test]
+fn a_lease_that_cleans_up_leaves_the_new_folder_of_another_alone() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let main = sandbox.project("");
+    sandbox.git(&main, &["branch", "a"]);
+    let worktree = main.join(".wtctl/local/worktrees/shop-1");
+    // This stands for another lease, which has only created its folder by then.
+    sandbox.replace_git(&format!(
+        "real \"$@\"; status=$?\n\
+         case \"$*\" in \"worktree remove\"*) /bin/mkdir '{}';; esac\n\
+         exit $status",
+        worktree.display()
+    ));
+
+    // Git cannot check this one out next to the branch `a`.
+    let (code, _) = sandbox.error(&main, &["lease", "a/b"]);
+    assert_eq!(code, "git_failed");
+    fs::remove_dir(&worktree).unwrap();
+
+    // This fails earlier, before the worktree belongs to the pool.
+    let hook = main.join(".git/hooks/post-checkout");
+    write_program(&hook, "exit 1");
+    let (code, _) = sandbox.error(&main, &["lease", "b"]);
+    assert_eq!(code, "git_failed");
+    fs::remove_dir(&worktree).unwrap();
 }
 
 #[test]

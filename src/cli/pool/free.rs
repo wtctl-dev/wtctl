@@ -1,10 +1,10 @@
 use std::ffi::OsString;
-use std::fs;
+use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 
 use wtctl_config::WorktreeFolder;
-use wtctl_platform::WorktreeLock;
+use wtctl_platform::{WorktreeLock, file_number};
 
 use super::super::error::Error;
 use super::super::folder::{self, POOL_LOCK, WORKTREES, failed, refuse_link};
@@ -63,14 +63,14 @@ impl Free {
         commit: &str,
     ) -> Result<Self, Error> {
         let folder = create_folder(main_checkout, folder)?;
-        let root = create_root(&folder, main_checkout, listed)?;
-        output::progress(&format!("creating the worktree {}", root.display()));
-        match Self::fill(&root, commit).await {
+        let new = NewFolder::create(&folder, main_checkout, listed)?;
+        output::progress(&format!("creating the worktree {}", new.path.display()));
+        match Self::fill(&new, commit).await {
             Ok(free) => Ok(free),
             Err(error) => {
                 // Git can have created it, as when a hook of the repository fails after that. It
                 // would be there for good, because it does not belong to the pool.
-                delete(&root).await;
+                new.delete().await;
                 Err(error)
             }
         }
@@ -78,13 +78,15 @@ impl Free {
 
     /// Deletes a worktree that this command has created. Nobody has worked in it.
     pub(in crate::cli) async fn discard(self) {
-        // The lock is held until it is gone, so that nobody takes it.
-        delete(&self.worktree.root).await;
+        // The lock is held until it is gone, so that nobody takes it. After that, the folder can be
+        // that of another command.
+        let _ = git::remove_worktree(&self.worktree.root).await;
     }
 
     /// Makes a worktree of the pool out of an empty folder.
-    async fn fill(root: &Path, commit: &str) -> Result<Self, Error> {
-        git::add_worktree(root, commit).await?;
+    async fn fill(new: &NewFolder, commit: &str) -> Result<Self, Error> {
+        let root = &new.path;
+        git::add_worktree(root, commit, || new.is_there()).await?;
         let folder = folder::open(root)?;
         let lock = lock(&folder)?.ok_or_else(|| {
             let in_use = io::ErrorKind::WouldBlock.into();
@@ -106,9 +108,60 @@ impl Free {
     }
 }
 
-async fn delete(root: &Path) {
-    let _ = git::remove_worktree(root).await;
-    let _ = fs::remove_dir(root);
+/// The folder that a new worktree is made in.
+struct NewFolder {
+    path: PathBuf,
+    /// Tells it from another one at the same path. It has to stay open, because the file system
+    /// can give the number of a deleted folder to the next one.
+    opened: File,
+}
+
+impl NewFolder {
+    /// Creates it with the lowest number that is not taken.
+    fn create(folder: &Path, main_checkout: &Path, listed: &[Listed]) -> Result<Self, Error> {
+        let mut number = 0_u64;
+        loop {
+            number += 1;
+            let mut name = main_checkout.file_name().map_or_default(OsString::from);
+            name.push(format!("-{number}"));
+            let path = folder.join(name);
+            // Git refuses a path that it still lists, also when the folder was deleted.
+            if listed.iter().any(|listed| listed.path == path) {
+                continue;
+            }
+            // Only one command can create it.
+            match fs::create_dir(&path) {
+                Ok(()) => {
+                    let opened = File::open(&path).map_err(|error| {
+                        let _ = fs::remove_dir(&path);
+                        failed("open", path.clone(), error)
+                    })?;
+                    return Ok(Self { path, opened });
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(failed("create", path, error)),
+            }
+        }
+    }
+
+    /// Deletes it, with the worktree if there is one.
+    async fn delete(self) {
+        if self.is_there() {
+            let _ = git::remove_worktree(&self.path).await;
+        }
+        // Without a worktree, git has left it there.
+        if self.is_there() {
+            let _ = fs::remove_dir(&self.path);
+        }
+    }
+
+    /// Whether the folder at the path is still this one. Once git has deleted it, another command
+    /// can have its own there. For as long as it is there, no other command can create one.
+    fn is_there(&self) -> bool {
+        let found = File::open(&self.path).and_then(|found| file_number(&found));
+        let own = file_number(&self.opened);
+        matches!((found, own), (Ok(found), Ok(own)) if found == own)
+    }
 }
 
 fn lock(folder: &Path) -> Result<Option<WorktreeLock>, Error> {
@@ -129,25 +182,4 @@ fn create_folder(main_checkout: &Path, folder: Option<&WorktreeFolder>) -> Resul
     };
     let created = fs::create_dir_all(&folder).and_then(|()| folder.canonicalize());
     created.map_err(|error| failed("create", folder, error))
-}
-
-/// Creates the folder of a new worktree, with the lowest number that is not taken.
-fn create_root(folder: &Path, main_checkout: &Path, listed: &[Listed]) -> Result<PathBuf, Error> {
-    let mut number = 0_u64;
-    loop {
-        number += 1;
-        let mut name = main_checkout.file_name().map_or_default(OsString::from);
-        name.push(format!("-{number}"));
-        let root = folder.join(name);
-        // Git refuses a path that it still lists, also when the folder was deleted.
-        if listed.iter().any(|listed| listed.path == root) {
-            continue;
-        }
-        // Only one command can create it.
-        match fs::create_dir(&root) {
-            Ok(()) => return Ok(root),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(failed("create", root, error)),
-        }
-    }
 }

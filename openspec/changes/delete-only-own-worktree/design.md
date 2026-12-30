@@ -30,16 +30,27 @@ In the first and the last case, `lease` has to delete it. In the second, it is g
 
 ### 1. The folder is held open, and compared before it is deleted
 
-`create_root` opens the folder that it has created, and returns it together with its path, as one type. This type deletes the folder, and
-first compares the file number of the open folder with that of the folder at the path. `wtctl_platform::file_number` is there already.
+The type `NewFolder` creates the folder, keeps it open and deletes it. Before that, it compares the file number of the open folder with
+that of the folder at the path. `wtctl_platform::file_number` is there already.
 
 It has to stay open. On ext4, a folder that is deleted and created again got the same number in 200 of 200 tries, and in none of 200 while
 the first one was held open. Git keeps the folder when it fills it, so a worktree that was created has the same number as before.
 
-Nothing can come between the comparison and the deletion. Git has ended by then, and no other `lease` can create a folder that is there.
+For as long as the folder is there, no other `lease` can create it. So the answer holds until something deletes the folder, which is git
+when `worktree add` fails halfway, and `git worktree remove`. It is asked for again after each of them:
 
-When the folder cannot be opened or compared, it is not deleted. An empty folder or a worktree that is left over does less harm than one
-that is lost.
+- **Before `git worktree remove`,** which deletes a complete worktree.
+- **Before the empty folder is deleted,** which is only there when git has made nothing. After `git worktree remove` has succeeded, the
+  name is free, and another `lease` can have created its folder.
+- **Before `git worktree add` is run again.** `git_in` repeats a git command that has met another worktree being added or removed. That is
+  right when `worktree add` has made nothing yet. But the `git reset` that it runs at the end can fail with the same words, and git has
+  deleted the folder then. A second run would fill the folder of another `lease`, which would later delete it as its own.
+
+A worktree that was created, but in which git cannot check out the branch, is deleted only with `git worktree remove`. The command holds
+its lock until then, and there is no empty folder to delete after it.
+
+When the folder cannot be opened after it was created, it is deleted at once. When it cannot be compared later, it is not deleted. A
+folder that is left over does less harm than a worktree that is lost.
 
 *Alternatives:*
 
@@ -56,9 +67,11 @@ standard library there.
 
 ### 3. Tests
 
-One test through the binary, with a program in place of git, as the order of events has to be forced. For `git worktree add`, it deletes
-the folder, runs another `wtctl lease` to its end, and fails with the words of git. After that, the worktree of the other lease has to be
-there.
+Two tests through the binary, with a program in place of git, as the order of events has to be forced:
+
+- For `git worktree add`, it deletes the folder, runs another `wtctl lease` to its end, and fails with the words of git. Once these are
+  words after which git is not run again, and once words after which it is. The worktree of the other lease has to be there after that.
+- After `git worktree remove`, it creates the folder again, as another `lease` would. The folder has to be there after that.
 
 The case of a hook has a test already, `a_hook_of_the_repository_that_fails_leaves_no_worktree`. The one in which git makes nothing is
 checked by hand.
@@ -66,3 +79,6 @@ checked by hand.
 ## Risks / Trade-offs
 
 - [A file system that gives the same number to two folders, such as some network ones] → The folder is deleted, as today.
+- [`git worktree prune` can also take the entry of a worktree that git has just finished] → `git worktree remove` does not know the
+  worktree then, and `lease` leaves its folder there when it fails. This is as before: next to a prune without a pause, with two of five
+  leases that always fail, it happened in 6 of 16,000 rounds, and in 4 of 16,000 without this change.

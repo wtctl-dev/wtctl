@@ -2,8 +2,9 @@
 
 use std::ffi::OsStr;
 use std::path::Path;
+use std::process::Output;
 
-use super::{Branch, Error, failure, git, git_in, line};
+use super::{Branch, Error, failure, git, git_in, git_in_while, line};
 
 /// What `switch` checks out.
 pub(in crate::cli) enum Checkout<'a> {
@@ -22,11 +23,17 @@ pub(in crate::cli) async fn is_branch_name(name: &str) -> Result<bool, Error> {
     Ok(output.status.success() && line(output)? == name)
 }
 
-/// Creates a worktree in `folder`, which may be there if it is empty. It has no branch.
-pub(in crate::cli) async fn add_worktree(folder: &Path, commit: &str) -> Result<(), Error> {
+/// Creates a worktree in `folder`, which is there and empty. It has no branch. When git fails
+/// halfway, it deletes the folder. `is_there` tells whether it is still the same one, because git
+/// must not be run again in that of another command.
+pub(in crate::cli) async fn add_worktree(
+    folder: &Path,
+    commit: &str,
+    is_there: impl Fn() -> bool,
+) -> Result<(), Error> {
     let command = ["worktree", "add", "--quiet", "--detach", "--"].map(OsStr::new);
     let args = [&command[..], &[folder.as_os_str(), OsStr::new(commit)]].concat();
-    run(Path::new("."), &args).await
+    succeeded(&git_in_while(Path::new("."), &args, is_there).await?)
 }
 
 /// Deletes the worktree in `folder`, with everything in it.
@@ -73,10 +80,13 @@ pub(in crate::cli) async fn head(root: &Path) -> Result<String, Error> {
 }
 
 async fn run(folder: &Path, args: &[impl AsRef<OsStr>]) -> Result<(), Error> {
-    let output = git_in(folder, args).await?;
+    succeeded(&git_in(folder, args).await?)
+}
+
+fn succeeded(output: &Output) -> Result<(), Error> {
     if output.status.success() {
         Ok(())
     } else {
-        Err(failure(&output))
+        Err(failure(output))
     }
 }

@@ -397,12 +397,21 @@ async fn git(args: &[&str]) -> Result<Output, Error> {
 
 /// Runs git in another folder. Some of its commands read an entry of every worktree, and fail when
 /// another program is adding or removing one. They have changed nothing by then, and work a moment
-/// later.
+/// later. Only `worktree add` can also fail like this halfway.
 async fn git_in(folder: &Path, args: &[impl AsRef<OsStr>]) -> Result<Output, Error> {
+    git_in_while(folder, args, || true).await
+}
+
+/// Like `git_in`, but runs git another time only if `may_repeat` allows it.
+async fn git_in_while(
+    folder: &Path,
+    args: &[impl AsRef<OsStr>],
+    may_repeat: impl Fn() -> bool,
+) -> Result<Output, Error> {
     let started = Instant::now();
     loop {
         let output = run_git(folder, args).await?;
-        if !met_a_change(&output) || started.elapsed() >= CHANGE_LIMIT {
+        if !met_a_change(&output) || started.elapsed() >= CHANGE_LIMIT || !may_repeat() {
             return Ok(output);
         }
         sleep(CHANGE_PAUSE).await;

@@ -19,12 +19,13 @@ wtctl promises to remove only what it has created. This change corrects what pha
 
 - When a worktree cannot be created, `lease` deletes the folder only if it is still the one it has created. Otherwise, there is nothing
   left to clean up. The error is the same as today.
+- wtctl runs `git worktree add` a second time, as it does when another worktree is just being added or removed, only while the folder is
+  still that one.
+- After git has deleted a worktree, `lease` no longer deletes an empty folder at the same path. It can be that of another `lease`.
 
 ### Out of scope
 
 - Trying again when git has failed like this. The command fails with `git_failed`, as today.
-- A worktree that was created, but in which git cannot check out the branch. Its folder is there and locked by the command, so no other
-  `lease` can take it.
 - A person or another tool that deletes the folder of a worktree by hand while `lease` runs.
 
 ### Requirements delivered
@@ -47,7 +48,7 @@ None.
 
 ## Impact
 
-- **Code:** `src/cli/pool/free.rs`.
+- **Code:** `src/cli/pool/free.rs`, and the second run of git in `src/cli/git/`.
 - **Dependencies:** none.
 - **Public interface:** none.
 

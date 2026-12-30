@@ -1,6 +1,7 @@
 use std::fmt;
 use std::fs;
 use std::io;
+use std::path::Path;
 
 use serde::Serialize;
 use wtctl_platform::{AutoStartLock, Content, Directories, Harmless, Invocation, Registration};
@@ -45,13 +46,14 @@ impl Service {
             .map_err(Error::AutoStartUnavailable)
     }
 
-    /// What the registration file has to hold for the program that runs now.
-    pub(super) fn content(&self, directories: &Directories) -> Result<Content, Error> {
-        let program = std::env::current_exe().map_err(|e| {
-            Error::AutoStartFailed(format!("cannot find the program of wtctl: {e}"))
-        })?;
+    /// What the registration file has to hold for `program`.
+    pub(super) fn content(
+        &self,
+        program: &Path,
+        directories: &Directories,
+    ) -> Result<Content, Error> {
         self.0
-            .content(&program, directories)
+            .content(program, directories)
             .map_err(|e| Error::AutoStartFailed(e.to_string()))
     }
 
@@ -75,11 +77,11 @@ impl Service {
         Ok(registered.unwrap_or_else(|| own.clone()))
     }
 
-    /// Fails when the service manager would start another program than this
-    /// one, or a server that this program could not find.
-    pub(super) fn check_fit(&self, directories: &Directories) -> Result<(), Error> {
+    /// Fails when the service manager would start another program than `program`,
+    /// or a server that it could not find.
+    pub(super) fn check_fit(&self, program: &Path, directories: &Directories) -> Result<(), Error> {
         let text = self.text()?.unwrap_or_default();
-        if self.content(directories)?.fits(&text) {
+        if self.content(program, directories)?.fits(&text) {
             return Ok(());
         }
         Err(Error::AutoStartFailed(format!(

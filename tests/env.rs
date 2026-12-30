@@ -9,6 +9,7 @@
 mod sandbox;
 
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 
 use snapbox::str;
@@ -43,7 +44,7 @@ impl Sandbox {
 }
 
 #[test]
-fn every_folder_gives_the_root_namespace() {
+fn no_folder_chooses_another_namespace() {
     let sandbox = Sandbox::new();
     let _server = sandbox.serve(&[]);
     let project = sandbox.attached(TWO_APPS);
@@ -66,7 +67,6 @@ PORT=3000
     for (folder, args, expected) in [
         ("", ["env"].as_slice(), &app),
         ("apps/web-admin", &["env"], &app),
-        ("apps/web/src", &["env"], &app),
         ("", &["env", "--namespace", "web"], &web),
         ("apps/web", &["env", "--namespace", "app"], &app),
     ] {
@@ -76,6 +76,16 @@ PORT=3000
             .stdout_eq(expected.clone())
             .stderr_eq(str![""]);
     }
+    for args in [["env"].as_slice(), &["exec", "echo", "started"]] {
+        sandbox
+            .wtctl_in(&project.join("apps/web/src"), args)
+            .code(1)
+            .stdout_eq(str![""])
+            .stderr_eq(str![[r#"
+error[namespace_required]: this folder belongs to the namespace `web`, and not to the root namespace `app`; choose one with `--namespace web` or `--namespace app`
+
+"#]]);
+    }
 
     sandbox
         .wtctl_in(&project, &["env", "--namespace", "web", "--json"])
@@ -84,6 +94,36 @@ PORT=3000
 {"schema_version":1,"data":{"environment":"[..]","namespace":"web","variant":null,"variables":[{"name":"LOG_LEVEL","value":"info"},{"name":"PORT","value":"3000"}],"warnings":[]}}
 
 "#]]);
+}
+
+#[test]
+fn a_folder_belongs_to_the_innermost_app_also_through_a_link() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.attached(
+        "project: w8n3r6ty
+namespaces:
+  root: {path: .}
+  api: {path: apps/web/api}
+  web: {path: apps/web}
+",
+    );
+    // A branch can move an app while the config in force still has the old folder.
+    fs::create_dir_all(project.join("packages/site/api/src")).unwrap();
+    fs::create_dir(project.join("apps")).unwrap();
+    symlink("../packages/site", project.join("apps/web")).unwrap();
+
+    for (folder, app) in [
+        ("apps/web", "web"),
+        ("packages/site", "web"),
+        ("apps/web/api/src", "api"),
+        ("packages/site/api/src", "api"),
+    ] {
+        let failed = sandbox.wtctl_in(&project.join(folder), &["env"]).code(1);
+        failed.stderr_eq(format!(
+            "error[namespace_required]: [..] the namespace `{app}`, [..]\n"
+        ));
+    }
 }
 
 #[test]

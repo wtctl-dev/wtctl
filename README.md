@@ -104,9 +104,11 @@ wtctl detach                                  # removes the databases
 A database starts empty. Migrate and seed it with `wtctl exec`, or let
 [hooks](#hooks) do it in every new worktree. Your app has to take the address from
 its variables. Besides `URL`, a database has `HOST`, `PORT`, `NAME`, `USER` and
-`PASSWORD`. If a framework names its test database
-itself, point it at the one that wtctl made. wtctl never deletes a database that
-your app created. It then leaves the role there too, and says so.
+`PASSWORD`. A framework that creates and deletes its test database itself, as Django
+does, needs no second one: it makes the name from that of `dev`, which differs in each
+worktree. Do not point it at one that wtctl made, because it would delete it. wtctl
+never deletes a database that your app created. It then leaves the role there too, and
+says so.
 
 ## Services from your Compose file
 
@@ -254,6 +256,10 @@ wtctl exec npm run dev                   # the default values
 wtctl exec --variant test npm test       # the values of the variant `test`
 ```
 
+**Without the flag, the tests use the database of the app, and can empty it.** To be
+safe, give the test database a variable of its own, such as `TEST_DATABASE_URL`, and let
+the test settings of your app read that.
+
 `wtctl env` and `wtctl shell` have the same flag. In the variant, `APP_URL` has
 the port of the variant, because `${PORT}` is always the value of the variant
 that is used. `${root.PORT}` is the default value everywhere, and
@@ -316,10 +322,9 @@ A step runs in the folder of its app, with the variables that `wtctl exec` gives
 program. For those of a variant, call `wtctl exec` in the step, as in
 `wtctl exec --variant test npm run migrate` for the database of the tests.
 
-**In a repository with several apps, name the app.** Without `--namespace`,
-`wtctl exec` uses the variables of the root namespace, also in the folder of another
-app and in a step of it. The step would then work on the database of the wrong app.
-For an app `api` in `apps/api`, this is right:
+**In a repository with several apps, name the app.** The folder does not choose it.
+Without `--namespace`, `wtctl exec` fails in the folder of an app other than the root
+one, also in a step of it. For an app `api` in `apps/api`, this is right:
 
 ```sh
 wtctl exec --namespace api --variant test npm run migrate            # in a step of api
@@ -685,6 +690,7 @@ cd wtctl
 cargo build
 cargo test
 scripts/test-postgres.sh    # needs Docker and psql
+scripts/test-apps.sh        # needs Docker with Docker Compose, psql, uv, Elixir and Node
 cargo test --features test-compose --test compose    # needs Docker with Docker Compose
 ```
 

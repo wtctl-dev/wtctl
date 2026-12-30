@@ -124,7 +124,7 @@ impl Attached {
         // it does not matter which namespace was meant, so this comes first.
         let generated = generated(&self.root, config, &self.environment).await?;
         let (namespace, variant) = (target.namespace.as_deref(), target.variant.as_deref());
-        let set = self.in_force.set(namespace, variant)?;
+        let set = self.in_force.set(&self.root, namespace, variant)?;
         Env::of(config, &self.environment, set, generated).await
     }
 }

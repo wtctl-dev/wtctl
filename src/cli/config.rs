@@ -16,26 +16,51 @@ pub(super) struct InForce {
 }
 
 impl InForce {
-    /// The name of the namespace that a command works on when it is given none.
-    pub(super) fn root_namespace(&self) -> Result<&str, Error> {
-        match self.config.root_namespace() {
-            Some((name, _)) => Ok(name),
-            None => Err(self.not_found(
+    /// The name of the namespace that a command works on when it is given none, in the worktree with
+    /// this root. The current folder never chooses one, because the same command would then do
+    /// different things.
+    pub(super) fn default_namespace(&self, root: &Path) -> Result<&str, Error> {
+        let Some((name, _)) = self.config.root_namespace() else {
+            return Err(self.not_found(
                 "the project has no root namespace, the one whose folder is `.`; choose one with \
                  `--namespace <name>`",
-            )),
+            ));
+        };
+        match self.app_around(root)? {
+            Some(of_folder) => Err(Error::NamespaceRequired {
+                of_folder: of_folder.to_owned(),
+                root: name.clone(),
+            }),
+            None => Ok(name),
         }
     }
 
-    /// The variables that a command works on when a person names these, or none.
+    /// The namespace, other than the root one, whose folder holds the current one. When one app is
+    /// inside another, it is the inner one.
+    fn app_around(&self, root: &Path) -> Result<Option<&str>, Error> {
+        // The real folders are compared, because either can have been reached through a link.
+        let current = Path::new(".").canonicalize();
+        let current = current.map_err(|_| Error::NotInWorktree)?;
+        let apps = self.config.namespaces.iter().filter(|(_, n)| n.path != ".");
+        let around = apps.filter_map(|(name, namespace)| {
+            let folder = root.join(&namespace.path).canonicalize().ok()?;
+            let depth = folder.components().count();
+            current.starts_with(folder).then_some((depth, name))
+        });
+        Ok(around.max().map(|(_, name)| name.as_str()))
+    }
+
+    /// The variables that a command in the worktree with this root works on when a person names
+    /// these, or none.
     pub(super) fn set<'a>(
         &'a self,
+        root: &Path,
         namespace: Option<&'a str>,
         variant: Option<&'a str>,
     ) -> Result<SetName<'a>, Error> {
         let namespace = match namespace {
             Some(namespace) => namespace,
-            None => self.root_namespace()?,
+            None => self.default_namespace(root)?,
         };
         let Some(content) = self.config.namespaces.get(namespace) else {
             return Err(self.no_such_namespace(namespace));

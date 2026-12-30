@@ -6,6 +6,7 @@
 //! What needs a database too also takes the feature `test-postgres`, `psql` and the image of
 //! Postgres.
 
+mod docker_engine;
 #[expect(dead_code, reason = "each test file uses only a part of it")]
 mod sandbox;
 
@@ -21,21 +22,19 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use snapbox::cmd::{Command, OutputAssert, cargo_bin};
-use wtctl_model::Id;
 
+use docker_engine::{LABEL, OnTheEngine, docker, docker_config, real, real_docker};
 use sandbox::{Sandbox, Server, write_program};
 
 const IMAGE: &str = "busybox:1.37";
 const OLDER_IMAGE: &str = "busybox:1.36";
-const LABEL: &str = "com.docker.compose.project";
 
-/// A repository of a project of its own, and all that the project has on the engine, which
-/// goes with it, also when the test fails.
+/// A repository of a project of its own, and all that the project has on the engine.
 struct World {
     sandbox: Sandbox,
     _server: Server,
     project: PathBuf,
-    id: Id,
+    on_the_engine: OnTheEngine,
 }
 
 impl World {
@@ -45,11 +44,9 @@ impl World {
         let sandbox = Sandbox::new();
         symlink(real_docker(), sandbox.bin().join("docker")).unwrap();
         let server = sandbox.serve(&[]);
-        let mut random = [0; 8];
-        getrandom::fill(&mut random).unwrap();
         let world = Self {
             project: sandbox.repository("app", "main"),
-            id: Id::from_random(random),
+            on_the_engine: OnTheEngine::new(),
             sandbox,
             _server: server,
         };
@@ -64,7 +61,7 @@ impl World {
             "project: {}\nnamespace: api\ncopy: [.env]\n\
              resources: {{stack: {{kind: compose, file: compose.yaml{stack}}}}}\n\
              variables: {{COMPOSE_PROJECT_NAME: '${{resource.stack.PROJECT}}'{variables}}}\n",
-            self.id
+            self.on_the_engine.project
         );
         fs::write(self.project.join("wtctl.yaml"), config).unwrap();
     }
@@ -76,7 +73,11 @@ impl World {
     fn write_in(&self, folder: &Path, file: &str, text: &str) {
         let file = folder.join(file);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, text.replace("ID", &self.id.to_string())).unwrap();
+        fs::write(
+            file,
+            text.replace("ID", &self.on_the_engine.project.to_string()),
+        )
+        .unwrap();
     }
 
     /// Commits everything, and adds a worktree that has it.
@@ -136,89 +137,6 @@ impl World {
     fn stack(&self, folder: &Path) -> String {
         self.output(folder, "COMPOSE_PROJECT_NAME")
     }
-
-    /// All that the project has on the engine, each with its Compose project before it.
-    fn on_the_engine(&self) -> Vec<(&'static str, String)> {
-        let mut found = Vec::new();
-        let label = format!("{{{{.Label \"{LABEL}\"}}}}");
-        for (what, list, name) in [
-            (
-                "container",
-                ["container", "ls", "--all"].as_slice(),
-                "{{.ID}}",
-            ),
-            ("network", &["network", "ls"], "{{.Name}}"),
-            ("volume", &["volume", "ls"], "{{.Name}}"),
-        ] {
-            let format = format!("{label} {name}");
-            let listed = docker(&[list, &["--format", &format]].concat());
-            found.extend(listed.lines().map(|line| (what, line.to_owned())));
-        }
-        let filter = format!("label={LABEL}");
-        let list = [
-            "image",
-            "ls",
-            "--all",
-            "--quiet",
-            "--no-trunc",
-            "--filter",
-            &filter,
-        ];
-        for image in docker(&list).lines() {
-            let format = format!("{{{{index .Config.Labels \"{LABEL}\"}}}} {image}");
-            // Another test can have removed it meanwhile.
-            let inspect = real(&["image", "inspect", "--format", &format, image]);
-            let inspected = inspect.output().unwrap();
-            let line = String::from_utf8(inspected.stdout).unwrap();
-            found.push(("image", line.trim().to_owned()));
-        }
-        found.retain(|(_, line)| line.contains(&self.id.to_string()));
-        found.sort();
-        found.dedup();
-        found
-    }
-
-    /// Fails when wtctl has left anything.
-    fn assert_nothing_is_left(&self) {
-        let mut found = self.on_the_engine();
-        found.retain(|(_, line)| line.starts_with("wtctl_"));
-        assert_eq!(found, []);
-    }
-}
-
-impl Drop for World {
-    fn drop(&mut self) {
-        // Containers come first, because they use all others.
-        for (what, line) in self.on_the_engine() {
-            let (_, name) = line.split_once(' ').unwrap();
-            let args = [what, "rm", "--force", name];
-            let _ = real(&args).output();
-        }
-    }
-}
-
-fn real_docker() -> PathBuf {
-    let path = std::env::var_os("PATH").unwrap();
-    let mut found = std::env::split_paths(&path).map(|folder| folder.join("docker"));
-    let found = found.find(|program| program.is_file());
-    found.expect("docker is installed")
-}
-
-fn docker_config() -> PathBuf {
-    let config = std::env::var_os("DOCKER_CONFIG").map(PathBuf::from);
-    config.unwrap_or_else(|| Path::new(&std::env::var_os("HOME").unwrap()).join(".docker"))
-}
-
-fn real(args: &[&str]) -> Command {
-    Command::new(real_docker()).args(args)
-}
-
-/// Runs `docker` as the developer does.
-fn docker(args: &[&str]) -> String {
-    let output = real(args).output().unwrap();
-    let error = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{args:?}\n{error}");
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
 /// The ID of the container of a service, whether it runs or not.
@@ -308,11 +226,11 @@ fn services_live_as_long_as_their_environment() {
 
     // The developer uses the same file, with the names in it.
     let file = world.project.join("compose.yaml");
-    let own = format!("own-{}", world.id);
+    let own = format!("own-{}", world.on_the_engine.project);
     let up = ["compose", "-p", &own, "-f", file.to_str().unwrap()];
     docker(&[&up[..], &["up", "--detach", "--wait"]].concat());
     let of_developer = || {
-        let mut found = world.on_the_engine();
+        let mut found = world.on_the_engine.all();
         found.retain(|(_, line)| line.starts_with("own-"));
         found
     };
@@ -383,7 +301,7 @@ fn services_live_as_long_as_their_environment() {
         let detach = world.command(folder, &["detach", "--yes"]);
         detach.assert().code(0).stderr_eq("");
     }
-    world.assert_nothing_is_left();
+    world.on_the_engine.assert_nothing_is_left();
     assert_eq!(of_developer(), before);
 }
 
@@ -418,7 +336,7 @@ fn the_containers_are_gone_when_a_step_of_after_destroy_runs() {
     assert_eq!(seen("before-destroy").lines().count(), 1);
     assert_eq!(seen("after-destroy"), "");
     assert!(!world.project.join("data").exists());
-    world.assert_nothing_is_left();
+    world.on_the_engine.assert_nothing_is_left();
 }
 
 #[test]
@@ -442,8 +360,8 @@ fn only_what_the_config_names_is_started_and_published() {
         "override.yaml",
         "services: {web: {environment: {VALUE: both}}}\n",
     );
-    let volume = format!("shop-{}", world.id);
-    let label = format!("{LABEL}=own-{}", world.id);
+    let volume = format!("shop-{}", world.on_the_engine.project);
+    let label = format!("{LABEL}=own-{}", world.on_the_engine.project);
     docker(&["volume", "create", "--label", &label, &volume]);
 
     world.wtctl(&["attach"]).code(0);
@@ -463,7 +381,7 @@ fn only_what_the_config_names_is_started_and_published() {
     assert_eq!(get(&port, "visits").as_deref(), Some("7"));
 
     world.wtctl(&["detach", "--yes"]).code(0).stderr_eq("");
-    world.assert_nothing_is_left();
+    world.on_the_engine.assert_nothing_is_left();
     let mount = format!("{volume}:/data");
     let read = [
         "run",
@@ -603,7 +521,7 @@ fn a_service_that_does_not_start_is_named_without_its_logs() {
     );
     world.wtctl(&["attach"]).code(0);
     world.wtctl(&["detach", "--yes"]).code(0).stderr_eq("");
-    world.assert_nothing_is_left();
+    world.on_the_engine.assert_nothing_is_left();
 }
 
 #[test]
@@ -641,7 +559,7 @@ fn a_file_that_cannot_be_used_leaves_the_worktree_unattached() {
         assert!(!stderr(&failed).contains("cr3t"), "{}", stderr(&failed));
         assert!(!world.project.join(".wtctl").exists());
     }
-    world.assert_nothing_is_left();
+    world.on_the_engine.assert_nothing_is_left();
 }
 
 #[test]
@@ -669,7 +587,7 @@ fn services_that_are_gone_are_not_made_anew() {
     let failed = world.wtctl(&["attach"]).code(1);
     let said = ["error[resource_failed]", "`wtctl detach`", "`wtctl attach`"];
     assert_says(&failed, &said);
-    world.assert_nothing_is_left();
+    world.on_the_engine.assert_nothing_is_left();
     world.wtctl(&["detach", "--yes"]).code(0).stderr_eq("");
     world.wtctl(&["attach"]).code(0);
 }
@@ -699,7 +617,7 @@ fn only_services_without_data_are_made_anew() {
         let stack = world.stack(&world.project);
         for start in [["exec", "/bin/true"].as_slice(), &["attach"]] {
             world.wtctl(&["suspend"]).code(0);
-            docker(&["container", "rm", &container(&stack, "app")]);
+            docker(&["container", "rm", "--volumes", &container(&stack, "app")]);
             let started = world.wtctl(start);
             if is_made {
                 started.code(0);
@@ -710,7 +628,7 @@ fn only_services_without_data_are_made_anew() {
             }
         }
         world.wtctl(&["detach", "--yes"]).code(0);
-        world.assert_nothing_is_left();
+        world.on_the_engine.assert_nothing_is_left();
     }
 }
 
@@ -775,17 +693,17 @@ fn an_image_that_is_built_belongs_to_the_environment() {
     for text in ["one", "two"] {
         dockerfile(text);
         world.wtctl(&["attach"]).code(0);
-        let expected = format!("{text} {}", world.id);
+        let expected = format!("{text} {}", world.on_the_engine.project);
         assert_eq!(
             ["Web", "worker", "other"].map(version),
             [(); 3].map(|()| expected.clone())
         );
     }
-    let own = format!("reference=shop-{}*", world.id);
+    let own = format!("reference=shop-{}*", world.on_the_engine.project);
     assert_eq!(docker(&["image", "ls", "--quiet", "--filter", &own]), "");
 
     world.wtctl(&["detach", "--yes"]).code(0).stderr_eq("");
-    world.assert_nothing_is_left();
+    world.on_the_engine.assert_nothing_is_left();
 }
 
 #[test]
@@ -812,14 +730,14 @@ fn cleanup_finds_the_engine_from_another_shell() {
     let named =
         "services: {web: {image: a, volumes: ['data:/data']}}\nvolumes: {data: {name: shop-ID}}\n";
     world.write("compose.yaml", named);
-    let volume = format!("shop-{}", world.id);
-    let label = format!("{LABEL}=own-{}", world.id);
+    let volume = format!("shop-{}", world.on_the_engine.project);
+    let label = format!("{LABEL}=own-{}", world.on_the_engine.project);
     docker(&["volume", "create", "--label", &label, &volume]);
     let cleanup = world.command(&world.project, &["cleanup", "--yes", id]);
     let cleanup = cleanup.env("DOCKER_HOST", "unix:///nonexistent/docker.sock");
     let cleanup = cleanup.env("COMPOSE_FILE", "compose.yaml").assert();
     cleanup.code(0).stderr_eq("");
-    world.assert_nothing_is_left();
+    world.on_the_engine.assert_nothing_is_left();
     assert_eq!(
         docker(&["volume", "inspect", "--format", "{{.Name}}", &volume]),
         volume
@@ -835,7 +753,8 @@ fn what_a_container_of_the_developer_uses_stays() {
     let world = World::new("", "", &compose);
     world.wtctl(&["attach"]).code(0);
     let stack = world.stack(&world.project);
-    let [name, label] = ["user", "own"].map(|start| format!("{start}-{}", world.id));
+    let [name, label] =
+        ["user", "own"].map(|start| format!("{start}-{}", world.on_the_engine.project));
     let label = format!("{LABEL}={label}");
     let [volume, network] = [format!("{stack}_data"), format!("{stack}_default")];
     let mount = format!("{volume}:/data");
@@ -855,7 +774,7 @@ fn what_a_container_of_the_developer_uses_stays() {
 
     let detached = world.wtctl(&["detach", "--yes"]).code(0);
     assert_says(&detached, &["warning: ", &volume, &network, &name]);
-    let left = world.on_the_engine().into_iter();
+    let left = world.on_the_engine.all().into_iter();
     let left: Vec<_> = left.filter(|(_, line)| line.starts_with(&stack)).collect();
     let expected = [("network", &network), ("volume", &volume)];
     assert_eq!(
@@ -880,7 +799,7 @@ fn a_suspended_environment_keeps_its_data_its_ports_and_its_containers() {
         &compose(OLDER_IMAGE, &old),
     );
     let file = world.project.join("compose.yaml");
-    let own = format!("own-{}", world.id);
+    let own = format!("own-{}", world.on_the_engine.project);
     let up = ["compose", "-p", &own, "-f", file.to_str().unwrap()];
     docker(&[&up[..], &["up", "--detach", "--wait"]].concat());
 
@@ -949,7 +868,7 @@ fn a_suspended_environment_keeps_its_data_its_ports_and_its_containers() {
     // Without a step that needs the services, nothing is started. It would say so.
     world.wtctl(&["suspend"]).code(0);
     world.wtctl(&["detach", "--yes"]).code(0).stderr_eq("");
-    world.assert_nothing_is_left();
+    world.on_the_engine.assert_nothing_is_left();
 }
 
 #[test]
@@ -974,7 +893,7 @@ fn the_steps_of_hooks_find_the_services_running() {
     let detached = world.wtctl(&["detach", "--yes"]).code(0);
     assert_says(&detached, &["is suspended; starting it again"]);
     assert_eq!(seen("before-destroy"), seen("after-create"));
-    world.assert_nothing_is_left();
+    world.on_the_engine.assert_nothing_is_left();
 }
 
 #[test]
@@ -1092,7 +1011,7 @@ services:
              \x20   kind: postgres\n\
              \x20   server: {{host: 127.0.0.1, port: '${{resource.stack.ports.db}}', user: postgres, password: pw}}\n\
              variables: {{DATABASE_URL: '${{resource.dev.URL}}'}}\n",
-            world.id
+            world.on_the_engine.project
         );
         fs::write(world.project.join("wtctl.yaml"), config).unwrap();
     };
@@ -1130,5 +1049,5 @@ services:
     }
 
     world.wtctl(&["detach", "--yes"]).code(0);
-    world.assert_nothing_is_left();
+    world.on_the_engine.assert_nothing_is_left();
 }

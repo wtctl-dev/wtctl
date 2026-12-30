@@ -1,0 +1,18 @@
+project: p2h4x6n8
+namespace: root
+copy:
+  - _build/
+  - deps/
+resources:
+  dev:
+    kind: postgres
+  test:
+    kind: postgres
+variables:
+  PORT:
+    generate: port
+  DATABASE_URL: ${resource.dev.URL}
+variants:
+  test:
+    variables:
+      DATABASE_URL: ${resource.test.URL}

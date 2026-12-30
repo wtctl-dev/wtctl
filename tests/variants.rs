@@ -99,9 +99,8 @@ fn a_program_gets_what_differs_and_all_else() {
     let project = sandbox.attached(CONFIG);
 
     let print = "echo $HOST $NAME ${CI-none}; echo $PORT; echo $URL; echo $KEY";
-    let web = project.join("web");
     let [default, test] = [[].as_slice(), &["--variant", "test"]].map(|flags| {
-        let printed = sandbox.in_exec(&web, flags, print);
+        let printed = sandbox.in_exec(&project, flags, print);
         let lines: Vec<_> = printed.lines().map(str::to_owned).collect();
         <[String; 4]>::try_from(lines).unwrap()
     });

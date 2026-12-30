@@ -129,8 +129,8 @@ succeeded. Run it there with `wtctl exec`.
 ## Tests and several apps
 
 A step uses the normal values of its app. For those of a [variant](/docs/tests/), call `wtctl exec` in the step. In a
-repo with several apps, also name the app, even in a step in its own folder. Otherwise the step works on the database of
-the app at the root:
+repo with several apps, also name the app, even in a step in its own folder. Without the name, `wtctl exec` fails, and with
+`set -e`, so does the step:
 
 ```sh title="apps/api/.wtctl/hooks/after-create/10-migrate.sh"
 #!/bin/sh

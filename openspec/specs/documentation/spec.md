@@ -91,3 +91,30 @@ that `git clean -ffdx` in the main checkout deletes leased worktrees.
 #### Scenario: An env file that is there already
 - **WHEN** a reader opens the guide "Env files"
 - **THEN** it says to move the values that they need into the config or the vault, before it shows how to add `env_files`
+
+### Requirement: Frameworks with a test database of their own
+The guide "Tests" SHALL say that a framework which creates and deletes its test database, under a name that it makes from that of the
+app, needs no second database from wtctl. It SHALL name Django as one, and SHALL warn that such a framework deletes the database of
+wtctl when it is pointed at it.
+
+#### Scenario: Django
+- **WHEN** a reader with a Django app opens the guide "Tests"
+- **THEN** it says to run the tests with `wtctl exec`, without a variant for the database
+- **AND** it says why the app must not use a database of wtctl for its tests
+
+### Requirement: Tests on the wrong database
+The guide "Tests" SHALL warn that tests which are run without the variant use the database of the app, and can empty it. It SHALL say
+how a project makes sure that this does not happen.
+
+#### Scenario: The flag is forgotten
+- **WHEN** a reader opens the guide "Tests"
+- **THEN** it says what `wtctl exec` without `--variant test` does to the data of the app
+- **AND** it shows a variable of its own for the test database, which needs no flag
+
+### Requirement: Services that several apps share
+The guide "Namespaces" SHALL show a repository whose apps have databases of their own on one server, which comes from a Compose file at
+the root.
+
+#### Scenario: One Postgres server for all apps
+- **WHEN** a reader has a Compose file at the root of a monorepo and opens the guide "Namespaces"
+- **THEN** it shows the config of the root namespace with the Compose file, and that of an app whose database is on its server

@@ -55,6 +55,36 @@ $ wtctl exec --variant test npm test
 
 `wtctl env` and `wtctl shell` take `--variant` too.
 
+> **Without `--variant`, your tests use the database of your app**
+>
+> `wtctl exec npm test` works too, and if your tests empty their tables, the data that you work with is gone. A person or
+> an agent forgets the flag sooner or later.
+
+## Do without the flag
+
+If your app can read another variable in its tests, give the test database one of its own, and no variant:
+
+```yaml title="wtctl.yaml"
+resources:
+  dev:
+    kind: postgres
+  test:
+    kind: postgres
+variables:
+  DATABASE_URL: ${resource.dev.URL}
+  TEST_DATABASE_URL: ${resource.test.URL}
+```
+
+Let the test settings of your app read `TEST_DATABASE_URL`, and fail when it is missing. In Phoenix, that is
+`config/runtime.exs`:
+
+```elixir title="config/runtime.exs"
+database_url = if config_env() == :test, do: "TEST_DATABASE_URL", else: "DATABASE_URL"
+config :shop, Shop.Repo, url: System.fetch_env!(database_url)
+```
+
+Then `wtctl exec mix test` always uses the right one.
+
 ## An env file for the tests
 
 Some tools read `.env.test` on their own. Name it in the variant, and add it to `.gitignore`. wtctl replaces the whole
@@ -76,7 +106,22 @@ variants:
         generate: port
 ```
 
-## If your framework names the test database itself
+## If your framework creates the test database itself
 
-Some frameworks add something like `_test` to the name of your database, and create that one. Point them at the database
-from wtctl instead. wtctl does not delete what your framework created, so it would stay behind after `wtctl detach`.
+Some frameworks create a database for each run, under a name that they make from that of your app's database, and delete
+it afterwards. Django is one: it puts `test_` in front of the name. The database of your app already has another name in
+each worktree, so that of the tests has too. You need neither a second database nor a variant:
+
+```console
+$ wtctl exec python manage.py test --noinput
+```
+
+With `--noinput`, Django does not stop to ask when a run that was cut short has left its database behind.
+
+> **Do not point such a framework at a database from wtctl**
+>
+> Django deletes the database that it runs its tests on. Your next run would then have none, and `wtctl attach` does not
+> bring it back.
+
+wtctl does not delete a database that your framework created. If a run was cut short, its database stays behind after
+`wtctl detach`, which names it.

@@ -12,7 +12,7 @@ use super::output::Format;
 
 /// The help of the flag `--namespace`, which is the same for every command.
 const NAMESPACE: &str = "The namespace. Without it, this is the root namespace, the one whose \
-    folder is `.`";
+    folder is `.`. In the folder of another one, it is needed";
 
 #[derive(Parser)]
 #[command(name = "wtctl", about, disable_help_subcommand = true)]

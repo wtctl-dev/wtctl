@@ -372,8 +372,9 @@ and may change until 1.0.
 - **NS-3** (phase 1). One namespace can refer to another's values, so one app
   can be given the address of another.
 - **NS-4** (phase 1). Every namespace has a folder, and the one whose folder is
-  the root of the repository is the root namespace. Commands work on it in any
-  folder. A flag selects another namespace by name.
+  the root of the repository is the root namespace. Commands work on it unless
+  a flag selects another namespace by name. In the folder of another namespace,
+  they fail without the flag, so that nobody gets the wrong variables unnoticed.
 - **NS-5** (phase 1). An environment holds every namespace in the config.
 - **NS-6** (phase 2). `wtctl attach` can take only chosen namespaces. The
   variables of the others resolve to the main checkout's environment.
@@ -776,8 +777,8 @@ their own.
 2. Hooks, from phase 2. They are built.
 3. Phase 4, up to the user's own settings. See
    [Phase 4 in detail](#phase-4-in-detail).
-4. What is left of phase 1: the website, the example apps with the test of two
-   agents, macOS, and the first release.
+4. What is left of phase 1: the website, the test of two agents with the example
+   apps, macOS, and the first release.
 5. The rest of phase 2: `wtctl check`, then attaching only some namespaces.
 
 The place of the rest of phase 4 among the others is not decided.
@@ -788,9 +789,11 @@ The place of the rest of phase 4 among the others is not decided.
   developer or the agent migrates and seeds them with `wtctl exec` after
   `attach`.
 - The server has no unattended job yet.
-- Phase 1 is checked against example apps in Phoenix with Ecto, Django,
-  Express with Knex, and Prisma, with Postgres running natively and in a
-  container.
+- Phase 1 is checked with small apps in Django, in Phoenix with Ecto, and in
+  Express with Prisma. A test runs each of them in two worktrees at once. The
+  first two use a Postgres server that already runs, and the last one gets its
+  server from Docker Compose. Another test does the same with a monorepo of the
+  apps in Django and Express, which share a server from Docker Compose.
 - **Phase 1 is done when** two agents, each in its own worktree, run the same
   example app's tests at the same time without clashing, on both macOS and
   Linux. The test passes with Claude Code and with Codex.

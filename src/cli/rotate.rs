@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::fmt;
+use std::path::Path;
 
 use serde::Serialize;
 use wtctl_model::{Rotation, Scope, VariableName};
@@ -37,7 +38,7 @@ pub(super) async fn rotate(args: args::Rotate) -> Result<Rotate, Error> {
     let root = git::root().await?;
     let (environment, chosen) = State::of(&root).await?.attached(&root)?;
     let in_force = config::in_force(&root, chosen.as_deref()).await?;
-    let scope = scope(args, &in_force)?;
+    let scope = scope(args, &root, &in_force)?;
     let wanted = orchestrator::wanted_values(&in_force.config);
 
     // The server is not asked to rotate first: when that request is sent twice,
@@ -80,7 +81,7 @@ pub(super) async fn rotate(args: args::Rotate) -> Result<Rotate, Error> {
 }
 
 /// What the command line asks to rotate.
-fn scope(args: args::Rotate, in_force: &InForce) -> Result<Scope, Error> {
+fn scope(args: args::Rotate, root: &Path, in_force: &InForce) -> Result<Scope, Error> {
     let args::Rotate {
         name,
         namespace,
@@ -91,7 +92,7 @@ fn scope(args: args::Rotate, in_force: &InForce) -> Result<Scope, Error> {
     }
     let namespace = match namespace {
         Some(namespace) => namespace,
-        None => in_force.root_namespace()?.to_owned(),
+        None => in_force.default_namespace(root)?.to_owned(),
     };
     Ok(match name {
         Some(name) => Scope::Variable { namespace, name },

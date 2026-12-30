@@ -5,6 +5,7 @@
 //! nothing that lets the tests in may listen on port 5432 of `localhost`.
 //! `scripts/test-postgres.sh` sets all of this up.
 
+mod postgres_server;
 #[expect(dead_code, reason = "each test file uses only a part of it")]
 mod sandbox;
 
@@ -17,19 +18,18 @@ use std::process::{Child, Stdio};
 
 use serde_json::Value;
 use snapbox::cmd::{Command, OutputAssert, cargo_bin};
-use wtctl_model::Id;
 
+use postgres_server::{OnTheServer, admin, real_psql};
 use sandbox::{Sandbox, Server};
 
 const DEV: &str = "dev: {kind: postgres}";
 
-/// A repository of a project of its own, and all that the project has on the server. Its
-/// databases and roles go with it, also when the test fails.
+/// A repository of a project of its own, and all that the project has on the server.
 struct World {
     sandbox: Sandbox,
     _server: Server,
     project: PathBuf,
-    id: Id,
+    on_the_server: OnTheServer,
 }
 
 impl World {
@@ -37,11 +37,9 @@ impl World {
         let sandbox = Sandbox::new();
         symlink(real_psql(), sandbox.bin().join("psql")).unwrap();
         let server = sandbox.serve(&[]);
-        let mut random = [0; 8];
-        getrandom::fill(&mut random).unwrap();
         let world = Self {
             project: sandbox.repository("app", "main"),
-            id: Id::from_random(random),
+            on_the_server: OnTheServer::new(),
             sandbox,
             _server: server,
         };
@@ -61,7 +59,7 @@ impl World {
             "project: {}\nnamespace: api\nresources: {{{resources}}}\n\
              variables: {{DATABASE_URL: '${{resource.dev.URL}}'}}\n\
              {variants}",
-            self.id
+            self.on_the_server.project
         );
         fs::write(self.project.join("wtctl.yaml"), config).unwrap();
     }
@@ -92,25 +90,16 @@ impl World {
         self.command(folder, &args).assert()
     }
 
-    /// The databases of the project, and those that its roles own.
     fn databases(&self) -> Vec<String> {
-        admin(&format!(
-            "SELECT datname FROM pg_database JOIN pg_roles r ON datdba = r.oid \
-             WHERE rolname LIKE '%{0}%' OR datname LIKE '%{0}%' ORDER BY 1",
-            self.id
-        ))
+        self.on_the_server.databases()
     }
 
     fn roles(&self) -> Vec<String> {
-        admin(&format!(
-            "SELECT rolname FROM pg_roles WHERE rolname LIKE '%{}%' ORDER BY 1",
-            self.id
-        ))
+        self.on_the_server.roles()
     }
 
     fn assert_nothing_is_left(&self) {
-        assert_eq!(self.databases(), [""; 0]);
-        assert_eq!(self.roles(), [""; 0]);
+        self.on_the_server.assert_nothing_is_left();
     }
 
     /// The only database, which has the name of the only role.
@@ -122,7 +111,7 @@ impl World {
 
     /// Creates another superuser, whose password is `few`.
     fn user(&self, rights: &str) -> String {
-        let user = format!("test_{}", self.id);
+        let user = format!("test_{}", self.on_the_server.project);
         admin(&format!("CREATE ROLE {user} LOGIN {rights} PASSWORD 'few'"));
         user
     }
@@ -143,36 +132,6 @@ impl World {
         fs::write(&program, script).unwrap();
         fs::set_permissions(&program, Permissions::from_mode(0o755)).unwrap();
     }
-}
-
-impl Drop for World {
-    fn drop(&mut self) {
-        for database in self.databases() {
-            admin(&format!("DROP DATABASE \"{database}\" WITH (FORCE)"));
-        }
-        for role in self.roles() {
-            admin(&format!("DROP ROLE \"{role}\""));
-        }
-    }
-}
-
-fn real_psql() -> PathBuf {
-    let path = std::env::var_os("PATH").unwrap();
-    let mut found = std::env::split_paths(&path).map(|folder| folder.join("psql"));
-    let found = found.find(|program| program.is_file());
-    found.expect("psql is installed")
-}
-
-/// Runs a statement as the user of the tests, and returns the lines of its result.
-fn admin(sql: &str) -> Vec<String> {
-    let output = Command::new(real_psql())
-        .args(["-XqAtw", "-d", "postgres", "-c", sql])
-        .output()
-        .unwrap();
-    let error = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{sql}\n{error}");
-    let output = String::from_utf8(output.stdout).unwrap();
-    output.lines().map(str::to_owned).collect()
 }
 
 fn stdout(output: &OutputAssert) -> String {
@@ -273,7 +232,10 @@ fn a_hook_fills_the_database_of_each_worktree() {
 fn a_database_that_is_gone_is_named_although_an_env_file_fails() {
     let world = World::new(DEV);
     world.attach();
-    let config = format!("project: {}\nnamespace: api\nenv_files: [.env]\n", world.id);
+    let config = format!(
+        "project: {}\nnamespace: api\nenv_files: [.env]\n",
+        world.on_the_server.project
+    );
     fs::write(world.project.join("wtctl.yaml"), config).unwrap();
     fs::create_dir(world.project.join(".env")).unwrap();
     let failed = world.wtctl(&["attach"]).code(1);
@@ -296,7 +258,7 @@ fn an_environment_can_have_two_databases_and_an_app_can_make_more() {
     let [dev, test] = [name(&[]), name(&["--variant", "test"])];
     assert_eq!(world.databases(), [dev, test]);
 
-    let extra = format!("test_{}", world.id);
+    let extra = format!("test_{}", world.on_the_server.project);
     let app = |sql: &str| world.app(&world.project, sql).code(0);
     app(&format!("CREATE DATABASE {extra}"));
     app("CREATE EXTENSION hstore");
@@ -399,12 +361,15 @@ fn a_new_database_has_nothing_of_the_template_of_the_server() {
         let psql = Command::new(real_psql()).args(["-Xqw", "-d", "template1", "-c", sql]);
         psql.assert().code(0);
     };
-    template(&format!("CREATE TABLE stray_{} ()", world.id));
+    template(&format!(
+        "CREATE TABLE stray_{} ()",
+        world.on_the_server.project
+    ));
     let attached = world.wtctl(&["attach"]);
     let tables = "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'";
     let tables = world.app(&world.project, tables);
     // All tests share it, so the table goes before anything can fail.
-    template(&format!("DROP TABLE stray_{}", world.id));
+    template(&format!("DROP TABLE stray_{}", world.on_the_server.project));
     attached.code(0);
     assert_eq!(stdout(&tables.code(0)), "0\n");
 }

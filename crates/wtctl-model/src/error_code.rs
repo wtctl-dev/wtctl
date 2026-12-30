@@ -48,6 +48,9 @@ pub enum ErrorCode {
     SettingsInvalid,
     /// The config has no namespace of that name, or none for the root.
     NamespaceNotFound,
+    /// The current folder belongs to another namespace than the root one, and the command does not
+    /// say which of the two it is for.
+    NamespaceRequired,
     /// The namespace has no variant of that name.
     VariantNotFound,
     /// The command needs an environment, and the worktree has none.
@@ -124,6 +127,7 @@ impl ErrorCode {
             Self::ConfigInvalid => "config_invalid",
             Self::SettingsInvalid => "settings_invalid",
             Self::NamespaceNotFound => "namespace_not_found",
+            Self::NamespaceRequired => "namespace_required",
             Self::VariantNotFound => "variant_not_found",
             Self::NotAttached => "not_attached",
             Self::WorktreeCopied => "worktree_copied",
@@ -178,6 +182,7 @@ impl ErrorCode {
             | Self::ConfigInvalid
             | Self::SettingsInvalid
             | Self::NamespaceNotFound
+            | Self::NamespaceRequired
             | Self::VariantNotFound
             | Self::NotAttached
             | Self::WorktreeCopied

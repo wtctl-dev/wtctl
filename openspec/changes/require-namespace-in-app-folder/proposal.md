@@ -47,10 +47,11 @@ None.
 
 - `variables`: `env`, `exec` and `shell` in the folder of an app.
 - `generators`: `rotate` in the folder of an app.
+- `hooks`: a step that calls `wtctl exec` without the flag.
 
 ## Impact
 
-- **Code:** `src/cli/`, `wtctl-config` to find the app of a folder, and `wtctl-model` for the error code. The server and its requests
+- **Code:** `src/cli/`, and `wtctl-model` for the error code. The server and its requests
   stay as they are.
 - **Dependencies:** none.
 - **Public interface:** breaking for whoever runs one of the four commands in the folder of an app and wants the root namespace,

@@ -119,6 +119,12 @@ pub(super) enum Error {
     #[error("{0}")]
     NamespaceNotFound(String),
 
+    #[error(
+        "this folder belongs to the namespace `{of_folder}`, and not to the root namespace \
+         `{root}`; choose one with `--namespace {of_folder}` or `--namespace {root}`"
+    )]
+    NamespaceRequired { of_folder: String, root: String },
+
     #[error("{0}")]
     VariantNotFound(String),
 
@@ -382,6 +388,7 @@ impl Error {
             Self::ConfigInvalid(_) => ErrorCode::ConfigInvalid,
             Self::SettingsInvalid(_) => ErrorCode::SettingsInvalid,
             Self::NamespaceNotFound(_) => ErrorCode::NamespaceNotFound,
+            Self::NamespaceRequired { .. } => ErrorCode::NamespaceRequired,
             Self::VariantNotFound(_) => ErrorCode::VariantNotFound,
             Self::NotAttached { .. } | Self::EnvironmentGone => ErrorCode::NotAttached,
             Self::WorktreeCopied { .. } => ErrorCode::WorktreeCopied,

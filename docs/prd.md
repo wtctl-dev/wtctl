@@ -372,8 +372,9 @@ and may change until 1.0.
 - **NS-3** (phase 1). One namespace can refer to another's values, so one app
   can be given the address of another.
 - **NS-4** (phase 1). Every namespace has a folder, and the one whose folder is
-  the root of the repository is the root namespace. Commands work on it in any
-  folder. A flag selects another namespace by name.
+  the root of the repository is the root namespace. Commands work on it unless
+  a flag selects another namespace by name. In the folder of another namespace,
+  they fail without the flag, so that nobody gets the wrong variables unnoticed.
 - **NS-5** (phase 1). An environment holds every namespace in the config.
 - **NS-6** (phase 2). `wtctl attach` can take only chosen namespaces. The
   variables of the others resolve to the main checkout's environment.

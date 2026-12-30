@@ -322,10 +322,9 @@ A step runs in the folder of its app, with the variables that `wtctl exec` gives
 program. For those of a variant, call `wtctl exec` in the step, as in
 `wtctl exec --variant test npm run migrate` for the database of the tests.
 
-**In a repository with several apps, name the app.** Without `--namespace`,
-`wtctl exec` uses the variables of the root namespace, also in the folder of another
-app and in a step of it. The step would then work on the database of the wrong app.
-For an app `api` in `apps/api`, this is right:
+**In a repository with several apps, name the app.** The folder does not choose it.
+Without `--namespace`, `wtctl exec` fails in the folder of an app other than the root
+one, also in a step of it. For an app `api` in `apps/api`, this is right:
 
 ```sh
 wtctl exec --namespace api --variant test npm run migrate            # in a step of api

@@ -333,7 +333,7 @@ web.PORT has the port 2[..]
 }
 
 #[test]
-fn rotate_works_on_the_root_namespace_in_any_folder() {
+fn rotate_works_on_the_root_namespace() {
     let sandbox = Sandbox::new();
     let _server = sandbox.serve(&[]);
     let project = sandbox.project(
@@ -351,7 +351,7 @@ namespaces:
     let _used = first.map(listen);
 
     sandbox
-        .wtctl_in(&web_folder, &["rotate"])
+        .wtctl_in(&project, &["rotate"])
         .code(0)
         .stdout_eq(str![[r#"
 rotated in environment [..]: root.OTHER, root.PORT
@@ -364,7 +364,7 @@ running programs keep the old values until they are started again
     let _used = listen(second[0]);
 
     sandbox
-        .wtctl_in(&web_folder, &["rotate", "PORT"])
+        .wtctl_in(&project, &["rotate", "PORT"])
         .code(0)
         .stdout_eq(str![[r#"
 rotated in environment [..]: root.PORT
@@ -374,6 +374,12 @@ running programs keep the old values until they are started again
     let third = ports();
     assert_ne!(third[0], second[0]);
     assert_eq!(third[1], second[1]);
+
+    for args in [&["rotate"][..], &["rotate", "PORT"]] {
+        let failed = sandbox.wtctl_in(&web_folder, args).code(1);
+        failed.stderr_eq("error[namespace_required]: [..]\n");
+    }
+    assert_eq!(ports(), third);
 }
 
 #[test]

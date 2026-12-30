@@ -31,8 +31,8 @@ $ wtctl exec sh -c 'psql "$DATABASE_URL"'
 ```
 
 `--variant` uses other values, such as those for tests. `--namespace` names the app in a repo with
-[several](/docs/namespaces/). Without it, wtctl uses the app at the root, whatever folder you are in. The program runs
-in the current folder.
+[several](/docs/namespaces/). Without it, wtctl uses the app at the root, and stops when you are in the folder of
+another one. The program runs in the current folder.
 
 ### `wtctl shell`
 

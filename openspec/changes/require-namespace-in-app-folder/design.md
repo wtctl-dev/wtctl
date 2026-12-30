@@ -52,13 +52,16 @@ error[namespace_required]: this folder belongs to the namespace `web`, and not t
 In the place that gives the root namespace today, so that no command can go past it. It comes before a suspended environment is started,
 and before the server is asked to replace a value, as with a namespace that does not exist.
 
-Git is asked for the folder only when there is no flag and the config has a namespace besides the root one. A project with one app does
-not pay for it.
-
 ### 4. Which folder belongs to an app
 
-The path from git is compared with the folder of each namespace part by part, so `apps/web-admin` is not in `apps/web`. Git resolves
-links, and `validate` already refuses a namespace whose folder is a link.
+The real path of the current folder is compared with that of the folder of each namespace, part by part. So `apps/web-admin` is not in
+`apps/web`, and a link on either side changes nothing. `validate` refuses a namespace whose folder is a link, but `attach` does not, and a
+branch can move an app and leave a link while the config in force still has the old folder.
+
+This looks at the disk, so it is in `src/cli` and not in `wtctl-config`. A namespace whose folder is not there holds nothing.
+
+*Instead:* the path that git gives, with the paths of the config. Git resolves links, so an app behind one would get the root namespace
+without a word.
 
 ### 5. Without a root namespace
 
@@ -66,14 +69,13 @@ The command fails with `namespace_not_found` in every folder, and lists the name
 
 ### 6. Platforms
 
-Nothing here differs between Linux and macOS, apart from a file system that ignores case, as on most Macs. The folder is found when git
-gives its name as the config has it. If it does not, the command works on the root namespace, as today.
+Nothing here differs between Linux and macOS. Where the file system ignores case, as on most Macs, both paths come from the system in the
+same way. This has not been tried on a Mac.
 
 ### 7. Tests
 
-- **In `wtctl-config`:** the namespace of a folder, with one app inside another and with names that begin alike.
-- **Through the binary:** `env` in several folders, `exec` that does not run the program, and `rotate` that replaces nothing. The tests of
-  today that expect the root namespace in the folder of an app change.
+- **Through the binary:** `env` in several folders, with one app inside another, names that begin alike and a link; `exec` that does not
+  run the program; and `rotate` that replaces nothing. The tests of today that expect the root namespace in the folder of an app change.
 
 A step of a hook and the monorepo with real apps go through the same code, so neither gets a test of its own for this.
 

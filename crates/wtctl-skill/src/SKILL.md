@@ -31,6 +31,9 @@ asking. Tell the user only if that fails.
   `wtctl exec sh -c '...'`.
 - `wtctl exec --variant test npm test` uses the values of the variant `test`, and
   `wtctl exec --namespace web npm test` those of the app `web`. The config says which there are.
+  In the folder of an app other than the root one, always name the app like this. wtctl never takes it
+  from the folder. An app that only this branch has counts once its config is on the base branch, or
+  after `wtctl attach --config wtctl.yaml` at the root. Before that, wtctl does not know its folder.
 - `wtctl env` prints the variables. They can hold secrets, so do not repeat them to the user.
 - Take ports, names of databases and addresses from the variables. Never write one into the code, and
   never copy one or an env file from another worktree.
@@ -92,8 +95,7 @@ the user wants that, such as each new database migrated and seeded, write a step
 - It runs in the folder of the app, with the same variables as `wtctl exec PROGRAM`. For those of a
   variant, call `wtctl exec --variant test npm run migrate` in the step.
 - For an app other than the root one, always add its namespace, also inside its steps, as in
-  `wtctl exec --namespace api --variant test npm run migrate`. Without it, wtctl uses the variables of the
-  root namespace in every folder, and the step changes the database of the wrong app.
+  `wtctl exec --namespace api --variant test npm run migrate`. Without it, that command fails.
 - A new worktree has no installed dependencies. If a step needs them, list their folder under `copy` in
   the config, or install them in an earlier step.
 - Choose the hook by what the step does:

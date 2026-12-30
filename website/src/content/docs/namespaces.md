@@ -80,8 +80,11 @@ $ wtctl exec --namespace web npm run dev
 
 > **The folder does not choose the app**
 >
-> Without `--namespace`, wtctl takes the app at the root, also when you are in `apps/web`. If there is one, your program
-> gets the variables of the wrong app. If there is none, wtctl stops and lists the names.
+> Without `--namespace`, wtctl stops in `apps/web` and tells you which names to choose from. If there is an app at the
+> root, `--namespace root` takes that one.
+>
+> An app that you add on a branch counts once its config is on the base branch, or when you [attach with the config of
+> your branch](/docs/how-it-works/#the-config-on-the-base-branch-counts). Until then, its folder is part of the app at the root.
 
 `wtctl env`, `wtctl shell` and `wtctl rotate` take `--namespace` too. You can add `--variant`, as in `wtctl exec
 --namespace api --variant test npm test`.

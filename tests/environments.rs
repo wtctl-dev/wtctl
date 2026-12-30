@@ -7,7 +7,6 @@
     reason = "snapbox writes every snapshot in this form"
 )]
 
-#[expect(dead_code, reason = "each test file uses only a part of it")]
 mod sandbox;
 mod terminal;
 
@@ -19,7 +18,7 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 use snapbox::str;
 
-use sandbox::Sandbox;
+use sandbox::{Sandbox, write_program};
 use terminal::{STDERR, STDOUT, Terminal};
 
 impl Sandbox {
@@ -988,6 +987,24 @@ fn cleanup_works_in_a_linked_worktree_whose_repository_is_gone() {
     let removed = sandbox.json(&linked, &["cleanup", "--yes", &id]);
     assert_eq!(removed["data"]["removed"], json!([id]));
     assert_eq!(files(&linked), before);
+}
+
+#[test]
+fn cleanup_works_there_with_the_words_of_a_newer_git() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let project = sandbox.project("app");
+    let linked = sandbox.linked_worktree(&project, "linked");
+    let id = sandbox.attach(&linked, &[]);
+    fs::remove_dir_all(&project).unwrap();
+    // What git 2.56 says. The program would otherwise be written through the link.
+    let git = sandbox.bin().join("git");
+    fs::remove_file(&git).unwrap();
+    let message = "fatal: gitfile does not point to a valid repository: app/.git/worktrees/linked";
+    write_program(&git, &format!("echo '{message}' >&2; exit 128"));
+
+    let removed = sandbox.json(&linked, &["cleanup", "--yes", &id]);
+    assert_eq!(removed["data"]["removed"], json!([id]));
 }
 
 #[test]

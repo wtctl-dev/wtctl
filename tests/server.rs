@@ -15,6 +15,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::Duration;
 
@@ -75,17 +76,21 @@ impl Sandbox {
         });
     }
 
-    /// Takes the place of the server for one connection, and gives `answer` to
-    /// whatever is asked.
-    fn answer_once(&self, answer: &'static str) -> thread::JoinHandle<()> {
+    /// Takes the place of the server, and gives `answer` to whatever is asked. Each
+    /// question is reported before it is answered.
+    fn answer(&self, answer: &'static str) -> Receiver<()> {
         fs::create_dir_all(self.socket().parent().unwrap()).unwrap();
         let listener = UnixListener::bind(self.socket()).unwrap();
+        let (sender, questions) = channel();
         thread::spawn(move || {
-            let (stream, _) = listener.accept().unwrap();
-            let mut stream = BufReader::new(stream);
-            stream.read_line(&mut String::new()).unwrap();
-            stream.get_mut().write_all(answer.as_bytes()).unwrap();
-        })
+            for stream in listener.incoming() {
+                let mut stream = BufReader::new(stream.unwrap());
+                stream.read_line(&mut String::new()).unwrap();
+                sender.send(()).unwrap();
+                stream.get_mut().write_all(answer.as_bytes()).unwrap();
+            }
+        });
+        questions
     }
 }
 
@@ -490,8 +495,8 @@ fn no_server_can_run_where_a_socket_path_is_too_long() {
 #[test]
 fn status_reports_a_server_of_another_version() {
     let sandbox = Sandbox::new();
-    let server =
-        sandbox.answer_once("{\"version\":\"0.0.0\",\"error\":{\"kind\":\"version_mismatch\"}}\n");
+    let questions =
+        sandbox.answer("{\"version\":\"0.0.0\",\"error\":{\"kind\":\"version_mismatch\"}}\n");
 
     sandbox
         .wtctl(&["server", "status", "--json"])
@@ -500,13 +505,13 @@ fn status_reports_a_server_of_another_version() {
 {"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"0.0.0","auto_start":false}}
 
 "#]]);
-    server.join().unwrap();
+    assert_eq!(questions.try_iter().count(), 1);
 }
 
 #[test]
-fn a_connection_closed_without_an_answer() {
+fn connections_that_are_all_closed_without_an_answer() {
     let sandbox = Sandbox::new();
-    let server = sandbox.answer_once("");
+    let questions = sandbox.answer("");
 
     sandbox
         .wtctl(&["server", "status"])
@@ -516,7 +521,7 @@ fn a_connection_closed_without_an_answer() {
 error[server_unreachable]: cannot reach the server at [SOCKET]: the connection was closed before a whole message arrived
 
 "#]]);
-    server.join().unwrap();
+    assert_eq!(questions.try_iter().count(), 3);
 }
 
 #[test]
@@ -616,8 +621,8 @@ the server has started
 #[test]
 fn start_leaves_a_server_of_another_version_alone() {
     let sandbox = Sandbox::new();
-    let server =
-        sandbox.answer_once("{\"version\":\"0.0.0\",\"error\":{\"kind\":\"version_mismatch\"}}\n");
+    let questions =
+        sandbox.answer("{\"version\":\"0.0.0\",\"error\":{\"kind\":\"version_mismatch\"}}\n");
 
     sandbox
         .wtctl(&["server", "start"])
@@ -627,7 +632,7 @@ fn start_leaves_a_server_of_another_version_alone() {
 error[version_mismatch]: this is wtctl [VERSION], but the running server is version 0.0.0; run `wtctl server restart` to replace it
 
 "#]]);
-    server.join().unwrap();
+    assert_eq!(questions.try_iter().count(), 1);
     assert!(!sandbox.log().exists());
 }
 

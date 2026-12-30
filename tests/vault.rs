@@ -459,10 +459,14 @@ fn a_removal_whose_answer_was_lost_is_reported() {
     fs::create_dir_all(sandbox.socket().parent().unwrap()).unwrap();
     let listener = UnixListener::bind(sandbox.socket()).unwrap();
     let server = thread::spawn(move || {
+        let read_request = || {
+            let mut stream = BufReader::new(listener.accept().unwrap().0);
+            stream.read_line(&mut String::new()).unwrap();
+            stream
+        };
         // It exits without an answer. The next one no longer has the value.
-        drop(listener.accept().unwrap());
-        let mut stream = BufReader::new(listener.accept().unwrap().0);
-        stream.read_line(&mut String::new()).unwrap();
+        drop(read_request());
+        let mut stream = read_request();
         let answer = format!(
             "{{\"version\":\"{}\",\"ok\":{{}}}}\n",
             env!("CARGO_PKG_VERSION")

@@ -7,6 +7,10 @@ const LABEL: &str = "dev.wtctl.server";
 /// What `launchctl bootout` exits with when the service is not loaded.
 const NOT_LOADED: Harmless = Harmless::Status(3);
 
+/// The seconds that launchd lets pass from one start of the server to the next. It would be ten,
+/// and a second restart in a row would take that long.
+const THROTTLE: u32 = 1;
+
 pub(super) fn registration(home: &Path, user: u32) -> Registration {
     let file = home
         .join("Library/LaunchAgents")
@@ -70,6 +74,8 @@ fn property_list(service: &Service) -> Result<Content, ContentError> {
 		<key>SuccessfulExit</key>
 		<false/>
 	</dict>
+	<key>ThrottleInterval</key>
+	<integer>{THROTTLE}</integer>
 	<key>StandardErrorPath</key>
 	<string>{log}</string>
 	<key>EnvironmentVariables</key>
@@ -142,6 +148,8 @@ mod tests {
 		<key>SuccessfulExit</key>
 		<false/>
 	</dict>
+	<key>ThrottleInterval</key>
+	<integer>1</integer>
 	<key>StandardErrorPath</key>
 	<string>/data/a &amp; b/wtctl/server.log</string>
 	<key>EnvironmentVariables</key>

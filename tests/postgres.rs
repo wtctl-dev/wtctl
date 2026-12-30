@@ -1,20 +1,20 @@
 //! Databases on a real Postgres server.
 //!
 //! The server is the one that `psql` reaches, at `127.0.0.1` and as a superuser. It has
-//! to ask for passwords. `WTCTL_TEST_POSTGRES_SOCKET` names the folder of its socket, and
-//! nothing that lets the tests in may listen on port 5432 of `localhost`.
-//! `scripts/test-postgres.sh` sets all of this up.
+//! to ask for passwords. `scripts/test-postgres.sh` sets all of this up.
 
 mod postgres_server;
 #[expect(dead_code, reason = "each test file uses only a part of it")]
 mod sandbox;
 
 use std::fs::{self, Permissions};
-use std::io::{BufRead, BufReader, Write};
-use std::net::TcpListener;
+use std::io::{self, BufRead, BufReader, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
+use std::thread;
 
 use serde_json::Value;
 use snapbox::cmd::{Command, OutputAssert, cargo_bin};
@@ -444,18 +444,43 @@ fn a_password_that_the_server_refuses_is_not_shown() {
     world.app(&world.project, "SELECT 1").code(0);
 }
 
+/// Lets `psql` reach the server through a socket in `folder`, for port 1. Docker on macOS cannot
+/// share the one that the server has in its container.
+fn open_socket(folder: &Path) {
+    let port = std::env::var("PGPORT").unwrap_or_else(|_| "5432".to_owned());
+    let server = format!("127.0.0.1:{port}");
+    let listener = UnixListener::bind(folder.join(".s.PGSQL.1")).unwrap();
+    thread::spawn(move || {
+        for psql in listener.incoming() {
+            let psql = psql.unwrap();
+            let server = TcpStream::connect(&server).unwrap();
+            let (questions, to_server) = (psql.try_clone().unwrap(), server.try_clone().unwrap());
+            // Either way ends when the other side hangs up.
+            thread::spawn(move || {
+                let _ = io::copy(&mut &questions, &mut &to_server);
+                let _ = to_server.shutdown(Shutdown::Write);
+            });
+            thread::spawn(move || {
+                let _ = io::copy(&mut &server, &mut &psql);
+                let _ = psql.shutdown(Shutdown::Both);
+            });
+        }
+    });
+}
+
 /// `psql` gets in through the socket. An app cannot, and finds no server at `localhost`.
 #[test]
 fn a_server_that_an_app_cannot_reach_is_an_error_of_attach() {
-    let socket = std::env::var("WTCTL_TEST_POSTGRES_SOCKET");
-    let socket = socket.expect("WTCTL_TEST_POSTGRES_SOCKET names the folder of the socket");
+    let folder = tempfile::tempdir().unwrap();
+    open_socket(folder.path());
     let world = World::new(DEV);
     let attach = world.command(&world.project, &["attach"]);
-    let failed = attach.env("PGHOST", socket).env("PGPORT", "5432").assert();
+    let attach = attach.env("PGHOST", folder.path()).env("PGPORT", "1");
+    let failed = attach.assert();
     let said = [
         "error[resource_failed]",
         "an app cannot connect",
-        "localhost:5432",
+        "localhost:1",
     ];
     assert_says(&failed.code(1), &said);
 }

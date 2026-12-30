@@ -35,6 +35,8 @@ pub enum Caller {
     Owner(Stream),
     /// Anyone else, root included. The connection is already closed.
     Other,
+    /// It has closed the connection, and macOS no longer says who it was.
+    Gone,
 }
 
 impl Listener {
@@ -93,11 +95,11 @@ impl Listener {
 
     pub async fn accept(&self) -> io::Result<Caller> {
         let (stream, _) = self.inner.accept().await?;
-        // A caller whose user cannot be read is not known to be the owner.
-        Ok(if is_same_user(&stream).unwrap_or(false) {
-            Caller::Owner(stream)
-        } else {
-            Caller::Other
+        Ok(match is_same_user(&stream) {
+            Ok(true) => Caller::Owner(stream),
+            Err(error) if error.kind() == io::ErrorKind::NotConnected => Caller::Gone,
+            // A caller whose user cannot be read is not known to be the owner.
+            Ok(false) | Err(_) => Caller::Other,
         })
     }
 }
@@ -193,5 +195,19 @@ mod tests {
 
         drop(first);
         bind(&directories("second")).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_caller_that_is_gone_is_not_another_user() {
+        let dir = tempfile::tempdir().unwrap();
+        let directories = Directories {
+            state: dir.path().join("state"),
+            runtime: dir.path().join("run"),
+        };
+        let lock = ServerLock::acquire(&directories).unwrap();
+        let listener = Listener::bind(lock, &directories).unwrap();
+
+        drop(UnixStream::connect(listener.path()).await.unwrap());
+        assert!(!matches!(listener.accept().await.unwrap(), Caller::Other));
     }
 }

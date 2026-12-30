@@ -615,7 +615,7 @@ fn only_services_without_data_are_made_anew() {
         world.write("Dockerfile", &dockerfile);
         world.wtctl(&["attach"]).code(0);
         let stack = world.stack(&world.project);
-        for start in [["exec", "/bin/true"].as_slice(), &["attach"]] {
+        for start in [["exec", "/usr/bin/true"].as_slice(), &["attach"]] {
             world.wtctl(&["suspend"]).code(0);
             docker(&["container", "rm", "--volumes", &container(&stack, "app")]);
             let started = world.wtctl(start);
@@ -858,7 +858,7 @@ fn a_suspended_environment_keeps_its_data_its_ports_and_its_containers() {
     assert_eq!(visits().as_deref(), Some("7"));
 
     // Docker deletes stopped containers when somebody tidies up.
-    for resume in [["exec", "/bin/true"].as_slice(), &["attach"]] {
+    for resume in [["exec", "/usr/bin/true"].as_slice(), &["attach"]] {
         world.wtctl(&["suspend"]).code(0);
         docker(&["container", "rm", &container(&stack, "web")]);
         world.wtctl(resume).code(0);
@@ -965,7 +965,7 @@ fn a_command_waits_for_a_suspend_that_was_killed() {
     assert!(is_running(&slow));
     assert_eq!(world.suspended(&world.project)["finished"], false);
 
-    let waited = world.wtctl(&["exec", "/bin/true"]).code(0);
+    let waited = world.wtctl(&["exec", "/usr/bin/true"]).code(0);
     assert_says(&waited, &["waiting for another command"]);
     assert!(is_running(&slow) && is_running(&quick));
     assert_eq!(world.suspended(&world.project), Value::Null);

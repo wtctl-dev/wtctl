@@ -11,13 +11,18 @@ time, it SHALL fail with the error code `server_unreachable`. This SHALL be the 
 - **WHEN** the server exits after it has read the request of `wtctl vault remove`, and another one answers on the same socket
 - **THEN** the command succeeds
 
+#### Scenario: What was rotated is named
+- **WHEN** the config no longer has a value, `wtctl rotate --all` is run, and the server exits after it has removed the value and before it
+  answers, and another one answers on the same socket
+- **THEN** the output names the value as removed
+
 #### Scenario: No server is there any more
 - **WHEN** the server is killed while the connection of `wtctl server status` waits to be accepted
 - **THEN** the command reports that no server is running
 
 ### Requirement: How soon a supervised server is back
 While auto-start is on, the time since the server was last started SHALL NOT delay `wtctl server start` or `wtctl server restart` by more
-than about one second. The same SHALL hold for the service manager when it starts a server again that has failed.
+than about one second. On macOS, the same SHALL hold when launchd starts a server again that has failed.
 
 #### Scenario: Two restarts in a row
 - **WHEN** auto-start is on, and `wtctl server restart` is run twice in a row with no other command running

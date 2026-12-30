@@ -1,5 +1,7 @@
 use std::fs::{self, DirBuilder, Metadata, Permissions};
 use std::io;
+#[cfg(target_os = "macos")]
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt, symlink};
 use std::path::Path;
 
@@ -20,7 +22,7 @@ pub fn copy_file(from: &Path, to: &Path) -> io::Result<CopiedFile> {
     if clone_file(from, to).is_ok() {
         Ok(CopiedFile::Cloned)
     } else {
-        fs::copy(from, to).map(|_| CopiedFile::InFull)
+        copy_in_full(from, to).map(|()| CopiedFile::InFull)
     }
 }
 
@@ -32,11 +34,51 @@ fn clone_file(from: &Path, to: &Path) -> io::Result<()> {
     copy.set_permissions(source.metadata()?.permissions())
 }
 
+#[cfg(target_os = "linux")]
+fn copy_in_full(from: &Path, to: &Path) -> io::Result<()> {
+    fs::copy(from, to).map(drop)
+}
+
 #[cfg(target_os = "macos")]
 fn clone_file(from: &Path, to: &Path) -> io::Result<()> {
     let source = fs::File::open(from)?;
+    let metadata = source.metadata()?;
+    // The clone would be locked too, and could then not be changed or deleted.
+    if is_locked(&metadata) {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
     rustix::fs::fclonefileat(&source, CWD, to, rustix::fs::CloneFlags::empty())?;
-    fs::set_permissions(to, source.metadata()?.permissions())
+    fs::set_permissions(to, metadata.permissions())
+}
+
+#[cfg(target_os = "macos")]
+fn copy_in_full(from: &Path, to: &Path) -> io::Result<()> {
+    let mut source = fs::File::open(from)?;
+    let metadata = source.metadata()?;
+    // `fs::copy` clones a file too, or copies its flags.
+    if !is_locked(&metadata) {
+        return fs::copy(from, to).map(drop);
+    }
+    let mut copy = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(to)?;
+    io::copy(&mut source, &mut copy)?;
+    copy.set_permissions(metadata.permissions())
+}
+
+/// Whether a file cannot be changed or deleted, or only be appended to.
+#[cfg(target_os = "macos")]
+fn is_locked(file: &Metadata) -> bool {
+    use std::os::macos::fs::MetadataExt;
+
+    // From `sys/stat.h`. The owner of a file can set the first two, and root the others.
+    const UF_IMMUTABLE: u32 = 0x2;
+    const UF_APPEND: u32 = 0x4;
+    const SF_IMMUTABLE: u32 = 0x2_0000;
+    const SF_APPEND: u32 = 0x4_0000;
+    file.st_flags() & (UF_IMMUTABLE | UF_APPEND | SF_IMMUTABLE | SF_APPEND) != 0
 }
 
 /// Copies a symbolic link, which then leads to the same path.

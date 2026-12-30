@@ -483,12 +483,13 @@ fn a_broken_worktree_is_not_taken_for_no_worktree() {
     sandbox.git(&repository, &["worktree", "add", "--quiet", "../linked"]);
     fs::rename(&repository, sandbox.path.join("moved")).unwrap();
 
+    // Each version of git says it in its own words.
     sandbox
         .wtctl_in(&sandbox.path.join("linked"), &["init"])
         .code(1)
         .stdout_eq(str![""])
         .stderr_eq(str![[r#"
-error[git_failed]: `git` said: fatal: not a git repository: [DIR]/project/.git/worktrees/linked
+error[git_failed]: `git` said: fatal: [..]
 
 "#]]);
 }
@@ -594,12 +595,14 @@ warning: cannot add the instruction for coding agents to [DIR]/project/AGENTS.md
     assert!(repository.join("wtctl.yaml").exists());
     fs::set_permissions(&file, Permissions::from_mode(0o644)).unwrap();
 
-    // The file can grow to 1024 bytes, which is enough for a part of the block.
-    let script = "trap '' XFSZ; ulimit -f 2; exec \"$1\" init --json";
+    // On Linux, the file can grow to 1024 bytes, which is enough for a part of the block. For a
+    // file that is opened to append, macOS does not count what is in it, so nothing may be written.
+    let limit = if cfg!(target_os = "macos") { 0 } else { 2 };
+    let script = format!("trap '' XFSZ; ulimit -f {limit}; exec \"$1\" init --json");
     sandbox
         .command("/bin/sh")
         .current_dir(&repository)
-        .args(["-c", script, "sh"])
+        .args(["-c", &script, "sh"])
         .arg(cargo_bin!("wtctl"))
         .assert()
         .code(0)

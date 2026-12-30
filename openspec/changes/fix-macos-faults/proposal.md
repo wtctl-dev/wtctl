@@ -16,14 +16,15 @@ release. None of them loses data:
 5. **A file that is locked in the Finder stops the copy of its folder.** The part that was copied is locked as well, so `wtctl detach`
    fails until somebody unlocks it by hand.
 
-17 tests also fail on macOS. One of them has found the first fault, and the others rely on how Linux or an older git behaves.
+18 tests also fail on macOS, one of them with Postgres. One has found the first fault, and the others rely on how Linux, Docker on Linux or
+an older git behaves.
 
 ## What Changes
 
 - When the server closes the connection without an answer, a command asks again, as it does after a reset. This is the same on Linux and
   macOS.
 - launchd may start the server again after one second.
-- The server logs that it has refused another user only when it knows that it was another user.
+- The server no longer logs that it has refused another user when the caller is already gone.
 - wtctl understands both ways in which git says that the repository of a worktree is gone.
 - A locked file is copied in full, and the copy is not locked.
 - The tests pass on macOS.
@@ -34,7 +35,7 @@ release. None of them loses data:
   paused. 200 commands at once have worked.
 - The path in the message for a broken worktree. Git 2.54 and 2.55 print `(null)` in its place.
 - Running the tests on macOS in CI.
-- What a test of Postgres, Compose and the example apps on macOS may still find.
+- What a test of Compose, and of the example apps that need it, may still find on macOS.
 
 ### Requirements delivered
 

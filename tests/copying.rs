@@ -353,6 +353,29 @@ fn something_that_cannot_be_copied_is_a_warning() {
     assert_eq!(fs::read_dir(outside).unwrap().count(), 0);
 }
 
+/// A clone would be locked like the original, and nobody could delete the worktree.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_copy_of_a_locked_file_is_not_locked() {
+    let sandbox = Sandbox::new();
+    let _server = sandbox.serve(&[]);
+    let file = "node_modules/a/index.js";
+    let main = sandbox.main_checkout(CONFIG, &[file]);
+    let worktree = sandbox.linked_worktree(&main, "linked");
+    let set_flag = |flag: &str| {
+        let chflags = snapbox::cmd::Command::new("/usr/bin/chflags");
+        chflags.arg(flag).arg(main.join(file)).assert().success();
+    };
+
+    set_flag("uchg");
+    let data = sandbox.attach(&worktree);
+    // Otherwise the folder of the test could not be deleted.
+    set_flag("nouchg");
+    assert_eq!(data["warnings"], json!([]));
+    assert_eq!(fs::read_to_string(worktree.join(file)).unwrap(), file);
+    fs::remove_dir_all(&worktree).unwrap();
+}
+
 #[test]
 fn copying_comes_after_the_check_of_a_resource_and_before_its_creation() {
     let sandbox = Sandbox::new();

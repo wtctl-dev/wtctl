@@ -1,7 +1,7 @@
 use std::ffi::OsStr;
 use std::fmt;
 use std::fs::File;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::time::Duration;
 
@@ -135,8 +135,16 @@ pub(super) struct Start {
 }
 
 pub(super) async fn start() -> Result<Start, Error> {
+    let program = own_program(Error::ServerStartFailed)?;
     let _lock = lock().await;
-    start_locked().await
+    start_locked(&program).await
+}
+
+/// The path of this program. A command has to ask before it waits for anything: when wtctl is
+/// upgraded meanwhile, Linux no longer gives a path that can be started. `failed` makes the error
+/// of that command.
+pub(super) fn own_program(failed: fn(String) -> Error) -> Result<PathBuf, Error> {
+    std::env::current_exe().map_err(|e| failed(format!("cannot find the program of wtctl: {e}")))
 }
 
 /// Keeps auto-start as it is while a server is started. Otherwise that server
@@ -146,7 +154,7 @@ async fn lock() -> Option<AutoStartLock> {
     service::lock().await.ok()
 }
 
-async fn start_locked() -> Result<Start, Error> {
+async fn start_locked(program: &Path) -> Result<Start, Error> {
     let directories = Directories::from_env()?;
     let service = Service::registered();
     if let Some(service) = &service {
@@ -162,19 +170,19 @@ async fn start_locked() -> Result<Start, Error> {
     }
 
     if let Some(service) = service {
-        service.check_fit(&directories)?;
+        service.check_fit(program, &directories)?;
         prepare_log(&directories)?;
         service.start().await?;
         answers_soon(&directories).await?;
     } else {
-        start_detached(&directories).await?;
+        start_detached(program, &directories).await?;
     }
     Ok(Start { started: true })
 }
 
-/// Starts a server apart from the service manager, and waits for its answer.
-pub(super) async fn start_detached(directories: &Directories) -> Result<(), Error> {
-    let mut server = spawn(directories)?;
+/// Starts `program` as a server apart from the service manager, and waits for its answer.
+pub(super) async fn start_detached(program: &Path, directories: &Directories) -> Result<(), Error> {
+    let mut server = spawn(program, directories)?;
     let (socket, log) = (directories.socket(), directories.log());
     comes_up(Some(&mut server), &socket, &log, START_LIMIT).await
 }
@@ -194,13 +202,9 @@ pub(super) async fn answers_soon(directories: &Directories) -> Result<(), Error>
     comes_up(None, &directories.socket(), &directories.log(), START_LIMIT).await
 }
 
-/// Runs this same program as a foreground server, apart from the terminal.
-fn spawn(directories: &Directories) -> Result<Child, Error> {
-    let failed = |reason: String| Error::ServerStartFailed(reason);
-
+/// Runs `program`, which is a wtctl, as a foreground server, apart from the terminal.
+fn spawn(program: &Path, directories: &Directories) -> Result<Child, Error> {
     let log = open_log(directories)?;
-    let program = std::env::current_exe()
-        .map_err(|e| failed(format!("cannot find the program of wtctl: {e}")))?;
     let streams = Streams {
         input: Stdio::null(),
         output: Stdio::null(),
@@ -208,13 +212,13 @@ fn spawn(directories: &Directories) -> Result<Child, Error> {
     };
     // In any other directory, the server could keep a worktree in use.
     wtctl_exec::start_detached(
-        &program,
+        program,
         &[OsStr::new("server")],
         &directories.variables(),
         directories.state(),
         streams,
     )
-    .map_err(|e| failed(format!("cannot run {}: {e}", program.display())))
+    .map_err(|e| Error::ServerStartFailed(format!("cannot run {}: {e}", program.display())))
 }
 
 /// Waits until a server answers on `socket`. If none does, `server` is not left
@@ -289,15 +293,16 @@ pub(super) struct Restart {
 }
 
 pub(super) async fn restart() -> Result<Restart, Error> {
+    let program = own_program(Error::ServerStartFailed)?;
     let _lock = lock().await;
     // While there is still a server to keep.
     if let Some(service) = Service::registered() {
         service.reach().await?;
-        service.check_fit(&Directories::from_env()?)?;
+        service.check_fit(&program, &Directories::from_env()?)?;
     }
     Ok(Restart {
         stop: end().await?,
-        start: start_locked().await?,
+        start: start_locked(&program).await?,
     })
 }
 

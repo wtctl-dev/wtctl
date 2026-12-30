@@ -18,3 +18,8 @@ began. When another file has taken its place there since, they SHALL start that 
 - **WHEN** `wtctl server restart` waits for the old server to exit, and wtctl is replaced by another version
 - **THEN** the command fails with the error code `version_mismatch`
 - **AND** a server of the new version is running
+
+#### Scenario: An upgrade to another version while auto-start is turned off
+- **WHEN** `wtctl server auto-start off` waits for the server to exit, and wtctl is replaced by another version
+- **THEN** the command succeeds, and auto-start is off
+- **AND** a server of the new version is running

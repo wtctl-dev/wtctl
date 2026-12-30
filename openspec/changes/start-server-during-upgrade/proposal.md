@@ -23,8 +23,9 @@ It is also why the test `start_waits_for_a_stopping_server_to_exit` fails when w
 
 ### Out of scope
 
-- An upgrade to another version, while a command waits. The server of the new version runs, but the command is still the old one, and
-  fails with `version_mismatch`. The next command is the new one, and finds its server.
+- An upgrade to another version, while `start` or `restart` waits. The server of the new version runs, but the command is still the old
+  one, and fails with `version_mismatch`. The next command is the new one, and finds its server. `auto-start on` fails too, with
+  `auto_start_failed`, and puts back what was there. `auto-start off` succeeds, because it only has to leave a server running.
 - A program that is gone or was moved. The command fails as it does today.
 - `install.sh`, which stops the server before it replaces wtctl, and is not there yet.
 

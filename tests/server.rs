@@ -710,6 +710,42 @@ fn start_waits_for_a_stopping_server_to_exit() {
 "#]]);
 }
 
+/// Otherwise an upgrade at this moment would leave no server.
+#[test]
+fn restart_starts_the_program_that_has_taken_its_place() {
+    let sandbox = Sandbox::new();
+    let mut server = sandbox.serve(&[]);
+    let program = sandbox.path.join("wtctl");
+    // As an installer does it, and in a process of its own: if this one wrote the file, a test
+    // that starts a program at that moment could keep it open, and it could not be run.
+    let install = || {
+        Command::new("sh")
+            .args(["-c", "cp \"$1\" \"$2.new\" && mv \"$2.new\" \"$2\"", "sh"])
+            .args([cargo_bin!("wtctl"), &program])
+            .assert()
+            .success();
+    };
+    install();
+
+    // A caller that sends nothing holds up the exit.
+    let idle = UnixStream::connect(sandbox.socket()).unwrap();
+    thread::scope(|scope| {
+        let restart = sandbox.command(&program).args(["server", "restart"]);
+        let restart = scope.spawn(|| restart.assert());
+        let mut line = String::new();
+        server.log.read_line(&mut line).unwrap();
+        assert!(line.contains(" stopping: "), "{line}");
+        install();
+        drop(idle);
+        restart.join().unwrap().code(0);
+    });
+
+    server.exited();
+    let status = sandbox.wtctl(&["server", "status", "--json"]).code(0);
+    let status = String::from_utf8(status.get_output().stdout.clone()).unwrap();
+    assert!(status.contains("\"running\":true"), "{status}");
+}
+
 #[test]
 fn auto_start_is_off_until_it_is_turned_on() {
     let sandbox = Sandbox::new();

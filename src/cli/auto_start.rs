@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use wtctl_platform::Directories;
 
 use super::error::Error;
@@ -5,6 +7,7 @@ use super::server;
 use super::service::{self, AutoStart, Service};
 
 pub(super) async fn turn_on() -> Result<AutoStart, Error> {
+    let program = server::own_program(Error::AutoStartFailed)?;
     let directories = Directories::from_env()?;
     let service = Service::new()?;
     service.reach().await.map_err(|error| match error {
@@ -15,8 +18,8 @@ pub(super) async fn turn_on() -> Result<AutoStart, Error> {
     })?;
 
     let _lock = service::lock().await?;
-    let content = service.content(&directories)?;
-    let before = Before::of(&service, &directories).await?;
+    let content = service.content(&program, &directories)?;
+    let before = Before::of(program, &service, &directories).await?;
     // A server that the service manager did not start would keep its own out.
     server::end().await?;
 
@@ -39,6 +42,7 @@ pub(super) async fn turn_off() -> Result<AutoStart, Error> {
     if Service::registered().is_none() {
         return Ok(AutoStart::OFF);
     }
+    let program = server::own_program(Error::AutoStartFailed)?;
     let directories = Directories::from_env()?;
     let _lock = service::lock().await?;
     // Another command may have turned it off in the meantime.
@@ -46,7 +50,7 @@ pub(super) async fn turn_off() -> Result<AutoStart, Error> {
         return Ok(AutoStart::OFF);
     };
     service.reach().await?;
-    let before = Before::of(&service, &directories).await?;
+    let before = Before::of(program, &service, &directories).await?;
 
     let turned_off = async {
         service.unregister().await?;
@@ -61,6 +65,8 @@ pub(super) async fn turn_off() -> Result<AutoStart, Error> {
 
 /// What a command that fails has to leave behind.
 struct Before {
+    /// The wtctl that starts a server again.
+    program: PathBuf,
     registration: Option<String>,
     /// The directories of every server that was running. The registered one can
     /// have others than this shell.
@@ -68,7 +74,7 @@ struct Before {
 }
 
 impl Before {
-    async fn of(service: &Service, own: &Directories) -> Result<Self, Error> {
+    async fn of(program: PathBuf, service: &Service, own: &Directories) -> Result<Self, Error> {
         let registered = service.directories(own)?;
         let shares_socket = registered.socket() == own.socket();
         let mut running = Vec::new();
@@ -79,6 +85,7 @@ impl Before {
             running.push(own.clone());
         }
         Ok(Self {
+            program,
             registration: service.text()?,
             running,
         })
@@ -112,7 +119,7 @@ impl Before {
         for directories in &self.running {
             if directories.socket() == registered.socket() && is_missing(directories).await {
                 service.start().await?;
-                server::answers_soon(directories).await?;
+                runs(server::answers_soon(directories).await)?;
             }
         }
         Ok(())
@@ -123,10 +130,20 @@ impl Before {
         let mut started = Ok(());
         for directories in &self.running {
             if is_missing(directories).await {
-                started = started.and(server::start_detached(directories).await);
+                let server = server::start_detached(&self.program, directories).await;
+                started = started.and(runs(server));
             }
         }
         started
+    }
+}
+
+/// Accepts a server of another version, which is what starts when wtctl was upgraded while this
+/// command waited. Every later command is of that version too.
+fn runs(started: Result<(), Error>) -> Result<(), Error> {
+    match started {
+        Err(Error::VersionMismatch { .. }) => Ok(()),
+        other => other,
     }
 }
 

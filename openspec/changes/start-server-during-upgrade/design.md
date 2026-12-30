@@ -37,7 +37,11 @@ been stopped by then.
 ### 2. The new program is started, and not the old one
 
 What is at the path is what the user has installed, and what every later command will be. When it has another version, the command that
-waited is the last one that does not fit, and says so with `version_mismatch`.
+waited is the last one that does not fit. `start` and `restart` say so with `version_mismatch`.
+
+`auto-start` has to leave the servers running that ran before, and one of another version counts. Otherwise `auto-start off` would take
+the new server for a failure and register it again, while it runs outside the service manager and would not come back after a crash.
+`auto-start on` cannot confirm a server of another version. It fails with `auto_start_failed`, as before, and puts back what was there.
 
 ### 3. Platforms
 
@@ -46,7 +50,8 @@ The fault is only on Linux, and in WSL2. The change is the same everywhere, and 
 ### 4. Tests
 
 One test through the binary, with a copy of wtctl in the folder of the test: while `restart` waits, the copy is replaced. It covers `start`
-too, which does the same after the wait. With auto-start on, it is checked by hand with a stand-in for the service manager.
+too, which does the same after the wait. With auto-start on, and with another version, it is checked by hand with a stand-in for the
+service manager.
 
 `start_waits_for_a_stopping_server_to_exit` stays as it is. With this change, it also passes when wtctl is built meanwhile.
 

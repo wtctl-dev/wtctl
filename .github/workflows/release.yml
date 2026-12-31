@@ -38,7 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
-      - run: cargo install cargo-about --version 0.9.3 --locked
+      - run: cargo install cargo-about --version 0.9.3 --locked --features cli
       - run: |
           cargo about generate --locked --fail --config release/about.toml \
             --output-file THIRD-PARTY-LICENSES release/about.hbs

@@ -18,9 +18,9 @@
 ## 3. Checks
 
 - [x] 3.1 Run the checks in `AGENTS.md` on Linux. Verify that all pass.
-- [ ] 3.2 Run the same checks and `scripts/test-postgres.sh` on the Mac. Verify that all pass.
-- [ ] 3.3 On the Mac, with the real launchd: run `wtctl server restart` 5 times in a row, and kill the server right after a start. Verify that each restart takes less than 3 seconds, and that the server is back as soon.
-- [ ] 3.4 On the Mac, by hand: lease a worktree whose `node_modules` holds a locked file, and detach it. Interrupt 100 commands, and verify that the log names no other user.
+- [x] 3.2 Run the same checks and `scripts/test-postgres.sh` on the Mac. Verify that all pass.
+- [x] 3.3 On the Mac, with the real launchd: run `wtctl server restart` 5 times in a row, and kill the server right after a start. Verify that each restart takes less than 3 seconds, and that the server is back as soon.
+- [x] 3.4 On the Mac, by hand: lease a worktree whose `node_modules` holds a locked file, and detach it. Interrupt 100 commands, and verify that the log names no other user.
 
 ## Workflow follow-up
 

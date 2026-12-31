@@ -9,13 +9,12 @@
 mod sandbox;
 
 use std::fs;
-use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use snapbox::str;
 
-use sandbox::Sandbox;
+use sandbox::{Sandbox, listen};
 
 /// The variant of `root` differs in the first three variables, and has one more. That of
 /// `web` lists nothing.
@@ -85,11 +84,6 @@ impl Sandbox {
 
 fn write(project: &Path, config: &str) {
     fs::write(project.join("wtctl.yaml"), config).unwrap();
-}
-
-/// Uses a port, as another program would, so that it is not given again.
-fn listen(port: u16) -> TcpListener {
-    TcpListener::bind(("127.0.0.1", port)).unwrap()
 }
 
 #[test]

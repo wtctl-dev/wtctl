@@ -9,7 +9,6 @@
 mod sandbox;
 
 use std::fs::{self, Permissions};
-use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -18,7 +17,7 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 use snapbox::str;
 
-use sandbox::{Sandbox, Server};
+use sandbox::{Sandbox, Server, listen};
 
 const TWO_PORTS: &str = "project: w8n3r6ty
 namespaces:
@@ -75,11 +74,6 @@ impl Sandbox {
         let output = output.code(0).get_output().stdout.clone();
         String::from_utf8(output).unwrap().trim().parse().unwrap()
     }
-}
-
-/// Uses a port, as another program would, so that it is not given again.
-fn listen(port: u16) -> TcpListener {
-    TcpListener::bind(("127.0.0.1", port)).unwrap()
 }
 
 fn write(project: &Path, config: &str) {

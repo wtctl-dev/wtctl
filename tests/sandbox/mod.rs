@@ -3,7 +3,8 @@
 
 use std::ffi::OsStr;
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
 use std::os::unix::fs::symlink;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -216,6 +217,15 @@ pub(crate) fn write_program(path: &Path, script: &str) {
         .stdin(format!("#!/bin/sh\n{script}\n"))
         .assert()
         .success();
+}
+
+/// Uses a port, as another program would, so that it is not given again. The server of
+/// another test may have given it to something that uses it already, which does as well.
+pub(crate) fn listen(port: u16) -> Option<TcpListener> {
+    match TcpListener::bind(("127.0.0.1", port)) {
+        Err(error) if error.kind() == io::ErrorKind::AddrInUse => None,
+        listener => Some(listener.unwrap()),
+    }
 }
 
 /// A server that does not outlive its test.

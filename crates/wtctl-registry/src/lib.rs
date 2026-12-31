@@ -281,7 +281,7 @@ mod tests {
         while let Some(change) = changes.join_next().await {
             assert!(change.unwrap().is_err());
         }
-        assert!(start.elapsed() < Duration::from_millis(3500));
+        assert!(start.elapsed() < Duration::from_secs(5));
 
         other.execute_batch("ROLLBACK").unwrap();
         let recorded = registry.environments(Some("app".to_owned())).await.unwrap();

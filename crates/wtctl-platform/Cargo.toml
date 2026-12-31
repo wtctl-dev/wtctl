@@ -13,10 +13,11 @@ close_fds.workspace = true
 rustix = { workspace = true, features = ["fs", "termios"] }
 signal-hook.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["net", "signal"] }
+tokio = { workspace = true, features = ["net", "signal", "time"] }
 wtctl-model.workspace = true
 
 [dev-dependencies]
+rustix = { workspace = true, features = ["pty"] }
 tempfile.workspace = true
 
 [lints]

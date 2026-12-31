@@ -49,11 +49,18 @@ impl HiddenInput {
         hidden.special_codes[SpecialCodeIndex::VTIME] = 0;
 
         // They are caught before there is anything to set back.
-        let signals = EndSignals::new()?;
+        let mut signals = EndSignals::new()?;
         let input = Self { terminal };
         tcsetattr(&input.terminal.file, OptionalActions::Flush, &hidden)?;
-        // The line of the question has no end yet.
-        input.terminal.restore_on(signals, "\n");
+        let terminal = Arc::clone(&input.terminal);
+        // It is never stopped, because nothing else ends this process on a signal now.
+        tokio::spawn(async move {
+            let caught = signals.received().await;
+            terminal.restore();
+            // The line of the question has no end yet.
+            let _ = (&terminal.file).write_all(b"\n");
+            caught.end_process();
+        });
         Ok(input)
     }
 

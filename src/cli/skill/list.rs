@@ -61,11 +61,16 @@ pub(super) async fn choose(skills: &Skills, home: &Path) -> Result<Vec<&'static 
 
 /// Returns the entries that are ticked, or nothing when somebody has left the list.
 fn show(entries: impl Iterator<Item = (String, bool)>) -> io::Result<Option<Vec<usize>>> {
-    let _hidden = HiddenCursor::open()?;
+    let hidden = HiddenCursor::open()?;
     wtctl_platform::discard_typed_ahead()?;
     output::question(QUESTION)?;
     let list = MultiSelect::new().items_checked(entries).report(false);
-    block_in_place(|| list.interact_opt()).map_err(|dialoguer::Error::IO(error)| error)
+    let ticked = block_in_place(|| list.interact_opt());
+    // Without its terminal, the list fails in other ways too, before the signal ends this.
+    if hidden.close() {
+        return Err(io::ErrorKind::Interrupted.into());
+    }
+    ticked.map_err(|dialoguer::Error::IO(error)| error)
 }
 
 /// The places that have the skill, or those of the agents on this machine when none has it.

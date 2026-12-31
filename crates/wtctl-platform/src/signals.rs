@@ -1,8 +1,13 @@
 use std::io;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
-use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
+use signal_hook::flag;
 use signal_hook::low_level::emulate_default_handler;
 use tokio::signal::unix::{Signal, SignalKind, signal};
+use tokio::time::{sleep, timeout};
 
 /// The interrupt and terminate signals. From the moment this exists, they no
 /// longer end the process by themselves.
@@ -51,6 +56,16 @@ impl EndSignals {
         })
     }
 
+    /// Becomes true as soon as one of them arrives, which can be long before `received`
+    /// returns it.
+    pub(crate) fn arrival() -> io::Result<Arc<AtomicBool>> {
+        let has_arrived = Arc::default();
+        for signal in [SIGTERM, SIGHUP, SIGINT, SIGQUIT] {
+            flag::register(signal, Arc::clone(&has_arrived))?;
+        }
+        Ok(has_arrived)
+    }
+
     pub(crate) async fn received(&mut self) -> Caught {
         tokio::select! {
             // What draws a list on the terminal adds an interrupt to every other signal.
@@ -61,6 +76,16 @@ impl EndSignals {
             _ = self.stop.interrupt.recv() => Caught(SIGINT),
             // By itself, it would also write the memory of the process to disk.
             _ = self.quit.recv() => Caught(SIGINT),
+        }
+    }
+
+    /// Waits for this time, and returns the signal to end with. The interrupt that is added
+    /// to another signal can be the `first` to arrive, and then the other one counts.
+    pub(crate) async fn last_within(&mut self, time: Duration, first: Caught) -> Caught {
+        sleep(time).await;
+        match timeout(Duration::ZERO, self.received()).await {
+            Ok(other) if first.0 == SIGINT => other,
+            _ => first,
         }
     }
 }

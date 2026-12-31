@@ -4,30 +4,21 @@
 set -euo pipefail
 
 name="wtctl-test-postgres-$$"
-folder="$(mktemp -d)"
 
 clean_up() {
   docker rm --force --volumes "$name" >/dev/null 2>&1 || true
-  rm -rf "$folder"
 }
 trap clean_up EXIT
-
-# The server runs as another user, and has to make its socket in here. Nobody
-# else gets into the folder around it.
-mkdir -m 777 "$folder/socket"
 
 # Nothing of the shell may lead to another server.
 unset PGHOSTADDR PGSERVICE PGSERVICEFILE PGPASSFILE PGOPTIONS PGCLUSTER PGDATABASE
 
 export PGHOST=127.0.0.1 PGUSER=postgres PGPASSWORD=wtctl-test
-export WTCTL_TEST_POSTGRES_SOCKET="$folder/socket"
 
 docker run --detach --name "$name" \
   --env POSTGRES_PASSWORD="$PGPASSWORD" \
   --publish 127.0.0.1::5432 \
-  --volume "$folder/socket:/sockets" \
   postgres:17 \
-  -c unix_socket_directories=/var/run/postgresql,/sockets \
   -c fsync=off >/dev/null
 
 PGPORT="$(docker port "$name" 5432/tcp | sed 's/.*://')"

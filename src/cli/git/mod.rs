@@ -95,7 +95,10 @@ async fn place() -> Result<Place, Error> {
         || says(&output, "must be run in a work tree")
     {
         Place::NoWorktree
-    } else if says(&output, "not a git repository: ") {
+    } else if says(&output, "not a git repository: ")
+        // Since git 2.56.
+        || says(&output, "gitfile does not point to a valid repository: ")
+    {
         Place::LostRepository(failure(&output))
     } else {
         return Err(failure(&output));

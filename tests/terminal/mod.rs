@@ -139,7 +139,8 @@ impl Terminal {
     }
 
     pub(crate) fn is_showing(&self) -> bool {
-        let modes = tcgetattr(&self.program).unwrap().local_modes;
+        // Once wtctl has ended, macOS answers this only on the side of the person.
+        let modes = tcgetattr(&self.person).unwrap().local_modes;
         let set = LocalModes::ECHO | LocalModes::ICANON | LocalModes::ISIG | LocalModes::IEXTEN;
         modes.contains(set)
     }

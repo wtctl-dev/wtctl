@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::io;
 use std::path::Path;
 use std::time::Duration;
@@ -17,10 +18,10 @@ use super::error::Error;
 use crate::orchestrator::{Records, SuspensionRecords, ValueRecords};
 use crate::protocol::{self, Answer, Asker, Database, ErrorKind, Found, Reply, Request};
 
-/// How often a request is sent when the connection is reset.
+/// How often a request is sent when the server ends the connection.
 const ATTEMPTS: usize = 3;
 
-const RESET_PAUSE: Duration = Duration::from_millis(50);
+const RETRY_PAUSE: Duration = Duration::from_millis(50);
 
 const EXIT_LIMIT: Duration = Duration::from_secs(10);
 
@@ -34,8 +35,8 @@ pub(super) struct Answered {
     pub(super) database: Option<Database>,
     /// What it found or made in its registry.
     found: Found,
-    /// The request was sent again, after a connection that may have carried it
-    /// was reset. A server may have carried it out then, and its answer was lost.
+    /// The request was sent again, after the server had ended a connection that may
+    /// have carried it. It may have been carried out then, and its answer was lost.
     is_repeat: bool,
     stream: Stream,
 }
@@ -74,13 +75,13 @@ async fn ask(socket: &Path, request: Request) -> Result<Option<Answered>, Error>
                     socket: socket.to_owned(),
                 });
             }
-            // A server that exits resets the connections it has not answered.
-            // Connecting again tells whether one is still there.
-            Err(failure) if failure.is_reset() && attempts < ATTEMPTS => {
+            // A server that exits resets or closes the connections it has not
+            // answered. Connecting again tells whether one is still there.
+            Err(failure) if failure.is_disconnect() && attempts < ATTEMPTS => {
                 // Before it connects, no server can have seen the request.
                 is_repeat |= matches!(failure, Failure::Exchange(_));
                 attempts += 1;
-                sleep(RESET_PAUSE).await;
+                sleep(RETRY_PAUSE).await;
             }
             Err(failure) => return Err(unreachable(socket, &failure.to_string())),
         }
@@ -290,13 +291,22 @@ impl ValueRecords for EnvironmentRecords {
 
     async fn rotate(&self, wanted: Vec<WantedValue>, scope: &Scope) -> Result<Rotation, Error> {
         let socket = Directories::from_env()?.socket();
+        let before = values(self.environment.clone()).await?;
         let request = Request::RotateValues {
             environment: self.environment.clone(),
             wanted,
             scope: scope.clone(),
         };
-        let rotation = send(&socket, request).await?.found.rotation;
-        rotation.ok_or(Error::EnvironmentGone)
+        let answered = send(&socket, request).await?;
+        let mut rotation = answered.found.rotation.ok_or(Error::EnvironmentGone)?;
+        if answered.is_repeat {
+            // What the first request has removed, only its lost answer has named.
+            let after = values(self.environment.clone()).await?;
+            let after: BTreeSet<_> = after.into_iter().map(|value| value.variable).collect();
+            let before = before.into_iter().map(|value| value.variable);
+            rotation.removed = before.filter(|value| !after.contains(value)).collect();
+        }
+        Ok(rotation)
     }
 
     async fn vault_values(
@@ -481,17 +491,26 @@ enum Failure {
 }
 
 impl Failure {
-    /// The reset can show as early as while connecting.
-    fn is_reset(&self) -> bool {
-        let (Self::Connect(ConnectError::Other(error))
-        | Self::Exchange(protocol::Error::Io(error))) = self
-        else {
-            return false;
-        };
-        matches!(
-            error.kind(),
-            io::ErrorKind::ConnectionReset | io::ErrorKind::BrokenPipe
-        )
+    /// Whether the server has ended the connection. It can show as early as while
+    /// connecting.
+    fn is_disconnect(&self) -> bool {
+        match self {
+            Self::Connect(ConnectError::Other(error))
+            | Self::Exchange(protocol::Error::Io(error)) => matches!(
+                error.kind(),
+                io::ErrorKind::ConnectionReset
+                    | io::ErrorKind::BrokenPipe
+                    // On macOS, the user at the other end is not known any more.
+                    | io::ErrorKind::NotConnected
+            ),
+            Self::Exchange(protocol::Error::Closed) => true,
+            Self::Connect(ConnectError::NoListener | ConnectError::NotOwned)
+            | Self::Exchange(
+                protocol::Error::TimedOut
+                | protocol::Error::TooLarge(_)
+                | protocol::Error::Unreadable(_),
+            ) => false,
+        }
     }
 }
 

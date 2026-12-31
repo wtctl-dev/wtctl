@@ -521,6 +521,11 @@ another project than the one of the folder it is run in.
   `wtctl cleanup` is run with its environment's ID in the linked worktree
 - **THEN** the environment is removed
 
+#### Scenario: Git 2.56 or newer
+- **WHEN** the same is done, and git says `gitfile does not point to a valid
+  repository` in place of `not a git repository`
+- **THEN** the environment is removed
+
 ### Requirement: Cleanup of an environment that is attached
 When `cleanup` is run in a git worktree, and a worktree that
 `wtctl status --all` reports there has one of the environments it is given, it

@@ -142,6 +142,7 @@ pub(crate) async fn run() -> Result<(), Error> {
                     connections.spawn(answer);
                 }
                 Ok(Caller::Other) => warn!("refused a connection from another user"),
+                Ok(Caller::Gone) => {}
                 Err(error) => {
                     warn!("could not accept a connection: {error}");
                     sleep(ACCEPT_PAUSE).await;

@@ -38,7 +38,7 @@ namespaces:
           PORT: {generate: port}
           HOST: 127.0.0.1
           NAME: ${root.NAME}-test
-          CI: 1
+          HEADLESS: 1
   web:
     path: web
     env_files: [.env]
@@ -98,7 +98,7 @@ fn a_program_gets_what_differs_and_all_else() {
     let _server = sandbox.serve(&[]);
     let project = sandbox.attached(CONFIG);
 
-    let print = "echo $HOST $NAME ${CI-none}; echo $PORT; echo $URL; echo $KEY";
+    let print = "echo $HOST $NAME ${HEADLESS-none}; echo $PORT; echo $URL; echo $KEY";
     let [default, test] = [[].as_slice(), &["--variant", "test"]].map(|flags| {
         let printed = sandbox.in_exec(&project, flags, print);
         let lines: Vec<_> = printed.lines().map(str::to_owned).collect();
@@ -184,7 +184,7 @@ fn a_variant_has_env_files_of_its_own() {
             (&["--variant", "test"], ".env.test"),
             (&["--namespace", "web"], "web/.env"),
         ] {
-            let print = "for name in PORT HOST NAME URL KEY CI API_URL; do
+            let print = "for name in PORT HOST NAME URL KEY HEADLESS API_URL; do
                 eval \"echo $name=\\${$name-none}\"; done";
             let read = format!(". ./{file}; {print}");
             let read = sandbox.command("/bin/sh").args(["-c", &read]);

@@ -75,7 +75,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install --yes musl-tools
       - run: rustup toolchain install
       - run: rustup target add ${{ matrix.target }}
-      - run: cargo test --workspace --locked --target ${{ matrix.target }}
+      - run: cargo test --workspace --locked --no-fail-fast --target ${{ matrix.target }}
       - uses: actions/download-artifact@v8
         with:
           name: licenses

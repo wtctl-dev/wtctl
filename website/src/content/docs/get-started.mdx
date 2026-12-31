@@ -16,6 +16,9 @@ import InstallBox from '../../components/InstallBox.astro';
 
 The same command works on macOS and Linux. On Windows, use it inside WSL2 for now.
 
+The script puts wtctl into `~/.local/bin`, and says so if your terminal does not look there. Run it again whenever you want
+to [upgrade](/docs/upgrade/).
+
 wtctl needs `git`. For databases it also needs `psql`, and for containers Docker Compose 2.26 or newer.
 
 ## Start the server
@@ -26,7 +29,8 @@ The server remembers which ports and names are taken on your machine. It keeps r
 $ wtctl server start
 ```
 
-To start it each time you log in, run `wtctl server auto-start on`.
+After a restart of the machine, it does not run by itself. To start it each time you log in, run `wtctl server auto-start
+on` once.
 
 ## Set up your repo
 

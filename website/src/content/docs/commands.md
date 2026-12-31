@@ -125,7 +125,8 @@ current worktree. `list` prints names, and never values.
 
 - `wtctl server status` says whether it is running, and where its files are.
 - `wtctl server stop` stops it. Your databases and containers go on.
-- `wtctl server restart` is what you need after an upgrade.
+- `wtctl server restart` replaces it with one of the version that you have. The [install script](/docs/upgrade/) does that
+  by itself.
 - `wtctl server environments` lists the environments of every project on the machine.
 - `wtctl server auto-start on` starts it whenever you log in, and `off` ends that.
 

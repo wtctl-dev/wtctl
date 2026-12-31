@@ -1,0 +1,30 @@
+# Which licences may be in the binaries of a release, for `cargo about`. A dependency
+# with another one makes the release fail, so that somebody looks at it first.
+accepted = ["MIT", "Apache-2.0", "BSD-3-Clause", "Unicode-3.0"]
+targets = [
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+
+# The crates of wtctl itself, which are not published. Its own licence is a file beside this one.
+private = { ignore = true }
+
+# Its LICENSE only names those whose notices have to be kept.
+[granit-parser.clarify]
+license = "MIT"
+
+[[granit-parser.clarify.files]]
+path = "LICENSE"
+checksum = "1af262e6647807eecaec988ecf2b783fb8fdbdecba396d582c1aab90615f6845"
+
+[[granit-parser.clarify.files]]
+path = ".licenses/ChenYuheng-MIT"
+checksum = "70480dc70c2fe1d9bbb64dab9a0abce266332905ffef9cabeae26dd027716ecb"
+
+[[granit-parser.clarify.files]]
+path = ".licenses/Ethiraric-MIT"
+checksum = "90f4ea53f408858ba4886f57b8e3ceac876eefbb59c20f0844f0abbfa59e2749"

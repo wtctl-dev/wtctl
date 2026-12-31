@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 description = "A complete development environment for every git worktree"
 license.workspace = true
+publish = false
 readme = "README.md"
 homepage.workspace = true
 repository.workspace = true
@@ -69,6 +70,10 @@ edition = "2024"
 license = "MIT"
 homepage = "https://wtctl.dev"
 repository = "https://github.com/wtctl-dev/wtctl"
+
+# Without the names of functions, the binary is a fifth smaller.
+[profile.release]
+strip = true
 
 # Every dependency's version is written here, once. A crate takes one with
 # `<name>.workspace = true`, and may add features of its own.

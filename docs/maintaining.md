@@ -83,11 +83,39 @@ in its row of coding agents. Each logo is a file in `website/src/icons/agents` t
 
 ## Cutting a release
 
-1. Open a pull request that bumps `version` in `Cargo.toml`, with `Cargo.lock`
+1. Start the workflow `Release` by hand on `main`, and wait until it has
+   passed. This shows that all four binaries can be built.
+2. Open a pull request that bumps `version` in `Cargo.toml`, with `Cargo.lock`
    updated to match. Title it `chore: release vX.Y.Z`.
-2. After it is merged, tag the merged commit `vX.Y.Z` and push the tag.
-3. Publish a GitHub Release for the tag. In the notes, call out every breaking
-   change with what to do about it, and credit the people whose issues led to
-   a change.
+3. After it is merged, tag the merged commit `vX.Y.Z` and push the tag. The
+   workflow then makes a draft of the release, with the binaries and their
+   checksums.
+4. Edit the notes of the draft. Call out every breaking change with what to do
+   about it, and credit the people whose issues led to a change.
+5. Publish it. From then on, the install script gives everyone this version.
+   Run the script once on Linux and once on macOS.
 
-How release binaries are built and published has not been decided yet.
+### The release workflow
+
+`.github/workflows/release.yml` is manual-only for now. Started by hand, it
+builds the files of a release and keeps them with the run, under the name
+`release`, and makes no release. To switch it on, add its commented trigger, so
+that it also runs for a tag.
+
+Each binary is built and tested on a runner of its own kind by
+`release/package.sh`. The binaries are not signed with an Apple developer
+account. The install script does not need that, but macOS blocks a binary that
+was downloaded with a browser.
+
+The archives hold the licences of everything that is compiled in.
+`release/about.toml` lists the licences that are allowed. When a new dependency
+has another one, the job `Licences` fails. Read that licence before you add it.
+The job also fails when it finds a licence without the names of its owners. Name
+the right files of that dependency in `release/about.toml`, as for the others
+there.
+
+### Trying a release before it is out
+
+Give the release a version such as `0.2.0-rc.1`. The workflow then marks the
+draft as a pre-release, and the install script passes it over, unless somebody
+asks for it with `WTCTL_VERSION=v0.2.0-rc.1`.

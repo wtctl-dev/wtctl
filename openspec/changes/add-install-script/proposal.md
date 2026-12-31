@@ -50,8 +50,9 @@ None.
 
 ## Impact
 
-- **Code:** none in wtctl itself. New are `website/public/install.sh`, `.github/workflows/release.yml`, `tests/install.rs`, and the settings of
-  `cargo-about`. `Cargo.toml` gets a setting that leaves the symbols out of a release build.
+- **Code:** none in wtctl itself. New are `website/public/install.sh`, `.github/workflows/release.yml`, `tests/install.rs`, and the folder
+  `release/` with the script that packs a binary and the settings of `cargo-about`. `Cargo.toml` gets a setting that leaves the symbols out of
+  a release build.
 - **Dependencies:** none in wtctl. The workflow uses `cargo-about`, which collects the licences of what is compiled in.
 - **Public interface:** the URL of the script, its two variables, and the names of the files in a release.
 

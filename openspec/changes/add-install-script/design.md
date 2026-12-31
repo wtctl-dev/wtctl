@@ -34,9 +34,11 @@ fails because the shell of Alpine cannot be started under another name. The bina
 The names have no version, so that `releases/latest/download/<name>` always leads to the newest one. The script needs no API of GitHub, which
 limits how often it can be asked.
 
-Each archive holds `wtctl`, its `LICENSE`, and `THIRD-PARTY-LICENSES`. wtctl has about 100 other packages compiled in. All have a licence
-such as MIT or Apache 2.0, and most of those ask for their text to come with the binary. `cargo-about` collects them, and fails for a licence
-that its settings do not name.
+Each archive holds `wtctl`, its `LICENSE`, `THIRD-PARTY-LICENSES`, and `RUST-LIBRARY-LICENSES.html`. wtctl has about 80 other packages compiled
+in. All have a licence such as MIT or Apache 2.0, and most of those ask for their text to come with the binary. `cargo-about` collects them, and
+fails for a licence that its settings do not name. Where it finds no file with a licence, it writes a form without names, and the workflow fails
+then. The settings name the right files for such a package. `cargo-about` does not know of musl, whose licence is in its template, nor of Rust's standard library,
+for which Rust itself brings the last file.
 
 *Alternative for Linux:* linking to glibc. The binary would run only where glibc is at least as new as on the machine that has built it.
 
@@ -44,10 +46,13 @@ that its settings do not name.
 
 `release.yml` has a job for each binary and one that makes the release:
 
-- **Where:** Linux on `ubuntu-latest` and on GitHub's runner for ARM, each with `musl-tools`. Both for macOS on `macos-latest`, which builds for
-  Intel as well.
-- **Checks:** the tests of the workspace run on each of these systems before the binary is built. Then the binary has to print its version.
-- **Release:** the last job makes a draft with the four archives and `SHA256SUMS`. It fails when the tag is not the version in `Cargo.toml`.
+- **Where:** each binary on a runner of its own kind. GitHub has them for Linux and macOS, both on Intel and on ARM. So nothing is compiled for
+  another processor. There is no cache, because every branch could put something into it.
+- **Checks:** the tests of the workspace run on each of them before the binary is built. Then the binary has to print its version, that for
+  Linux must need no library, and that for Apple silicon must have a signature.
+- **Release:** the last job makes a draft with the four archives and `SHA256SUMS`. There is none when the tag is not the version in `Cargo.toml`.
+
+`release/package.sh` builds and packs one binary, so that this can also be tried without GitHub.
 
 The trigger for tags is there as a comment. Started by hand, the workflow builds everything and keeps it with the run, and makes no release.
 Only the last job may write to the repository.
@@ -67,7 +72,8 @@ is for `sh`, and needs `curl`, `tar`, and `sha256sum` or `shasum`, which Linux a
    nothing.
 4. It stops the server with the new binary. `wtctl server stop` stops a server of any version, and says whether one was running.
 5. It renames the new binary into place, and starts the server if one was running. With auto-start on, the server then runs under the service
-   manager again.
+   manager again. From the stop to the start, it prints nothing and ignores Ctrl-C and a terminal that is closed. Either could end it while the
+   machine has no server.
 6. It says what was installed. When there is something to do, it also says so: the line that puts the folder on the `PATH`, another `wtctl` that
    comes first there, and how to start the server and turn auto-start on. It changes no file of a shell.
 
@@ -83,19 +89,25 @@ the release. HTTPS is what protects the way there, and the script allows nothing
 
 - **It does not stop:** the script fails, and the old binary stays.
 - **It does not start again:** the new binary is in place, and the script fails with what wtctl has said. This happens when auto-start was turned
-  on by a wtctl in another folder, such as one from `cargo install`. The message of wtctl then names `wtctl server auto-start on`.
+  on by a wtctl in another folder, such as one from `cargo install`. The message of wtctl then names `wtctl server auto-start on`. The script
+  adds the path of the wtctl to run it with, because the other one can come first on the `PATH`.
 
 ### 5. Apple's checks
 
 macOS runs a program that was downloaded with `curl` without asking Gatekeeper, because only browsers and similar apps mark what they download.
-On Apple silicon, a binary needs a signature of some kind, and the linker adds one. The maintainer confirms both on a Mac. A binary from the
+On Apple silicon, a binary needs a signature of some kind, and the linker adds one. One for an Intel processor needs none. The maintainer confirms both on a Mac. A binary from the
 release page that was downloaded with a browser is blocked at first, and the docs say what to do.
 
 ### 6. Tests
 
-`tests/install.rs` runs the script with programs in place of `curl` and `uname`, so it needs no network. The archive that it "downloads" holds the
-wtctl that was just built. The tests cover a first install, an upgrade while a server runs, a wrong checksum, a system without a binary, and a
-new binary that does not run.
+`tests/install.rs` runs the script with programs in place of `curl` and `uname`, so it needs no network. The archive that it "downloads" holds a
+short script that runs the wtctl that was just built. The tests cover a first install, an upgrade while a server runs, a wrong checksum, a
+download that fails, a new binary that does not run, both variables, the name for each system, a system without a binary, and an upgrade whose
+output nobody reads any more.
+
+Tried by hand on Linux, with the archive of `release/package.sh`: an upgrade with auto-start on and a restart of the machine, in a container with
+a systemd of its own. A server that does not stop, and one that does not start again. The lines for `bash`, `zsh` and `fish`. Debian 11, Alpine
+and CentOS 7. The script cut off at about 500 places, which never did anything.
 
 `shellcheck` checks the script in `ci.yml`. The four binaries are only real once the workflow has run, which the maintainer starts by hand.
 
@@ -105,7 +117,7 @@ The script is for Unix. A native Windows needs a script of its own and a binary 
 
 ## Risks / Trade-offs
 
-- [Nobody here has a Mac with an Intel processor] → The workflow runs that binary under Rosetta, and nothing more. The release notes say so.
+- [Nobody here has a Mac with an Intel processor] → The workflow runs all tests on one of GitHub. Auto-start and the script are not tried there.
 - [Commands that run during an upgrade] → They can fail with `server_not_running` for about a second, or with `version_mismatch`. They can be run
   again.
 - [The workflow is switched off, so it can break unseen] → It is started by hand before a release.

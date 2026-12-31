@@ -57,6 +57,28 @@ wtctl does not start or supervise your application. You start the app as you
 would in any repository. wtctl does start backing services, such as a database,
 when an environment needs its own.
 
+## Install
+
+This works from the first release on. Until then, [build wtctl from
+source](#building-from-source).
+
+```sh
+curl -fsSL https://wtctl.dev/install.sh | sh
+```
+
+The script puts wtctl into `~/.local/bin`, on Linux and macOS, and needs no `sudo`.
+Run it again to upgrade: it stops a running server, and starts the new one.
+
+After a restart of the machine, wtctl is still there, but its server does not run by
+itself. To have it start each time you log in, run this once:
+
+```sh
+wtctl server auto-start on
+```
+
+`WTCTL_VERSION=v0.1.0` in front of `sh` installs that version, and
+`WTCTL_INSTALL_DIR=/some/folder` uses another folder.
+
 ## A database for each worktree
 
 wtctl gives each worktree a database of its own on a Postgres server that

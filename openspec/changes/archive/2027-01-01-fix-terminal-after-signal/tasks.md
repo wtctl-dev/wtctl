@@ -10,7 +10,7 @@
 ## 2. Checks
 
 - [x] 2.1 Run the checks in `AGENTS.md`. Verify that all pass.
-- [ ] 2.2 With the maintainer, after the merge: start the workflow `Release`. Verify that the tests pass on both Macs.
+- [x] 2.2 With the maintainer, after the merge: start the workflow `Release`. Verify that the tests pass on both Macs.
 
 ## Workflow follow-up
 

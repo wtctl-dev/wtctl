@@ -2,8 +2,9 @@
 
 ## When an issue is needed
 
-- Outside input arrives as an issue or a discussion. See
-  [Contributions](contributions.md).
+- Outside input arrives as an issue, a discussion or a pull request.
+  [Contributions](contributions.md) says when a pull request needs an issue
+  first.
 - The maintainer's own work does not need an issue first. The OpenSpec change,
   or the pull request description for a change without one, is the record.
 - An issue is expected for anything noticed but not being worked on now, and
@@ -20,4 +21,5 @@
 
 ## Credit
 
-People whose issues lead to a change are credited in the release notes.
+People whose issues or pull requests lead to a change are credited in the
+release notes.

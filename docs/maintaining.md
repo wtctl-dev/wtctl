@@ -15,7 +15,7 @@ should be configured as follows.
 | Issues | On |
 | Discussions | On |
 | Private vulnerability reporting | On |
-| Pull request creation | Collaborators only |
+| Pull request creation | Everyone |
 | Merge methods | Squash only |
 | Delete branch on merge | On |
 | Homepage | `https://wtctl.dev` |
@@ -23,8 +23,8 @@ should be configured as follows.
 Protection on `main`:
 
 - Require a pull request, with zero required approvals. Pull requests are
-  opened under the maintainer's own account, and GitHub does not let an author
-  approve their own pull request.
+  also opened under the maintainer's own account, and GitHub does not let an
+  author approve their own pull request.
 - Require the CI checks to pass, once CI is switched on.
 - Block force pushes and deletion.
 - Put the maintainer on the bypass list. This exists only for the direct

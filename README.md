@@ -734,10 +734,9 @@ pnpm run dev
 ## Contributing
 
 wtctl is open source, and
-[issues](https://github.com/wtctl-dev/wtctl/issues) and
-[discussions](https://github.com/wtctl-dev/wtctl/discussions) are welcome. Code
-contributions and pull requests are not accepted at this time. See
-[CONTRIBUTING.md](CONTRIBUTING.md).
+[issues](https://github.com/wtctl-dev/wtctl/issues),
+[discussions](https://github.com/wtctl-dev/wtctl/discussions) and pull requests
+are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) says how to start.
 
 The [constitution](docs/constitution/README.md) holds the principles the
 project is run by.

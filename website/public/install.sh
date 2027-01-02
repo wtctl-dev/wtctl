@@ -31,6 +31,7 @@ main() {
   # done as a whole or not at all.
   temporary="$(mktemp -d "$folder/.wtctl-install.XXXXXX")"
   lock="$folder/.wtctl-install.lock"
+  has_lock=false
   trap 'rm -rf "$temporary"; unlock' EXIT
   trap 'exit 129' HUP
   trap 'exit 130' INT
@@ -143,10 +144,13 @@ lock() {
     waited=$((waited + 1))
     sleep 1
   done
+  has_lock=true
 }
 
+# When the terminal is gone, the shell of macOS can mix what it could not print into the output
+# of a command that is read here. So this reads none.
 unlock() {
-  if [ "$(readlink "$lock")" = "$$" ]; then rm -f "$lock"; fi
+  ! $has_lock || rm -f "$lock"
 }
 
 download() {

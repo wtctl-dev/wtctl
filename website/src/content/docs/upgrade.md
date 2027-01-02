@@ -4,6 +4,9 @@ label: Upgrade, uninstall
 description: Get a newer wtctl, or remove it from your machine.
 group: Reference
 order: 4
+search:
+  title: Upgrade or uninstall wtctl
+  description: Upgrade wtctl to the newest version with one command, turn off the version check, or remove wtctl and its environments from your machine.
 ---
 
 ## See whether there is a newer version

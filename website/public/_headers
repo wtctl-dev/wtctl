@@ -4,3 +4,7 @@
 
 /*
   X-Content-Type-Options: nosniff
+
+# The names of these files change with what is in them.
+/_astro/*
+  Cache-Control: public, max-age=31536000, immutable

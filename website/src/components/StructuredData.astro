@@ -1,0 +1,11 @@
+---
+// Facts about the page for search engines, in the words of https://schema.org.
+interface Props {
+	data: object;
+}
+
+// `<` could end the script.
+const json = JSON.stringify({ '@context': 'https://schema.org', ...Astro.props.data }).replaceAll('<', '\\u003c');
+---
+
+<script is:inline type="application/ld+json" set:html={json} />

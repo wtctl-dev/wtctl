@@ -5,6 +5,9 @@ description: Let your coding tool run wtctl attach when it creates a worktree.
 summary: Attach as soon as a worktree exists
 group: Guides
 order: 9
+search:
+  title: Set up new git worktrees automatically
+  description: Have Claude Code, Codex, Cursor, OpenCode or Zed give each new git worktree its ports, databases and containers before the agent starts.
 ---
 
 With this guide, the environment of a new worktree is there before your agent starts. Your coding tool runs `wtctl

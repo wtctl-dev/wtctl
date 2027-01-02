@@ -4,6 +4,9 @@ description: Your own scripts, which migrate and seed every new worktree.
 summary: Migrate and seed new worktrees
 group: Guides
 order: 6
+search:
+  title: Migrate and seed the database of each worktree
+  description: 'Run your own scripts when a git worktree gets its environment: install dependencies, migrate and seed the database, or restore a dump.'
 ---
 
 A new environment has empty databases. With this guide, `wtctl attach` also runs your migrations and adds some data, so

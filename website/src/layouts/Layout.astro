@@ -9,9 +9,13 @@ interface Props {
 	description: string;
 	/** The ID of the element with the content, when `main` holds more than that. */
 	content?: string;
+	/** Whether search engines leave the page out. */
+	hidden?: boolean;
 }
 
-const { title, description, content = 'main' } = Astro.props;
+const { title, description, content = 'main', hidden = false } = Astro.props;
+const address = new URL(Astro.url.pathname, Astro.site);
+const image = new URL('/social.png', Astro.site);
 ---
 
 <!doctype html>
@@ -21,12 +25,24 @@ const { title, description, content = 'main' } = Astro.props;
 		<meta name="viewport" content="width=device-width" />
 		<title>{title}</title>
 		<meta name="description" content={description} />
+		{hidden ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={address} />}
+		<meta property="og:site_name" content="wtctl" />
+		<meta property="og:type" content="website" />
+		<meta property="og:title" content={title} />
+		<meta property="og:description" content={description} />
+		{!hidden && <meta property="og:url" content={address} />}
+		<meta property="og:image" content={image} />
+		<meta property="og:image:width" content="1200" />
+		<meta property="og:image:height" content="630" />
+		<meta property="og:image:alt" content="wtctl: every worktree gets its own environment" />
+		<meta name="twitter:card" content="summary_large_image" />
 		<link rel="icon" href="/favicon.ico" sizes="32x32" />
 		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
 		<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 		<meta name="generator" content={Astro.generator} />
 		<Font cssVariable="--font-host-grotesk" preload />
 		<Font cssVariable="--font-geist-mono" />
+		<slot name="head" />
 	</head>
 	<body>
 		<a class="skip" href={`#${content}`}>Skip to the content</a>

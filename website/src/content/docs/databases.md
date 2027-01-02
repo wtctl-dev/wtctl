@@ -4,6 +4,9 @@ description: A Postgres database of its own for each worktree.
 summary: A database for each worktree
 group: Guides
 order: 1
+search:
+  title: A Postgres database for each git worktree
+  description: Give each git worktree its own Postgres database, so that branches and coding agents run migrations and tests without touching the same data.
 ---
 
 With this guide, every worktree gets its own database on the Postgres server that you already run. Two agents can run

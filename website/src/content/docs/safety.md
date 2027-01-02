@@ -4,6 +4,9 @@ description: What wtctl protects, what it cannot protect, and what you can do ab
 summary: What wtctl can and cannot protect
 group: Reference
 order: 3
+search:
+  title: 'Safety: secrets, hooks and your data'
+  description: 'What wtctl protects and what it cannot: secrets that coding agents can read, hooks that run without asking, env files and shared Postgres servers.'
 ---
 
 ## What wtctl protects

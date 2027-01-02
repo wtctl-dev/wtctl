@@ -5,13 +5,37 @@ import DocsSection from '../components/DocsSection.astro';
 import Hero from '../components/Hero.astro';
 import Install from '../components/Install.astro';
 import SameApp from '../components/SameApp.astro';
+import StructuredData from '../components/StructuredData.astro';
 import Layout from '../layouts/Layout.astro';
+import { GITHUB, LICENSE } from '../lib/links';
+
+const description =
+	'Run many coding agents on one repo at the same time. Each git worktree gets its own ports, databases, containers and env files.';
 ---
 
 <Layout
 	title="wtctl: every git worktree gets its own environment"
-	description="Run many coding agents on one repo at the same time. Each git worktree gets its own ports, databases, containers and env files."
+	description={description}
 >
+	<StructuredData
+		slot="head"
+		data={{
+			'@graph': [
+				{ '@type': 'WebSite', name: 'wtctl', alternateName: ['worktree control', 'wtctl.dev'], url: Astro.site },
+				{
+					'@type': 'SoftwareApplication',
+					name: 'wtctl',
+					description,
+					url: Astro.site,
+					applicationCategory: 'DeveloperApplication',
+					operatingSystem: 'macOS, Linux',
+					offers: { '@type': 'Offer', price: 0, priceCurrency: 'USD' },
+					license: LICENSE,
+					sameAs: GITHUB,
+				},
+			],
+		}}
+	/>
 	<Hero />
 	<SameApp />
 	<Commands />

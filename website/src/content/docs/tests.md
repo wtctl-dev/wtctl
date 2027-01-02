@@ -4,6 +4,9 @@ description: Other values for your tests, and a second database that they can em
 summary: Other values, and a second database
 group: Guides
 order: 4
+search:
+  title: A test database for each git worktree
+  description: Run tests in several git worktrees at the same time. Each has a test database of its own, which the tests can empty without touching your data.
 ---
 
 With this guide, your tests run on a database of their own in each worktree. They can empty it without touching the data

@@ -3,6 +3,9 @@ title: Commands
 description: Every command of wtctl, and when to use it.
 group: Reference
 order: 1
+search:
+  title: Every command of the wtctl CLI
+  description: What each wtctl command does and when to use it, from attach, exec and detach to lease, suspend, vault and server, with examples.
 ---
 
 This page says what each command is for. `--help` has every option of the version that you have installed, as in `wtctl

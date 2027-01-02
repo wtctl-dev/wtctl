@@ -4,6 +4,9 @@ description: A separate copy of the services in your Compose file for each workt
 summary: A separate copy of your services
 group: Guides
 order: 2
+search:
+  title: Docker Compose with git worktrees
+  description: Run a separate copy of your Docker Compose services in each git worktree, with its own ports, volumes and networks, and no port conflicts.
 ---
 
 With this guide, every worktree gets its own copy of the databases, caches and brokers in your Compose file. The file

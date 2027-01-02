@@ -5,6 +5,9 @@ description: A skill and an instruction that teach your agents to use wtctl on t
 summary: Teach your agents to use wtctl
 group: Guides
 order: 8
+search:
+  title: Run coding agents in parallel git worktrees
+  description: Teach Claude Code, Codex, Gemini CLI, GitHub Copilot and others to give each git worktree its own ports and databases, with one skill.
 ---
 
 With this guide, your coding agents set up their own worktrees. You start several of them on one repo, and each works

@@ -9,8 +9,10 @@ const docs = defineCollection({
 		title: z.string(),
 		/** The name of the page in lists, when the title is too long for them. */
 		label: z.string().optional(),
-		/** The first sentence of the page, which a search engine shows too. */
+		/** The first sentence of the page. */
 		description: z.string(),
+		/** What a search engine shows, and a chat when somebody shares the page. There, it stands without the rest of the site. */
+		search: z.strictObject({ title: z.string().max(52), description: z.string().max(155) }),
 		/** A few words for the home page, which lists the pages that have them. */
 		summary: z.string().optional(),
 		group: z.enum(GROUPS),

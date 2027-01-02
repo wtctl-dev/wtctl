@@ -4,6 +4,9 @@ description: A .env with the right values in each worktree, and a safe place for
 summary: A .env for tools that need one
 group: Guides
 order: 3
+search:
+  title: A .env file for each git worktree
+  description: Write a .env with the right ports and database into each git worktree, and keep API keys in an encrypted vault instead of in git.
 ---
 
 `wtctl exec` hands your app its variables, and many projects need nothing else. Some tools only read a file such as

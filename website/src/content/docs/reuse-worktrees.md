@@ -4,6 +4,9 @@ description: Worktrees that keep their dependencies and caches from task to task
 summary: Keep caches from task to task
 group: Guides
 order: 7
+search:
+  title: Reuse git worktrees and keep node_modules
+  description: Lease git worktrees that keep node_modules and build caches from task to task, so that only the first start is slow.
 ---
 
 A new worktree has no installed dependencies and no build caches, so every task starts with a long wait. With this

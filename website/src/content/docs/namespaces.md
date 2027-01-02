@@ -4,6 +4,9 @@ description: Several apps in one repo, each with its own variables and databases
 summary: Several apps in one repo
 group: Guides
 order: 5
+search:
+  title: Git worktrees in a monorepo with several apps
+  description: Run every app of a monorepo in each git worktree, each with its own port, variables and database, and let one app find the port of another.
 ---
 
 A **namespace** is one app in your repo, with its own variables, databases and containers. With this guide, a repo with

@@ -3,6 +3,9 @@ title: How it works
 description: What an environment is, what the server does, and which config counts.
 group: Start here
 order: 2
+search:
+  title: How environments for git worktrees work
+  description: 'What wtctl gives each git worktree: ports, databases, containers and variables. How its server keeps them apart, and which config counts.'
 ---
 
 ## Every worktree gets an environment

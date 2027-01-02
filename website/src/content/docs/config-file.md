@@ -3,6 +3,9 @@ title: Config file
 description: Every setting of wtctl.yaml, with examples.
 group: Reference
 order: 2
+search:
+  title: 'wtctl.yaml: every setting, with examples'
+  description: 'The reference of wtctl.yaml: variables, generated ports, Postgres and Docker Compose resources, env files, variants, and several apps in one repo.'
 ---
 
 `wtctl.yaml` is at the root of your repo. `wtctl init` creates it, and you commit it. The one on the [base

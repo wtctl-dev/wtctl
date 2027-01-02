@@ -2,6 +2,7 @@
 import type { MarkdownHeading } from 'astro';
 import CopyButton from '../components/CopyButton.astro';
 import DocsList from '../components/DocsList.astro';
+import StructuredData from '../components/StructuredData.astro';
 import { type Page, address, pages } from '../lib/docs';
 import '../styles/docs.css';
 import Layout from './Layout.astro';
@@ -12,7 +13,7 @@ interface Props {
 }
 
 const { page, headings } = Astro.props;
-const { title, description, steps } = page.data;
+const { title, description, search, steps } = page.data;
 const sections = headings.filter(({ depth }) => depth === 2);
 
 const all = await pages();
@@ -23,7 +24,18 @@ const next = named
 if (named && !next) throw new Error(`The page \`${page.id}\` names \`${named}\` as the next one, which does not exist.`);
 ---
 
-<Layout title={`${title} | wtctl docs`} description={description} content="text">
+<Layout title={`${search.title} | wtctl`} description={search.description} content="text">
+	<StructuredData
+		slot="head"
+		data={{
+			'@type': 'BreadcrumbList',
+			itemListElement: [
+				{ '@type': 'ListItem', position: 1, name: 'wtctl', item: new URL('/', Astro.site) },
+				{ '@type': 'ListItem', position: 2, name: 'Docs', item: new URL('/docs/get-started/', Astro.site) },
+				{ '@type': 'ListItem', position: 3, name: title },
+			],
+		}}
+	/>
 	<div class="docs">
 		<div class="content columns">
 			<DocsList current={page} />

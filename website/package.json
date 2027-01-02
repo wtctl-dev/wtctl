@@ -12,6 +12,7 @@
     "build": "astro build",
     "check": "astro build && node scripts/check.mjs",
     "preview": "astro preview",
+    "deploy": "pnpm run check && wrangler deploy",
     "astro": "astro"
   },
   "dependencies": {
@@ -21,6 +22,7 @@
     "vue": "^3.5.48"
   },
   "devDependencies": {
-    "shiki": "^4.6.1"
+    "shiki": "^4.6.1",
+    "wrangler": "^4.177.0"
   }
 }

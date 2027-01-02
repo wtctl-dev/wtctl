@@ -1,0 +1,15 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "wtctl-website",
+	"compatibility_date": "2026-12-17",
+	// Only files, and no code that runs on a server.
+	"assets": {
+		"directory": "./dist",
+		"not_found_handling": "404-page"
+	},
+	"routes": [{ "pattern": "wtctl.dev", "custom_domain": true }],
+	// The site has one address.
+	"workers_dev": false,
+	"preview_urls": false,
+	"send_metrics": false
+}

@@ -1,0 +1,6 @@
+# A browser shows the script, so that people can read it before they run it.
+/install.sh
+  Content-Type: text/plain; charset=utf-8
+
+/*
+  X-Content-Type-Options: nosniff

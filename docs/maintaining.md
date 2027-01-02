@@ -73,13 +73,28 @@ changes.
 
 ## Publishing the website
 
-Publish the site only once `https://wtctl.dev/install.sh` works. The home page is
-written as if wtctl were released, and tells every visitor to run that script. Until
-then, the workflow of the website only builds the site.
+The site is hosted by Cloudflare as plain files, as `website/wrangler.jsonc` says.
+Nothing publishes it by itself. To do so, be on `main` without changes of your own,
+and run:
 
-Before the first time, read the rules of the companies whose logos the home page shows
-in its row of coding agents. Each logo is a file in `website/src/icons/agents` that
-`website/src/components/Agents.astro` names, and the row works with names alone.
+```sh
+cargo build
+cd website
+pnpm install
+pnpm exec wrangler login    # only the first time
+pnpm run deploy
+```
+
+This checks the site first. **It also publishes the install script**, which everyone
+who installs or upgrades wtctl runs. So publish a change to the script only when it
+works with the newest release.
+
+In the dashboard of Cloudflare, keep Web Analytics and everything else that adds
+scripts to pages turned off. The site promises to collect no usage data. Keep the
+automatic renewal of `wtctl.dev` on: every installed wtctl names that address.
+
+The home page names coding agents without their logos. Before you add one, read the
+rules of its owner. Most ask for a permission first.
 
 ## Cutting a release
 

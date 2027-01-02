@@ -9,6 +9,8 @@ in parallel without colliding.
 > [notes of each release](https://github.com/wtctl-dev/wtctl/releases) say what
 > to do. The [roadmap](#roadmap) also holds what is planned.
 
+Website: [wtctl.dev](https://wtctl.dev)
+
 ## Why
 
 Git worktrees isolate code only. Ports, databases, env files, containers and
@@ -58,7 +60,7 @@ when an environment needs its own.
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/wtctl-dev/wtctl/main/website/public/install.sh | sh
+curl -fsSL https://wtctl.dev/install.sh | sh
 ```
 
 The script puts wtctl into `~/.local/bin`, on Linux and macOS, and needs no `sudo`.
@@ -720,7 +722,7 @@ cargo test --features test-compose --test compose    # needs Docker with Docker 
 
 ## Website
 
-The website is not online yet. Its source is in [`website/`](website). It is an
+The source of [wtctl.dev](https://wtctl.dev) is in [`website/`](website). It is an
 [Astro](https://astro.build) site and uses pnpm.
 
 ```sh

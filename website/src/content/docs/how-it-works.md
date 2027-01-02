@@ -54,8 +54,8 @@ names, so that no two are the same. It also keeps your secrets, encrypted. It an
 and nothing on the network.
 
 The commands do the rest in your own shell: they create databases, start containers and run your scripts. They never
-start the server for you. When it is not running, a command says so, and you run `wtctl server start`. After an upgrade
-of wtctl, run `wtctl server restart`.
+start the server for you. When it is not running, a command says so, and you run `wtctl server start`. The script
+that [upgrades wtctl](/docs/upgrade/#upgrade) starts a running server again.
 
 **wtctl removes nothing on its own.** When you delete a worktree that still has an environment, its database stays,
 because the server cannot tell a deleted folder from one that you moved. `wtctl status --all` lists what is left over,

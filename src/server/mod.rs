@@ -3,12 +3,14 @@
 //!
 //! The server never creates a worktree or a resource, never starts or stops a
 //! container, and never copies data. It keeps the skill for coding agents up to
-//! date where somebody has installed it. This module never uses `cli`: what the
+//! date where somebody has installed it, and looks for a newer
+//! version of wtctl. This module never uses `cli`: what the
 //! two share lives in `orchestrator` and `protocol`.
 
 mod connection;
 mod log;
 mod skills;
+mod version_check;
 
 use std::future::ready;
 use std::io;
@@ -94,6 +96,9 @@ pub(crate) async fn run() -> Result<(), Error> {
     // Before the first answer, so that whoever has started this server finds the new skill.
     skills::refresh().await;
     info!("listening on {}", listener.path().display());
+
+    // Nothing waits for it, and it ends with the process.
+    tokio::spawn(version_check::run(Arc::clone(&directories)));
 
     let mut connections = JoinSet::new();
     let mut waiting_for_exit = Vec::new();

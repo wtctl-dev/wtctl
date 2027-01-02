@@ -279,6 +279,9 @@ and may change until 1.0.
   start at login, as a launchd agent on macOS or a systemd user service on
   Linux, and `wtctl server auto-start off` removes the registration. Without
   it, the server is started by hand with `wtctl server start`.
+- **SRV-15** (phase 1). Once a day, the server looks for a newer release, and
+  `wtctl status` tells of it. The user can turn this off. It sends nothing about
+  the user, the machine or their projects.
 
 ### Worktrees and environments
 
@@ -669,6 +672,8 @@ up to the scripts.
 - **AGT-8** (phase 1). `wtctl init` adds a short instruction to the files that
   coding agents read in every session, so that an agent without the skill
   attaches its worktree too. It changes nothing else in them.
+- **AGT-9** (phase 1). The skill tells the agent to mention a newer version to
+  the user, and not to upgrade on its own.
 
 ## 8. Qualities
 
@@ -694,7 +699,7 @@ what is specific to the requirements above.
 - The first release offers prebuilt binaries for Linux and macOS, and an
   install script that downloads the right one. Other channels come later.
 - On an upgrade, the install script stops a running server before it
-  replaces the binary.
+  replaces the binary. It changes nothing when the newest version is installed.
 
 ### Speed
 
@@ -713,7 +718,8 @@ what is specific to the requirements above.
 
 ### Privacy
 
-- wtctl collects and sends no usage data.
+- wtctl collects and sends no usage data. The only request that it makes on its
+  own asks GitHub for the newest version (SRV-15).
 - If usage reporting is ever added, nothing is sent before the user has
   explicitly agreed.
 
@@ -788,7 +794,7 @@ The place of the rest of phase 4 among the others is not decided.
 - A new environment's databases start empty. In a project without hooks, the
   developer or the agent migrates and seeds them with `wtctl exec` after
   `attach`.
-- The server has no unattended job yet.
+- The only unattended job of the server is to look for a newer release.
 - Phase 1 is checked with small apps in Django, in Phoenix with Ecto, and in
   Express with Prisma. A test runs each of them in two worktrees at once. The
   first two use a Postgres server that already runs, and the last one gets its

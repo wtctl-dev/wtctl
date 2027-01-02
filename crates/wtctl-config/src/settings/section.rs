@@ -85,6 +85,24 @@ pub(super) fn text<'de, A: MapAccess<'de>>(
     values.next_value()
 }
 
+/// Takes `true` or `false` out of `values`. Anything else is a mistake, because somebody who
+/// writes `yes` must not get the opposite of it.
+pub(super) fn boolean<'de, A: MapAccess<'de>>(
+    line: u64,
+    values: &mut A,
+    report: &mut Report,
+) -> Result<Option<bool>, A::Error> {
+    // The ways in which YAML writes them.
+    Ok(match text(values, report)?.as_deref() {
+        Some("true" | "True" | "TRUE") => Some(true),
+        Some("false" | "False" | "FALSE") => Some(false),
+        _ => {
+            report.broken(line, "it must be `true` or `false`");
+            None
+        }
+    })
+}
+
 pub(super) fn section<'de, S: Section, A: MapAccess<'de>>(
     section: S,
     values: &mut A,

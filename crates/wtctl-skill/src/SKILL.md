@@ -137,6 +137,10 @@ run `wtctl attach` or `wtctl detach --yes` again. Do not pass over it: use `wtct
   and containers of this worktree, with their data. Commit your work first: a leased worktree goes back to be used again, and cannot
   be while it has uncommitted changes.
 - Run `wtctl cleanup ID` only when the user asks for it.
+- When `wtctl status` says that a newer wtctl is available, finish your task first. Then run `wtctl status`
+  again, because another agent may have upgraded it meanwhile. If it still says so, tell the user once, and
+  offer to run the command that it names. Never run it without a yes: for a moment, no agent on this
+  machine has a server.
 
 The help of a command has its details, as in `wtctl exec --help`. If wtctl is not installed, say so,
 and do not run the app without it.

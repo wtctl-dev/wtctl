@@ -10,8 +10,10 @@
 mod sandbox;
 
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 
 use snapbox::cmd::{Command, OutputAssert, cargo_bin};
 use snapbox::str;
@@ -20,19 +22,28 @@ use sandbox::{Sandbox, write_program};
 
 const ARCHIVE: &str = "wtctl-x86_64-unknown-linux-musl.tar.gz";
 
+/// Where GitHub leads to from the address of the newest release.
+const NEWEST: &str = concat!(
+    "https://github.com/wtctl-dev/wtctl/releases/tag/v",
+    env!("CARGO_PKG_VERSION")
+);
+
 const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/website/public/install.sh");
 
 /// What the script needs of the system.
-const TOOLS: [&str; 10] = [
+const TOOLS: [&str; 13] = [
     "awk",
     "gzip",
+    "ln",
     "mkdir",
     "mktemp",
     "mv",
+    "readlink",
     "rm",
     "sed",
     "sha256sum",
     "shasum",
+    "sleep",
     "tar",
 ];
 
@@ -50,7 +61,10 @@ impl Sandbox {
         }
         sandbox.system("Linux", "x86_64");
         let curl = format!(
-            "while [ $# -gt 1 ]; do [ \"$1\" = --output ] && to=\"$2\"; shift; done\n\
+            "while [ $# -gt 1 ]; do\n\
+             [ \"$1\" = --output ] && to=\"$2\"\n\
+             [ \"$1\" = --write-out ] && echo '{NEWEST}' && exit\n\
+             shift; done\n\
              echo \"$1\" >> '{0}/urls'; exec /bin/cp \"{0}/release/${{1##*/}}\" \"$to\"",
             sandbox.path.display()
         );
@@ -116,7 +130,7 @@ fn a_first_install_says_what_is_left_to_do() {
         .code(0)
         .stderr_eq(str![""])
         .stdout_eq(str![[r#"
-Downloading https://github.com/wtctl-dev/wtctl/releases/latest/download/wtctl-x86_64-unknown-linux-musl.tar.gz
+Downloading https://github.com/wtctl-dev/wtctl/releases/download/v[VERSION]/wtctl-x86_64-unknown-linux-musl.tar.gz
 Installed wtctl [VERSION] as [DIR]/home/.local/bin/wtctl
 
 [DIR]/home/.local/bin is not on your PATH. To add it, run this, and open a new terminal:
@@ -173,6 +187,94 @@ fn an_upgrade_whose_output_nobody_reads_starts_the_server_again() {
 
 "#]]);
     assert_eq!(names(&sandbox.folder()), ["wtctl"]);
+}
+
+#[test]
+fn a_version_that_is_there_is_left_alone() {
+    let sandbox = Sandbox::with_release(&working());
+    write_program(&sandbox.folder().join("wtctl"), &working());
+    let mut server = sandbox.serve(&[]);
+
+    let installed = sandbox.install().code(0).stderr_eq(str![""]);
+    installed.stdout_eq(str![[r#"
+wtctl [VERSION] is installed already as [DIR]/home/.local/bin/wtctl
+
+[DIR]/home/.local/bin is not on your PATH. To add it, run this, and open a new terminal:
+  echo 'export PATH="[DIR]/home/.local/bin:$PATH"' >> ~/.zshrc
+
+"#]]);
+    assert!(!sandbox.path.join("urls").exists(), "it has downloaded");
+    assert_eq!(names(&sandbox.folder()), ["wtctl"]);
+    let exited = server.process.try_wait().unwrap();
+    assert!(exited.is_none(), "the server has stopped: {exited:?}");
+
+    // As after a run that was killed before it started the server again.
+    sandbox.wtctl(&["server", "stop"]).code(0);
+    sandbox.install().code(0).stdout_eq(str![[r#"
+wtctl [VERSION] is installed already as [DIR]/home/.local/bin/wtctl
+...
+Next, start the server of wtctl:
+...
+"#]]);
+}
+
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "snapbox cannot run a program in the background"
+)]
+fn a_run_waits_for_another_one_and_looks_again() {
+    let sandbox = Sandbox::with_release(&working());
+    let wtctl = sandbox.folder().join("wtctl");
+    write_program(&wtctl, "echo old");
+    let lock = sandbox.folder().join(".wtctl-install.lock");
+    // This process takes the place of the other run.
+    symlink(std::process::id().to_string(), &lock).unwrap();
+    let mut server = sandbox.serve(&[]);
+
+    let mut run = std::process::Command::new("/bin/sh")
+        .arg(SCRIPT)
+        .env_clear()
+        .envs(sandbox.env())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(run.stdout.take().unwrap()).lines();
+    let mut says = |words: &str| lines.any(|line| line.unwrap().contains(words));
+    assert!(says("Waiting for another run"));
+    write_program(&wtctl, &working());
+    fs::remove_file(&lock).unwrap();
+
+    assert!(says(" is installed already as "));
+    assert!(run.wait().unwrap().success());
+    assert_eq!(names(&sandbox.folder()), ["wtctl"]);
+    let exited = server.process.try_wait().unwrap();
+    assert!(exited.is_none(), "the server has stopped: {exited:?}");
+}
+
+#[test]
+fn a_run_that_was_killed_keeps_no_other_out() {
+    let sandbox = Sandbox::with_release(&working());
+    let ended = Command::new("/bin/sh").args(["-c", "echo $$"]).assert();
+    let id = String::from_utf8_lossy(&ended.get_output().stdout).into_owned();
+    fs::create_dir_all(sandbox.folder()).unwrap();
+    // The ID can belong to another program by now. Then it takes two minutes, and here no time.
+    fs::remove_file(sandbox.bin().join("sleep")).unwrap();
+    write_program(&sandbox.bin().join("sleep"), "");
+    for id in [id.trim(), &std::process::id().to_string()] {
+        let lock = sandbox.folder().join(".wtctl-install.lock");
+        symlink(id, lock).unwrap();
+        write_program(&sandbox.folder().join("wtctl"), "echo old");
+
+        sandbox.install().code(0).stdout_eq(str![[r#"
+Downloading [..]
+...
+Installed wtctl [VERSION] as [DIR]/home/.local/bin/wtctl
+...
+"#]]);
+        assert_eq!(names(&sandbox.folder()), ["wtctl"]);
+    }
 }
 
 #[test]

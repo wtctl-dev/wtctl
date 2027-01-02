@@ -14,11 +14,10 @@ RELEASES=https://github.com/wtctl-dev/wtctl/releases
 
 main() {
   archive="wtctl-$(target).tar.gz"
-  if [ -n "${WTCTL_VERSION:-}" ]; then
-    source="$RELEASES/download/v${WTCTL_VERSION#v}"
-  else
-    source="$RELEASES/latest/download"
-  fi
+  version="${WTCTL_VERSION:-}"
+  version="${version#v}"
+  [ -n "$version" ] || version="$(newest)"
+  source="$RELEASES/download/v$version"
 
   folder="${WTCTL_INSTALL_DIR:-${HOME:?is not set}/.local/bin}"
   mkdir -p "$folder"
@@ -26,11 +25,13 @@ main() {
   folder="$(CDPATH='' cd -- "$folder" && pwd)"
   wtctl="$folder/wtctl"
   [ ! -d "$wtctl" ] || fail "$wtctl is a folder; name another one with WTCTL_INSTALL_DIR"
+  ! is_installed || already_installed
 
   # In the same folder, putting the binary in its place is a rename, which is
   # done as a whole or not at all.
   temporary="$(mktemp -d "$folder/.wtctl-install.XXXXXX")"
-  trap 'rm -rf "$temporary"' EXIT
+  lock="$folder/.wtctl-install.lock"
+  trap 'rm -rf "$temporary"; unlock' EXIT
   trap 'exit 129' HUP
   trap 'exit 130' INT
   trap 'exit 141' PIPE
@@ -42,7 +43,11 @@ main() {
   check "$archive"
   (cd "$temporary" && tar -xzof "$archive") || fail "cannot unpack $archive"
   new="$temporary/wtctl"
-  version="$("$new" --version)" || fail "the new wtctl does not run on this machine; nothing was changed"
+  "$new" --version >/dev/null || fail "the new wtctl does not run on this machine; nothing was changed"
+
+  # Another run that stops and starts the server at the same moment could leave none.
+  lock
+  ! is_installed || already_installed
 
   # Stopping between here and the start of the new server would leave the machine
   # without one. So nothing is printed either, because the terminal can be gone.
@@ -63,9 +68,10 @@ main() {
   fi
 
   $is_replaced || fail "cannot replace $wtctl"
-  echo "Installed $version as $wtctl"
+  echo "Installed wtctl $version as $wtctl"
   if $had_server && $is_started; then echo "$started"; fi
-  say_what_is_left
+  say_how_to_find_it
+  $had_server || say_how_to_start
   $is_started || fail "wtctl is installed, but its server did not start again. If you run a command that is named here, run it with $wtctl:
 $started"
 }
@@ -87,6 +93,62 @@ target() {
   esac
 }
 
+# Where GitHub leads to is the address of the newest release, which ends with its version.
+newest() {
+  address="$(curl --silent --show-error --head --no-location --proto '=https' --retry 3 --output /dev/null \
+    --write-out '%{redirect_url}' "$RELEASES/latest")" || fail "cannot reach $RELEASES/latest"
+  case "$address" in
+    */tag/v*) echo "${address##*/tag/v}" ;;
+    *) fail "cannot find out the newest version: $RELEASES/latest does not lead to a release" ;;
+  esac
+}
+
+is_installed() {
+  [ "$("$wtctl" --version 2>/dev/null)" = "wtctl $version" ]
+}
+
+already_installed() {
+  echo "wtctl $version is installed already as $wtctl"
+  say_how_to_find_it
+  # An earlier run can have ended before it started the server again.
+  case "$("$wtctl" server status --json 2>/dev/null)" in
+    *'"running":false'*) say_how_to_start ;;
+  esac
+  exit 0
+}
+
+# Waits until no other run replaces wtctl in this folder. The lock is a link whose target is
+# the ID of the process that has it, so the two are always there together.
+lock() {
+  previous=''
+  gone=0
+  until ln -sn "$$" "$lock" 2>/dev/null; do
+    owner="$(readlink "$lock" || true)"
+    if [ -z "$owner" ]; then
+      # The other run has just ended, or there can be no link here at all.
+      gone=$((gone + 1))
+      [ "$gone" -lt 100 ] || fail "cannot create the link $lock"
+      continue
+    fi
+    [ "$owner" = "$previous" ] || waited=0
+    previous="$owner"
+    # One that was killed has left it behind. Its ID can belong to another program by now, and no
+    # run needs the lock for two minutes.
+    if ! kill -0 "$owner" 2>/dev/null || [ "$waited" -ge 120 ]; then
+      # Meanwhile, the next run can have it.
+      [ "$(readlink "$lock")" != "$owner" ] || rm -f "$lock"
+      continue
+    fi
+    [ "$waited" != 0 ] || echo "Waiting for another run that installs wtctl into $folder"
+    waited=$((waited + 1))
+    sleep 1
+  done
+}
+
+unlock() {
+  if [ "$(readlink "$lock")" = "$$" ]; then rm -f "$lock"; fi
+}
+
 download() {
   curl --fail --silent --show-error --location --proto '=https' --retry 3 --output "$2" "$1" ||
     fail "cannot download $1"
@@ -105,7 +167,7 @@ check() {
   fi
 }
 
-say_what_is_left() {
+say_how_to_find_it() {
   case ":$PATH:" in
     *":$folder:"*)
       first="$(command -v wtctl || true)"
@@ -125,12 +187,13 @@ say_what_is_left() {
       esac
       ;;
   esac
-  if ! $had_server; then
-    echo
-    echo 'Next, start the server of wtctl:'
-    echo '  wtctl server start           # until the machine restarts'
-    echo '  wtctl server auto-start on   # now, and each time you log in'
-  fi
+}
+
+say_how_to_start() {
+  echo
+  echo 'Next, start the server of wtctl:'
+  echo '  wtctl server start           # until the machine restarts'
+  echo '  wtctl server auto-start on   # now, and each time you log in'
 }
 
 # The terminal of macOS starts each bash as a login shell.

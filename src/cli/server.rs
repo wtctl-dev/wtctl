@@ -12,6 +12,7 @@ use wtctl_platform::{AutoStartLock, Directories};
 
 use super::client;
 use super::error::Error;
+use super::newer_version::NewerVersion;
 use super::service::{self, AutoStart, Service};
 use crate::protocol::{Database, Request};
 
@@ -34,6 +35,7 @@ pub(super) struct Status {
     database: Option<DatabaseStatus>,
     #[serde(flatten)]
     auto_start: AutoStart,
+    newer_version: Option<NewerVersion>,
 }
 
 #[derive(Serialize)]
@@ -45,7 +47,8 @@ struct DatabaseStatus {
 }
 
 pub(super) async fn status() -> Result<Status, Error> {
-    let socket = Directories::from_env()?.socket();
+    let directories = Directories::from_env()?;
+    let socket = directories.socket();
     let (version, database) = match client::send(&socket, Request::Status).await {
         Ok(server) => (Some(server.version), server.database),
         // Its refusal says all there is to report about a server of another
@@ -60,6 +63,7 @@ pub(super) async fn status() -> Result<Status, Error> {
         version,
         database: database.map(|Database { path, layout }| DatabaseStatus { path, layout }),
         auto_start: AutoStart::current(),
+        newer_version: NewerVersion::find(&directories),
     })
 }
 
@@ -72,7 +76,11 @@ impl fmt::Display for Status {
         if let Some(DatabaseStatus { path, layout }) = &self.database {
             write!(f, "\nits database is {path}, with layout version {layout}")?;
         }
-        write!(f, "\n{}", self.auto_start)
+        write!(f, "\n{}", self.auto_start)?;
+        match &self.newer_version {
+            Some(newer) => write!(f, "\n\n{newer}"),
+            None => Ok(()),
+        }
     }
 }
 

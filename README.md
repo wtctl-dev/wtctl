@@ -67,7 +67,14 @@ curl -fsSL https://wtctl.dev/install.sh | sh
 ```
 
 The script puts wtctl into `~/.local/bin`, on Linux and macOS, and needs no `sudo`.
-Run it again to upgrade: it stops a running server, and starts the new one.
+Run it again to upgrade: it stops a running server, and starts the new one. If you have
+the newest version, it changes nothing.
+
+`wtctl status` says when there is a newer version. For that, the server asks GitHub once a
+day, and sends nothing about you or your projects. To turn it off, write
+`version_check: false` into `~/.config/wtctl/settings.yaml`, or `wtctl/settings.yaml` in
+`$XDG_CONFIG_HOME`. If you set that variable after you turned auto-start on, run
+`wtctl server auto-start on` once more.
 
 After a restart of the machine, wtctl is still there, but its server does not run by
 itself. To have it start each time you log in, run this once:
@@ -496,8 +503,8 @@ pool:
 
 It counts for each repository on its own. When the pool is full, `wtctl lease` fails
 and says how many worktrees are leased and how many have unfinished work. It removes
-none. wtctl only reads this file, and a mistake in it stops `wtctl lease` and no other
-command.
+none. wtctl only reads this file. A mistake in it stops `wtctl lease` and no other command,
+and wtctl then does not look for a newer version.
 
 wtctl never deletes your work. A worktree with uncommitted changes, or with
 commits that are on no branch, is not handed out until you have dealt with them.

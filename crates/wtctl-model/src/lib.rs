@@ -8,6 +8,7 @@ mod error_code;
 mod generator;
 mod id;
 mod output;
+mod release;
 mod resource;
 mod setting;
 mod value_owner;
@@ -22,6 +23,7 @@ pub use generator::{
 };
 pub use id::Id;
 pub use output::{Output, OutputName, Outputs};
+pub use release::{NotARelease, Release};
 pub use resource::{
     ListedResource, ResourceName, ResourceRecord, ResourceSecret, ResourceState, ResourceText,
     SettingsHash, StoredResource, StoredResourceValue, Uses, WantedResourceValue, affected_by,

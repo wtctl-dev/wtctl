@@ -56,6 +56,9 @@ fn property_list(service: &Service) -> Result<Content, ContentError> {
     );
     let state = variable("XDG_STATE_HOME", &service.state_home);
     let runtime = variable("XDG_RUNTIME_DIR", &service.runtime_dir);
+    // It is no part that has to fit: a server without it can still be found.
+    let config = service.config_home.as_deref();
+    let config = config.map_or_else(String::new, |value| variable("XDG_CONFIG_HOME", value));
     let log = escaped(&service.log);
     Ok(Content {
         text: format!(
@@ -80,7 +83,7 @@ fn property_list(service: &Service) -> Result<Content, ContentError> {
 	<string>{log}</string>
 	<key>EnvironmentVariables</key>
 	<dict>
-{state}{runtime}	</dict>
+{state}{runtime}{config}	</dict>
 </dict>
 </plist>
 "#
@@ -127,6 +130,7 @@ mod tests {
             log: "/data/a & b/wtctl/server.log".to_owned(),
             state_home: "/data/a & b".to_owned(),
             runtime_dir: "/tmp/run".to_owned(),
+            config_home: Some("/data/config".to_owned()),
         };
         assert_eq!(
             property_list(&service).unwrap().text,
@@ -158,13 +162,24 @@ mod tests {
 		<string>/data/a &amp; b</string>
 		<key>XDG_RUNTIME_DIR</key>
 		<string>/tmp/run</string>
+		<key>XDG_CONFIG_HOME</key>
+		<string>/data/config</string>
 	</dict>
 </dict>
 </plist>
 "#
         );
 
-        let text = property_list(&service).unwrap().text;
+        let content = property_list(&service).unwrap();
+        let without = Service {
+            config_home: None,
+            ..service
+        };
+        let without_settings = property_list(&without).unwrap();
+        assert!(content.fits(&without_settings.text) && without_settings.fits(&content.text));
+
+        let service = without;
+        let text = content.text;
         let read = |name| variable_in(&text, name);
         assert_eq!(read("XDG_STATE_HOME"), Some(service.state_home));
         assert_eq!(read("XDG_RUNTIME_DIR"), Some(service.runtime_dir));

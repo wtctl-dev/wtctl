@@ -88,11 +88,22 @@ impl Directories {
         self.state.join("wtctl.db")
     }
 
+    /// What the server knows of the newest release of wtctl.
+    #[must_use]
+    pub fn newest_release(&self) -> PathBuf {
+        self.state.join("newest-release.json")
+    }
+
     /// The key that the secret values in the database are encrypted with.
     #[must_use]
     pub fn key(&self) -> PathBuf {
         self.state.join("vault.key")
     }
+}
+
+/// The folder for settings that this shell names, if it does.
+pub(crate) fn config_home() -> Option<PathBuf> {
+    absolute(std::env::var_os("XDG_CONFIG_HOME"))
 }
 
 /// The home folder of the user, if it is known.

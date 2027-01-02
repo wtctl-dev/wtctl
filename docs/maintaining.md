@@ -83,24 +83,48 @@ in its row of coding agents. Each logo is a file in `website/src/icons/agents` t
 
 ## Cutting a release
 
-1. Start the workflow `Release` by hand on `main`, and wait until it has
-   passed. This shows that all four binaries can be built.
-2. Open a pull request that bumps `version` in `Cargo.toml`, with `Cargo.lock`
-   updated to match. Title it `chore: release vX.Y.Z`.
-3. After it is merged, tag the merged commit `vX.Y.Z` and push the tag. The
-   workflow then makes a draft of the release, with the binaries and their
-   checksums.
-4. Edit the notes of the draft. Call out every breaking change with what to do
+Nothing about a release starts by itself, because the runners of GitHub are
+scarce. One build is started by hand, and the files that were tested are the ones
+that are released.
+
+1. Open a pull request that bumps `version` in `Cargo.toml`, with `Cargo.lock`
+   updated to match. Title it `chore: release vX.Y.Z`, and merge it. The version
+   is part of the binaries, so this comes before the build.
+2. Start the build on `main`, and wait until it has passed:
+
+   ```sh
+   gh workflow run release.yml --ref main
+   gh run list --workflow release.yml --limit 1    # shows the ID of the run
+   ```
+
+3. Download the files, and try them on Linux and on macOS:
+
+   ```sh
+   gh run download RUN_ID --name release --dir files
+   ```
+
+4. Make a draft of the release from the same run:
+
+   ```sh
+   release/draft.sh RUN_ID
+   ```
+
+   It uses the commit that was built, also when `main` has moved on. It refuses a
+   run that failed or that was not on `main`, and a version that has a tag already.
+5. Edit the notes of the draft. Call out every breaking change with what to do
    about it, and credit the people whose issues led to a change.
-5. Publish it. From then on, the install script gives everyone this version.
-   Run the script once on Linux and once on macOS.
+6. Publish it. Only now does GitHub create the tag, and the install script give
+   everyone this version. Run the script once on Linux and once on macOS.
+
+Until it is published, a draft can be deleted and made again. GitHub keeps the
+files of a run for 90 days.
 
 ### The release workflow
 
-`.github/workflows/release.yml` is manual-only for now. Started by hand, it
-builds the files of a release and keeps them with the run, under the name
-`release`, and makes no release. To switch it on, add its commented trigger, so
-that it also runs for a tag.
+`.github/workflows/release.yml` builds the files of a release and keeps them with
+the run, under the name `release`. It makes no release. When no Mac is free, GitHub
+cancels that job after a while. `gh run rerun RUN_ID --failed` then builds only what
+is missing.
 
 Each binary is built and tested on a runner of its own kind by
 `release/package.sh`. The binaries are not signed with an Apple developer
@@ -116,6 +140,6 @@ there.
 
 ### Trying a release before it is out
 
-Give the release a version such as `0.2.0-rc.1`. The workflow then marks the
+Give the release a version such as `0.2.0-rc.1`. `release/draft.sh` then marks the
 draft as a pre-release, and the install script passes it over, unless somebody
 asks for it with `WTCTL_VERSION=v0.2.0-rc.1`.

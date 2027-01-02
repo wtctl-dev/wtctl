@@ -4,12 +4,10 @@ wtctl (worktree control) gives every git worktree its own complete development
 environment, so several coding agents or developers can work on one repository
 in parallel without colliding.
 
-> **Status: early development.** There is no release yet, and anything may
-> still change. The commands that this README shows work today in a wtctl that
-> you [build from source](#building-from-source). The [roadmap](#roadmap) also
-> holds what is planned.
-
-Website: [wtctl.dev](https://wtctl.dev)
+> **Status: early development.** While wtctl is on `0.x`, a release can change
+> the config, the commands and their output. The
+> [notes of each release](https://github.com/wtctl-dev/wtctl/releases) say what
+> to do. The [roadmap](#roadmap) also holds what is planned.
 
 ## Why
 
@@ -59,11 +57,8 @@ when an environment needs its own.
 
 ## Install
 
-This works from the first release on. Until then, [build wtctl from
-source](#building-from-source).
-
 ```sh
-curl -fsSL https://wtctl.dev/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/wtctl-dev/wtctl/main/website/public/install.sh | sh
 ```
 
 The script puts wtctl into `~/.local/bin`, on Linux and macOS, and needs no `sudo`.
@@ -725,8 +720,8 @@ cargo test --features test-compose --test compose    # needs Docker with Docker 
 
 ## Website
 
-The source of [wtctl.dev](https://wtctl.dev) is in [`website/`](website). It
-is an [Astro](https://astro.build) site and uses pnpm.
+The website is not online yet. Its source is in [`website/`](website). It is an
+[Astro](https://astro.build) site and uses pnpm.
 
 ```sh
 cd website

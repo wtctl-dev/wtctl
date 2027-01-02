@@ -3,7 +3,7 @@
 ## Supported versions
 
 wtctl has one release line. Security fixes go into a new release, and only the
-latest release is supported. wtctl has not had a release yet.
+latest release is supported.
 
 ## Reporting a vulnerability
 

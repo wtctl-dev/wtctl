@@ -89,9 +89,15 @@ This checks the site first. **It also publishes the install script**, which ever
 who installs or upgrades wtctl runs. So publish a change to the script only when it
 works with the newest release.
 
-In the dashboard of Cloudflare, keep Web Analytics and everything else that adds
-scripts to pages turned off. The site promises to collect no usage data. Keep the
-automatic renewal of `wtctl.dev` on: every installed wtctl names that address.
+Web Analytics is on in the dashboard of Cloudflare, and counts the visits. Cloudflare
+adds its script to each page that it sends to a browser, so the script is not in this
+repository, and `curl` does not show it. The site collects nothing else about its
+visitors. So keep everything else that adds scripts to pages turned off, and under
+"Network" also "Network Error Logging", which has browsers report failed connections.
+
+Keep "Always Use HTTPS" on, so that nobody gets the install script without encryption.
+Keep the automatic renewal of `wtctl.dev` on too: every installed wtctl names that
+address.
 
 The home page names coding agents without their logos. Before you add one, read the
 rules of its owner. Most ask for a permission first.

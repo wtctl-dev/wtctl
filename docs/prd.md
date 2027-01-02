@@ -641,8 +641,9 @@ up to the scripts.
 
 - **WEB-1** (phase 1). The home page of wtctl.dev says what wtctl does, for whom,
   and how to install it on each platform.
-- **WEB-2** (phase 1). The site collects no usage data, sets no cookies, and loads
-  nothing from another host.
+- **WEB-2** (phase 1). The site counts visits with Cloudflare Web Analytics, and
+  collects nothing else about its visitors. It sets no cookies, and loads nothing
+  else from another host.
 - **WEB-3** (phase 1). The docs lead a new user from installing wtctl to two
   worktrees that run side by side. They describe every command and every setting,
   and state each known risk.
@@ -858,12 +859,13 @@ turn comes.
 
 ## 11. Success
 
-wtctl is built to be used as widely as possible. With no usage data, success
-is judged from what is public:
+wtctl is built to be used as widely as possible. The program sends no usage data,
+so success is judged from other numbers:
 
 - downloads of releases;
 - stars on the repository;
-- issues and discussions opened by people outside the project.
+- issues, discussions and pull requests opened by people outside the project;
+- visits to wtctl.dev.
 
 No numeric targets are set.
 

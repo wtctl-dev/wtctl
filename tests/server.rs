@@ -123,7 +123,7 @@ auto-start is off
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":false,"socket":"[SOCKET]","auto_start":false}}
+{"schema_version":1,"data":{"running":false,"socket":"[SOCKET]","auto_start":false,"newer_version":null}}
 
 "#]]);
     sandbox
@@ -164,7 +164,7 @@ auto-start is off
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":10,"auto_start":false}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":10,"auto_start":false,"newer_version":null}}
 
 "#]]);
     sandbox
@@ -219,7 +219,7 @@ error[server_already_running]: a server is already running for this user
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":10,"auto_start":false}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":10,"auto_start":false,"newer_version":null}}
 
 "#]]);
 }
@@ -348,7 +348,7 @@ fn a_server_that_cannot_create_its_directory() {
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":false,"socket":"[SOCKET]","auto_start":false}}
+{"schema_version":1,"data":{"running":false,"socket":"[SOCKET]","auto_start":false,"newer_version":null}}
 
 "#]]);
 }
@@ -364,7 +364,7 @@ fn a_socket_left_by_a_dead_server_is_replaced() {
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":false,"socket":"[SOCKET]","auto_start":false}}
+{"schema_version":1,"data":{"running":false,"socket":"[SOCKET]","auto_start":false,"newer_version":null}}
 
 "#]]);
 
@@ -373,7 +373,7 @@ fn a_socket_left_by_a_dead_server_is_replaced() {
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":10,"auto_start":false}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":10,"auto_start":false,"newer_version":null}}
 
 "#]]);
 }
@@ -480,7 +480,7 @@ fn no_server_can_run_where_a_socket_path_is_too_long() {
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":false,"socket":"[SOCKET]","auto_start":false}}
+{"schema_version":1,"data":{"running":false,"socket":"[SOCKET]","auto_start":false,"newer_version":null}}
 
 "#]]);
     sandbox
@@ -502,7 +502,7 @@ fn status_reports_a_server_of_another_version() {
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"0.0.0","auto_start":false}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"0.0.0","auto_start":false,"newer_version":null}}
 
 "#]]);
     assert_eq!(questions.try_iter().count(), 1);
@@ -539,7 +539,7 @@ fn start_gives_a_detached_server() {
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":10,"auto_start":false}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":10,"auto_start":false,"newer_version":null}}
 
 "#]]);
     let log = fs::read_to_string(sandbox.log()).unwrap();
@@ -613,7 +613,7 @@ the server has started
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":10,"auto_start":false}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":10,"auto_start":false,"newer_version":null}}
 
 "#]]);
 }
@@ -710,7 +710,7 @@ fn start_waits_for_a_stopping_server_to_exit() {
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":10,"auto_start":false}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":10,"auto_start":false,"newer_version":null}}
 
 "#]]);
 }
@@ -792,7 +792,7 @@ fn auto_start_needs_a_service_manager() {
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":10,"auto_start":false}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":10,"auto_start":false,"newer_version":null}}
 
 "#]]);
 }
@@ -816,7 +816,7 @@ fn no_server_is_started_outside_the_service_manager() {
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":false,"socket":"[SOCKET]","auto_start":true}}
+{"schema_version":1,"data":{"running":false,"socket":"[SOCKET]","auto_start":true,"newer_version":null}}
 
 "#]]);
 
@@ -862,7 +862,7 @@ fn auto_start_that_is_refused_changes_nothing() {
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":10,"auto_start":false}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":10,"auto_start":false,"newer_version":null}}
 
 "#]]);
 
@@ -901,7 +901,7 @@ fn a_registration_of_another_program_is_not_started() {
         .wtctl(&["server", "status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":10,"auto_start":true}}
+{"schema_version":1,"data":{"running":true,"socket":"[SOCKET]","version":"[VERSION]","database":"[DATABASE]","database_layout":10,"auto_start":true,"newer_version":null}}
 
 "#]]);
 }

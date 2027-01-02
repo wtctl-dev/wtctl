@@ -31,10 +31,14 @@ is installed. A run that was killed SHALL NOT keep later ones out.
 
 ### Requirement: What the script says
 The script SHALL say which version it has installed, or that it was installed already, and where. When the folder is not on the `PATH`, it SHALL
-print the line that adds it. When another `wtctl` comes first on the `PATH`, it SHALL name that one. When it has installed a version and no server
-is running, it SHALL name `wtctl server start` and `wtctl server auto-start on`. It SHALL NOT change the settings of a shell, and SHALL NOT turn
+print the line that adds it. When another `wtctl` comes first on the `PATH`, it SHALL name that one. When no server is running
+afterwards, it SHALL name `wtctl server start` and `wtctl server auto-start on`. It SHALL NOT change the settings of a shell, and SHALL NOT turn
 auto-start on.
 
 #### Scenario: The folder is not on the PATH
 - **WHEN** the script is run, and `~/.local/bin` is not on the `PATH`
 - **THEN** it succeeds, and prints a line that adds the folder
+
+#### Scenario: The version is there, and no server is running
+- **WHEN** an earlier run was killed before it started the server again, and the script is run
+- **THEN** it says that this version is installed already, and names `wtctl server start`

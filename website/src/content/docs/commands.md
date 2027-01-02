@@ -45,7 +45,8 @@ Prints the variables with their values, also those that are secret. It takes `--
 ### `wtctl status`
 
 Shows the environment of the current worktree. `wtctl status --all` shows every worktree of the project, and the
-environments that are left over from deleted ones.
+environments that are left over from deleted ones. Without `--all`, it also says when there is a [newer
+version](/docs/upgrade/#see-whether-there-is-a-newer-version) of wtctl.
 
 ### `wtctl detach`
 
@@ -123,7 +124,8 @@ current worktree. `list` prints names, and never values.
 
 `wtctl server start` starts the server in the background. Without `start`, it runs in your terminal until you stop it.
 
-- `wtctl server status` says whether it is running, and where its files are.
+- `wtctl server status` says whether it is running, and where its files are. It also says when there is a [newer
+  version](/docs/upgrade/#see-whether-there-is-a-newer-version).
 - `wtctl server stop` stops it. Your databases and containers go on.
 - `wtctl server restart` replaces it with one of the version that you have. The [install script](/docs/upgrade/) does that
   by itself.

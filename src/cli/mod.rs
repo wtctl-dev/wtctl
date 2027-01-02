@@ -25,6 +25,7 @@ mod git;
 mod hooks;
 mod init;
 mod lease;
+mod newer_version;
 mod output;
 mod pool;
 mod resources;

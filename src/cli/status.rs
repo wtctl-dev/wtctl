@@ -9,9 +9,11 @@ use wtctl_model::{
     EnvironmentRecord, Generator, ListedResource, ListedValue, ResourceName, ResourceState,
     VariableName,
 };
+use wtctl_platform::Directories;
 
 use super::error::Error;
 use super::folder::Claim;
+use super::newer_version::NewerVersion;
 use super::pool::Standing;
 use super::shown_suspension::ShownSuspension;
 use super::state::State;
@@ -47,6 +49,7 @@ pub(super) struct Current {
     /// The namespaces whose create hooks the next `attach` runs, sorted. Without a config and
     /// hooks that can be used, nobody knows.
     hooks_due: Option<Vec<String>>,
+    newer_version: Option<NewerVersion>,
     /// When the command ran, to tell how long ago the environment was suspended.
     #[serde(skip)]
     now: Time,
@@ -108,6 +111,7 @@ pub(super) async fn current() -> Result<Current, Error> {
     };
     Ok(Current {
         hooks_due,
+        newer_version: NewerVersion::find(&Directories::from_env()?),
         leftovers: in_force.map(|it| leftovers(&it.config, &values)),
         ports: ports(values)?,
         resources: listed(resources),
@@ -415,7 +419,10 @@ impl fmt::Display for Current {
                 write!(f, ", which also replaces {}", names.join(", "))?;
             }
         }
-        Ok(())
+        match &self.newer_version {
+            Some(newer) => write!(f, "\n\n{newer}"),
+            None => Ok(()),
+        }
     }
 }
 

@@ -12,7 +12,8 @@ mkdir -p "$3"
 folder="$(realpath "$3")"
 cd "$(dirname "$0")/.."
 
-cargo build --release --locked --target "$target"
+# Only such a wtctl looks for a newer version.
+WTCTL_RELEASE=1 cargo build --release --locked --target "$target"
 
 contents="$(mktemp -d)"
 trap 'rm -rf "$contents"' EXIT

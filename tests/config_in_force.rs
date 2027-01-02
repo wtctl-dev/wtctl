@@ -575,7 +575,13 @@ fn an_environment_of_another_project_is_not_unknown() {
     assert!(worktree.remove("last_used").unwrap().is_string());
     let mut current = sandbox.data(&project, &["status"]);
     // Only the status of one worktree has them.
-    for field in ["ports", "leftovers", "resources", "hooks_due"] {
+    for field in [
+        "ports",
+        "leftovers",
+        "resources",
+        "hooks_due",
+        "newer_version",
+    ] {
         current.as_object_mut().unwrap().remove(field);
     }
     assert_eq!(all["worktrees"], json!([current]));

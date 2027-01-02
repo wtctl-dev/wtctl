@@ -31,11 +31,12 @@ apply.
 A task in the server looks every hour whether a day has passed since the last answer, by the clock of the system. A timer of 24 hours would stand
 still while a laptop sleeps. It starts when the server listens, so that neither the start nor a request waits for it.
 
-    curl --silent --show-error --head --max-time 10 --proto =https --output /dev/null \
+    curl --disable --silent --show-error --head --max-time 10 --proto =https --output /dev/null \
       --write-out '%{redirect_url}' https://github.com/wtctl-dev/wtctl/releases/latest
 
-`curl` is there on macOS, and whoever has used the install script has it. It follows the settings for a proxy. It sends its own version, and
-nothing of wtctl.
+`curl` is there on macOS, and whoever has used the install script has it. It finds a proxy in the variables of the server. It sends its
+own version, and nothing of wtctl. `--disable` keeps it from reading `~/.curlrc`, which can add the name and password that the user has for
+GitHub. Whoever has set a proxy only there gets no notice.
 
 *Alternatives:*
 
@@ -59,7 +60,8 @@ dots between them. Everything else is a failure, also the answer when there is n
 ### 4. Only a release asks
 
 `release/package.sh` sets `WTCTL_RELEASE` while it builds, and the code looks at it with `option_env!`. Without it, the server never asks, and it
-deletes the file when it starts. For a wtctl that was built from source, the command in the notice would be the wrong one. It also means that no
+deletes the file when it starts. A command of such a wtctl still shows what the server of a release has found, which concerns only people who
+work on wtctl, and lets tests check the notice. For a wtctl that was built from source, the command in the notice would be the wrong one. It also means that no
 test reaches the network.
 
 ### 5. The setting
@@ -74,15 +76,16 @@ variable later has to run `wtctl server auto-start on` again, and the docs say s
 
 ### 6. The notice
 
-It is the end of what `wtctl status` and `wtctl server status` print on standard output:
+It is the end of what `wtctl status` and `wtctl server status` print on standard output, after an empty line:
 
 ```
-wtctl 0.2.0 is available, and this is 0.1.0. Whether to upgrade is for the user to decide:
+wtctl 0.2.0 is available, and this is 0.1.0.
+Whether to upgrade is for the user to decide:
   curl -fsSL https://wtctl.dev/install.sh | sh
 ```
 
 It is there every time, as git says each time that a branch is behind. wtctl does not have to remember whom it has told. When the program is not in
-`~/.local/bin`, the second line is `curl -fsSL https://wtctl.dev/install.sh | WTCTL_INSTALL_DIR='/opt/tools' sh`. Otherwise there would be two of
+`~/.local/bin`, the last line is `curl -fsSL https://wtctl.dev/install.sh | WTCTL_INSTALL_DIR=/opt/tools sh`. Otherwise there would be two of
 them afterwards.
 
 `wtctl server status` says it also when no server runs, as the file is still there.
@@ -99,16 +102,18 @@ The server brings the installed skills up to date when it starts, so everyone ge
 1. It finds out the version with the same request, unless `WTCTL_VERSION` names one, and then downloads from the address of that version. So the
    archive and the checksums are always from the same release.
 2. When `wtctl --version` in the folder gives the same version, it says so and ends.
-3. After the download was checked, and before the server is stopped, it takes a lock: the folder `.wtctl-install.lock`, with its process ID in it.
-   `mkdir` succeeds for only one. It then looks at the version again. The lock is gone when the script ends.
+3. After the download was checked, and before the server is stopped, it takes a lock: the link `.wtctl-install.lock`, whose target is its process
+   ID. `ln -s` succeeds for only one, and the lock is never there without the ID. It then looks at the version again. The lock is gone when the script ends.
 
-Without the lock, two runs at once could leave no server with auto-start on. When nothing is running, `wtctl server stop` has the service
-manager stop the server as well, and that can be the one that the other run is just starting. This follows from the code, and was not seen.
+Without the lock, two runs at once disturb each other. Tried with auto-start on, the first pair already left one of them with an error. From the
+code, they could even leave no server: when nothing is running, `wtctl server stop` has the service manager stop the server as well, and that can
+be the one that the other run is just starting.
 
-Whoever finds the lock looks whether its process is still there. If not, it was killed, and the lock is removed. A run that waits gives up after two
-minutes, and names the folder.
+Whoever finds the lock looks whether its process is still there. If not, it was killed, and the lock is removed. The same goes for a lock that one
+process has had for two minutes: its ID then belongs to another program.
 
-*Alternative:* `flock`, which macOS does not have as a command.
+*Alternatives:* `flock`, which macOS does not have as a command. A folder with the ID in a file, which a run that is killed between the two
+steps would leave without an ID.
 
 ### 9. Platforms
 

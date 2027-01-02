@@ -6,7 +6,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::directories::{absolute, create_private};
+use crate::directories::{absolute, config_home, create_private};
 use crate::{ClaimError, Directories};
 
 /// What it takes to have the service manager of this system start the server at
@@ -78,6 +78,8 @@ struct Service {
     /// may have others. So both are always given.
     state_home: String,
     runtime_dir: String,
+    /// Where the user keeps settings, when the shell names a folder for them.
+    config_home: Option<String>,
 }
 
 impl Registration {
@@ -118,6 +120,7 @@ impl Registration {
             log: text(&state.join("server.log"))?,
             state_home: text(state_home)?,
             runtime_dir: text(runtime_dir)?,
+            config_home: config_home().as_deref().map(text).transpose()?,
         })
     }
 

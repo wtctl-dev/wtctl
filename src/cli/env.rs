@@ -234,7 +234,7 @@ impl fmt::Display for Env {
 
 /// Writes a value so that a POSIX shell reads it as one word. `=` is in quotes,
 /// because zsh puts the path of the program `ls` in the place of `=ls`.
-fn quoted(value: &str) -> String {
+pub(super) fn quoted(value: &str) -> String {
     let is_plain = value
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || b"_./:@%+,-".contains(&b));

@@ -6,6 +6,32 @@ group: Reference
 order: 4
 ---
 
+## See whether there is a newer version
+
+`wtctl status` and `wtctl server status` tell you at the end of what they print:
+
+```text
+wtctl 0.2.0 is available, and this is 0.1.0.
+Whether to upgrade is for the user to decide:
+  curl -fsSL https://wtctl.dev/install.sh | sh
+```
+
+If there is no such message, no newer version is known. wtctl never upgrades itself.
+
+Once a day, the server asks GitHub for the number of the newest version. It sends nothing about you, your projects or
+your wtctl. GitHub sees the IP address of your machine, as with every request. A wtctl that you built from source never
+asks.
+
+### Turn this off
+
+Write this into `~/.config/wtctl/settings.yaml`:
+
+```yaml title="~/.config/wtctl/settings.yaml"
+version_check: false
+```
+
+If you use `XDG_CONFIG_HOME`, the file [is in another folder](/docs/config-file/#your-own-settings).
+
 ## Upgrade
 
 Run the command that installed wtctl once more:
@@ -14,10 +40,41 @@ Run the command that installed wtctl once more:
 $ curl -fsSL https://wtctl.dev/install.sh | sh
 ```
 
-It checks the download before it touches anything. Then it stops a running server, replaces wtctl and starts the server
-again. Your databases and containers go on meanwhile, and your environments stay as they are.
+If you have the newest version, it changes nothing. Otherwise it checks the download before it touches anything. Then it
+stops a running server, replaces wtctl and starts the server again. That also brings the [skill](/docs/coding-agents/)
+of your agents up to date.
 
-A `wtctl` command that runs at that moment can fail. Run it again.
+Your databases and containers go on meanwhile, and your environments stay as they are. A `wtctl` command that runs at
+that moment can fail. Run it again.
+
+If wtctl is not in `~/.local/bin`, use the command from `wtctl status`. It names the right folder. If you built the
+wtctl that is there from source, delete it first, because the script leaves one with the same version alone.
+
+### Let your agent do it
+
+A coding agent that has the skill mentions a newer version once, at the end of its task, and upgrades when you say yes.
+If several agents are at work, each may mention it. Say yes to one of them. If a second one upgrades too, the script finds
+the newest version there and changes nothing.
+
+### Upgrade without the script
+
+Download the archive for your system and the file `SHA256SUMS` into an empty folder. Both are with each
+[release](https://github.com/wtctl-dev/wtctl/releases). Go to that folder, and compare the checksum:
+
+```console
+$ shasum -a 256 --ignore-missing --check SHA256SUMS
+```
+
+On Linux, you can use `sha256sum` in place of `shasum -a 256`. When it says `OK`, replace wtctl:
+
+```console
+$ tar -xzf wtctl-*.tar.gz
+$ ./wtctl server stop
+$ mv wtctl ~/.local/bin/wtctl
+$ wtctl server start
+```
+
+On a Mac, see [below](#macos-says-that-wtctl-cannot-be-opened) if you downloaded it with a browser.
 
 ## After a restart of the machine
 

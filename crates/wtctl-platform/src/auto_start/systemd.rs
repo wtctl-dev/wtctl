@@ -57,6 +57,9 @@ fn unit(service: &Service) -> Result<Content, ContentError> {
     let program = format!("ExecStart={} server\n", quoted(&service.program));
     let state = variable("XDG_STATE_HOME", &service.state_home);
     let runtime = variable("XDG_RUNTIME_DIR", &service.runtime_dir);
+    // It is no part that has to fit: a server without it can still be found.
+    let config = service.config_home.as_deref();
+    let config = config.map_or_else(String::new, |value| variable("XDG_CONFIG_HOME", value));
     // This value is taken as it is, up to the end of the line.
     let log = service.log.replace('%', "%%");
     Ok(Content {
@@ -71,6 +74,7 @@ fn unit(service: &Service) -> Result<Content, ContentError> {
              StandardError=append:{log}\n\
              {state}\
              {runtime}\
+             {config}\
              \n\
              [Install]\n\
              WantedBy=default.target\n"
@@ -119,6 +123,7 @@ mod tests {
             log: "/data/my state/100%/wtctl/server.log".to_owned(),
             state_home: "/data/my state/100%".to_owned(),
             runtime_dir: r#"/run/a "b" \c"#.to_owned(),
+            config_home: Some("/data/my config".to_owned()),
         };
         assert_eq!(
             unit(&service).unwrap().text,
@@ -132,6 +137,7 @@ Restart=on-failure
 StandardError=append:/data/my state/100%%/wtctl/server.log
 Environment="XDG_STATE_HOME=/data/my state/100%%"
 Environment="XDG_RUNTIME_DIR=/run/a \"b\" \\c"
+Environment="XDG_CONFIG_HOME=/data/my config"
 
 [Install]
 WantedBy=default.target
@@ -146,20 +152,23 @@ WantedBy=default.target
 
     #[test]
     fn a_unit_fits_only_its_own_program_and_directories() {
-        let content = |program: &str, runtime_dir: &str| {
+        let content = |program: &str, runtime_dir: &str, config_home: Option<&str>| {
             unit(&Service {
                 program: program.to_owned(),
                 log: "/state/wtctl/server.log".to_owned(),
                 state_home: "/state".to_owned(),
                 runtime_dir: runtime_dir.to_owned(),
+                config_home: config_home.map(str::to_owned),
             })
             .unwrap()
         };
-        let own = content("/bin/wtctl", "/run");
+        let own = content("/bin/wtctl", "/run", None);
         let edited = own.text.replace("on-failure", "always") + "# a note\n";
 
         assert!(own.fits(&edited));
-        assert!(!content("/old/wtctl", "/run").fits(&own.text));
-        assert!(!content("/bin/wtctl", "/run/other").fits(&own.text));
+        let with_settings = content("/bin/wtctl", "/run", Some("/config"));
+        assert!(own.fits(&with_settings.text) && with_settings.fits(&own.text));
+        assert!(!content("/old/wtctl", "/run", None).fits(&own.text));
+        assert!(!content("/bin/wtctl", "/run/other", None).fits(&own.text));
     }
 }

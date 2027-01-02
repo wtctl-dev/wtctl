@@ -2,7 +2,7 @@ use serde::de::MapAccess;
 use wtctl_model::{Generator, PortRange, TextLength};
 
 use super::report::{Place, Report};
-use super::section::{Section, ignore, section, text};
+use super::section::{Section, boolean, ignore, section, text};
 
 /// Takes a generator that is the value of a variable. There is none when it
 /// breaks a rule.
@@ -134,17 +134,7 @@ impl Section for GeneratorSettings {
                 self.length = length.map(|value| Choice { place, value });
             }
             "secret" => {
-                // The ways in which YAML writes them.
-                let secret = match text(values, report)?.as_deref() {
-                    Some("true" | "True" | "TRUE") => Some(true),
-                    Some("false" | "False" | "FALSE") => Some(false),
-                    // Somebody who writes `yes` must not get a value that is not
-                    // protected.
-                    _ => {
-                        report.broken(line, "it must be `true` or `false`");
-                        None
-                    }
-                };
+                let secret = boolean(line, values, report)?;
                 let place = report.place(line);
                 self.secret = secret.map(|value| Choice { place, value });
             }

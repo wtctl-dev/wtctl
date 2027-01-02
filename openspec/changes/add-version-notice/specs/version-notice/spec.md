@@ -13,7 +13,7 @@ NOT ask again within a day of an answer, also when it was started again meanwhil
 NOT start or stop later because of this, and a failure SHALL only be written to its log. A pre-release SHALL NOT count.
 
 #### Scenario: A new release
-- **WHEN** a server of version 0.1.0 has run for a day, and version 0.2.0 was released meanwhile
+- **WHEN** a server of version 0.1.0 has run for a day and an hour, and version 0.2.0 was released meanwhile
 - **THEN** wtctl knows of version 0.2.0
 
 #### Scenario: The server is started again

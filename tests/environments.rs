@@ -615,7 +615,7 @@ run `wtctl attach` to give it an environment
         .wtctl_in(&project, &["status", "--json"])
         .code(0)
         .stdout_eq(str![[r#"
-{"schema_version":1,"data":{"worktree":"[DIR]/app","branch":null,"environment":"[..]","state":"attached","suspended":null,"current":true,"config":null,"pool":null,"ports":[],"leftovers":[],"resources":[],"hooks_due":[]}}
+{"schema_version":1,"data":{"worktree":"[DIR]/app","branch":null,"environment":"[..]","state":"attached","suspended":null,"current":true,"config":null,"pool":null,"ports":[],"leftovers":[],"resources":[],"hooks_due":[],"newer_version":null}}
 
 "#]]);
 }

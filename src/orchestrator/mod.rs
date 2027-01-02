@@ -10,6 +10,7 @@ mod env_files;
 mod hooks;
 mod kinds;
 mod new_file;
+mod newest_release;
 mod resources;
 mod rotate;
 mod settings;
@@ -28,6 +29,7 @@ pub(crate) use hooks::{
     has_destroy_hooks, hook_files, steps_of,
 };
 pub(crate) use kinds::AdapterKinds;
+pub(crate) use newest_release::{NewestRelease, is_version_check_on};
 #[cfg(test)]
 pub(crate) use resources::Cause;
 pub(crate) use resources::{

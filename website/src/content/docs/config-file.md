@@ -302,12 +302,18 @@ $ wtctl exec --namespace web npm run dev
 
 ## Your own settings
 
-One setting belongs to you and not to the project. It is in `~/.config/wtctl/settings.yaml`, which you create yourself:
+Two settings belong to you and not to the project. They are in `~/.config/wtctl/settings.yaml`, which you create
+yourself:
 
 ```yaml title="~/.config/wtctl/settings.yaml"
 pool:
   max_size: 5
+version_check: false
 ```
 
-`max_size` is how many worktrees `wtctl lease` may create in each repo. [More about reusing
-worktrees](/docs/reuse-worktrees/#set-a-maximum)
+- `max_size` is how many worktrees `wtctl lease` may create in each repo. [More about reusing
+  worktrees](/docs/reuse-worktrees/#set-a-maximum)
+- `version_check: false` keeps wtctl from [looking for a newer version](/docs/upgrade/#see-whether-there-is-a-newer-version).
+
+If `XDG_CONFIG_HOME` is set, the file is `wtctl/settings.yaml` in that folder. When you set the variable later, and the
+server starts at login, run `wtctl server auto-start on` again, so that the server finds the file too.

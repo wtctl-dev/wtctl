@@ -44,7 +44,8 @@ In a project with a `wtctl.yaml`, an agent with the skill:
 - runs the app, the tests and the migrations with `wtctl exec`;
 - uses `wtctl lease` when you ask for work beside the current one;
 - leaves the environment in place until you say that the task is finished;
-- asks you to run `wtctl vault set` when a secret is missing, and never asks for the value itself.
+- asks you to run `wtctl vault set` when a secret is missing, and never asks for the value itself;
+- mentions a [newer wtctl](/docs/upgrade/#let-your-agent-do-it), and upgrades it only when you say yes.
 
 You only have to [set up the repo](/docs/get-started/#set-up-your-repo) once, and commit the config. With
 [hooks](/docs/hooks/), new databases are migrated and seeded without the agent.
@@ -108,8 +109,8 @@ that the environment is there first. [Set up automatic attach](/docs/attach-auto
 
 ## Update or remove the skill
 
-After an upgrade of wtctl, `wtctl server restart` also brings the skill up to date. This replaces the file, with changes
-that you made to it. To keep a version of your own, remove the line `generated-by` from it.
+The server brings the skill up to date when it starts, and so after every [upgrade](/docs/upgrade/#upgrade). This
+replaces the file, with changes that you made to it. To keep a version of your own, remove the line `generated-by` from it.
 
 To remove the skill:
 

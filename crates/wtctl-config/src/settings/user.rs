@@ -6,19 +6,30 @@ use std::path::Path;
 use serde::de::MapAccess;
 
 use super::report::Report;
-use super::section::{Section, parse, section, text, unknown};
+use super::section::{Section, boolean, parse, section, text, unknown};
 use crate::Problem;
 
 /// The user's own settings. One that the file does not hold has its default.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct UserSettings {
     pub pool: PoolSettings,
+    /// Whether wtctl looks for a newer version of itself.
+    pub version_check: bool,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct PoolSettings {
     /// How many worktrees a pool may have. Without it, there is no maximum.
     pub max_size: Option<NonZeroUsize>,
+}
+
+impl Default for UserSettings {
+    fn default() -> Self {
+        Self {
+            pool: PoolSettings::default(),
+            version_check: true,
+        }
+    }
 }
 
 impl UserSettings {
@@ -28,7 +39,7 @@ impl UserSettings {
         let text = match fs::read_to_string(file) {
             Ok(text) => text,
             // A link that leads nowhere is a mistake, and not a file that nobody has written.
-            Err(error) if error.kind() == io::ErrorKind::NotFound && !file.is_symlink() => {
+            Err(error) if error.kind() == io::ErrorKind::NotFound && !leads_nowhere(file) => {
                 return Ok(Self::default());
             }
             Err(error) => {
@@ -45,6 +56,12 @@ impl UserSettings {
     }
 }
 
+/// Whether the file, or a folder that it is in, is a link to something that is not there.
+fn leads_nowhere(file: &Path) -> bool {
+    let mut paths = file.ancestors();
+    paths.any(|path| path.is_symlink() && !path.exists())
+}
+
 impl Section for UserSettings {
     fn set<'de, A: MapAccess<'de>>(
         &mut self,
@@ -55,6 +72,10 @@ impl Section for UserSettings {
     ) -> Result<(), A::Error> {
         match key {
             "pool" => self.pool = section(PoolSettings::default(), values, report)?,
+            "version_check" => {
+                // After a mistake, nobody gets these settings.
+                self.version_check = boolean(line, values, report)?.unwrap_or_default();
+            }
             _ => unknown(line, values, report)?,
         }
         Ok(())
@@ -103,6 +124,8 @@ mod tests {
         }
         let settings = read("pool:\n  max_size: 5\n").unwrap();
         assert_eq!(settings.pool.max_size, NonZeroUsize::new(5));
+        assert!(settings.version_check);
+        assert!(!read("version_check: false").unwrap().version_check);
     }
 
     #[test]
@@ -124,6 +147,7 @@ mod tests {
                 Some("pool.max_size"),
                 "single text",
             ),
+            ("version_check: no", 1, Some("version_check"), "`false`"),
             ("pool: 5", 1, Some("pool"), "must hold settings"),
             ("pool: {", 1, None, "not valid YAML"),
         ] {
@@ -144,7 +168,11 @@ mod tests {
         assert_eq!(UserSettings::read(&file), Ok(UserSettings::default()));
 
         symlink("dotfiles/settings.yaml", &file).unwrap();
-        let problems = UserSettings::read(&file).unwrap_err();
-        assert!(problems[0].message.starts_with("cannot read it: "));
+        let linked_folder = folder.path().join("wtctl");
+        symlink("dotfiles/wtctl", &linked_folder).unwrap();
+        for file in [file, linked_folder.join("settings.yaml")] {
+            let problems = UserSettings::read(&file).unwrap_err();
+            assert!(problems[0].message.starts_with("cannot read it: "));
+        }
     }
 }

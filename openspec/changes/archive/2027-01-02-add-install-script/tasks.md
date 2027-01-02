@@ -21,8 +21,9 @@
 ## 4. Checks
 
 - [x] 4.1 Run the checks in `AGENTS.md`, with those of the website. Verify that all pass.
-- [ ] 4.2 With the maintainer, after the merge, because GitHub starts a workflow by hand only when it is on `main`: start it, and install its binaries on Linux and on the Mac. Verify that macOS does not block it, and that a server with auto-start on is there after a new login.
+- [x] 4.2 With the maintainer, after the merge, because GitHub starts a workflow by hand only when it is on `main`: start it, and install its binaries on Linux and on the Mac. Verify that macOS does not block it.
+- [ ] 4.3 With the maintainer, at the next login on the Mac: verify that a server with auto-start on is there. Until then, only the steps of a logout and a login were run by hand, with `launchctl bootout` and `bootstrap`.
 
 ## Workflow follow-up
 
-- Archive this change after 4.2, in a pull request of its own.
+- Archived before 4.3, as the maintainer decided. It needs no change to the code unless the server is not there.
